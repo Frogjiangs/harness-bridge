@@ -1,0 +1,1969 @@
+/*
+ * Harness Bridge panel styles. Merged with trace.css and injected by the DSH
+ * main controller; components never import this file. Every selector is scoped
+ * to an hb- class, so nothing leaks onto host elements.
+ *
+ * Palette follows DSH native --dsw-* tokens first, falling back to system
+ * colours and light-dark() for light/dark themes, plus @supports and
+ * forced-colors fallbacks. A host can pin the scheme with --hb-color-scheme
+ * (light | dark) or override any --hb-* variable on .hb-panel.
+ *
+ * Frame (0.2.3): inside the dialog the panel is a column of a compact header,
+ * a feedback strip, one scrolling body and a slim footer. Only the body scrolls,
+ * so 关闭 stays in reach at the top and the bottom in every state, and nothing
+ * is laid over the content.
+ */
+
+/* Four type sizes for the whole panel (V1): 12 numbers, times and units · 13 secondary notes · 14 body and
+   section titles · 16 the panel title. Two weights: 400 and 600. */
+.hb-panel, .hb-modal, .hb-frame, .hb-open, .hb-help { --hb-fs-12: 12px; --hb-fs-13: 13px; --hb-fs-14: 14px; --hb-fs-16: 16px; }
+
+.hb-panel,
+.hb-modal,
+.hb-help {
+  color-scheme: var(--hb-color-scheme);
+  --hb-fg: var(--dsw-alias-label-primary, CanvasText);
+  --hb-bg: var(--dsw-alias-bg-layer-2, Canvas);
+  --hb-line: var(--dsw-alias-border-l1, color-mix(in srgb, CanvasText 18%, Canvas));
+  --hb-line-strong: var(--dsw-alias-border-l2, color-mix(in srgb, CanvasText 28%, Canvas));
+  --hb-soft: var(--dsw-alias-bg-layer-1, color-mix(in srgb, CanvasText 5%, Canvas));
+  --hb-hover: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, CanvasText 10%, Canvas));
+  --hb-muted: var(--dsw-alias-label-secondary, light-dark(#59636e, #9198a1));
+  --hb-sub: var(--dsw-alias-label-secondary, light-dark(#424a53, #b1bac4));
+  --hb-ok: var(--dsw-alias-state-success-primary, light-dark(#116329, #3fb950));
+  --hb-ok-text: color-mix(in srgb, var(--hb-ok) 48%, var(--hb-fg));
+  --hb-info: var(--dsw-alias-state-business-primary, light-dark(#0550ae, #4493f8));
+  --hb-warn: var(--dsw-alias-state-warn-primary, light-dark(#b45309, #e3a008));
+  --hb-warn-text: color-mix(in srgb, var(--hb-warn) 84%, var(--hb-fg));
+  --hb-err: var(--dsw-alias-state-error-primary, light-dark(#b42318, #f85149));
+  --hb-err-text: color-mix(in srgb, var(--hb-err) 86%, var(--hb-fg));
+  --hb-sim: light-dark(var(--dsw-static-violet-600, #6639ba), var(--dsw-static-violet-400, #ab7df8));
+  --hb-live: var(--dsw-alias-state-success-primary, light-dark(#0e6b62, #4fd1c5));
+  --hb-accent: var(--dsw-alias-state-business-primary, light-dark(#0b57d0, #a8c7fa));
+  --hb-link: color-mix(in srgb, var(--hb-accent) 85%, var(--hb-fg));
+  --hb-on-accent: var(--dsw-alias-label-on-color, light-dark(#ffffff, #062e6f));
+  --hb-radius-sm: var(--dsw-radius-sm, 8px);
+  --hb-radius: var(--dsw-radius-md, 12px);
+  --hb-radius-lg: var(--dsw-radius-lg, 16px);
+  /* DSH names its code font --ds-font-family-code; no bare monospace, which drops CJK to SimSun. */
+  --hb-mono-font: var(--ds-font-family-code, "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei");
+}
+
+/* .hb-frame is the controller's reading/failure frame: the panel's layout without a session. */
+.hb-panel,
+.hb-frame {
+  display: flex;
+  flex-direction: column;
+  inline-size: 100%;
+  max-inline-size: 42rem;
+  min-block-size: 0;
+  color: var(--hb-fg);
+  background: var(--hb-bg);
+  font-family: var(--dsw-font-family, inherit);
+  font-size: var(--hb-fs-16);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+/* Engines without light-dark(): same palette, chosen by the OS preference. */
+@supports not (color: light-dark(#000, #fff)) {
+  .hb-panel,
+  .hb-modal {
+    --hb-line: #d1d9e0;
+    --hb-line-strong: #afb8c1;
+    --hb-soft: #f6f8fa;
+    --hb-hover: #eaeef2;
+    --hb-muted: #59636e;
+    --hb-sub: #424a53;
+    --hb-ok: #116329;
+    --hb-ok-text: #116329;
+    --hb-info: #0550ae;
+    --hb-warn: #7d4e00;
+    --hb-warn-text: #7d4e00;
+    --hb-err: #b42318;
+    --hb-err-text: #b42318;
+    --hb-sim: #6639ba;
+    --hb-live: #0e6b62;
+    --hb-accent: #0b57d0;
+    --hb-link: #0b57d0;
+    --hb-on-accent: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    .hb-panel,
+    .hb-modal {
+      --hb-line: #3d444d;
+      --hb-line-strong: #545d68;
+      --hb-soft: #151b23;
+      --hb-hover: #212830;
+      --hb-muted: #9198a1;
+      --hb-sub: #b1bac4;
+      --hb-ok: #3fb950;
+      --hb-ok-text: #3fb950;
+      --hb-info: #4493f8;
+      --hb-warn: #d29922;
+      --hb-warn-text: #d29922;
+      --hb-err: #f85149;
+      --hb-err-text: #f85149;
+      --hb-sim: #ab7df8;
+      --hb-live: #4fd1c5;
+      --hb-accent: #a8c7fa;
+      --hb-link: #a8c7fa;
+      --hb-on-accent: #062e6f;
+    }
+  }
+}
+
+.hb-panel,
+.hb-panel *,
+.hb-panel *::before,
+.hb-panel *::after,
+.hb-frame,
+.hb-frame *,
+.hb-frame *::before,
+.hb-frame *::after {
+  box-sizing: border-box;
+}
+
+.hb-title,
+.hb-subtitle,
+.hb-status,
+.hb-section-title,
+.hb-text,
+.hb-hint,
+.hb-empty,
+.hb-banner,
+.hb-notice,
+.hb-error-text,
+.hb-code-status,
+.hb-wait-note,
+.hb-connection-name,
+.hb-job-error,
+.hb-job-next,
+.hb-read-note,
+.hb-job-feedback,
+.hb-meter-facts,
+.hb-loading-title,
+.hb-kv,
+.hb-k,
+.hb-v {
+  margin: 0;
+}
+
+/* Header: title, connection status, when it was confirmed, 刷新状态 and 关闭. Never scrolls. */
+.hb-header {
+  /* Sticky only matters in a window too short for the frame, where the whole dialog scrolls. */
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 12px 16px 10px;
+  border-block-end: 1px solid var(--hb-line);
+  background: var(--hb-bg);
+}
+.hb-heading {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 3px;
+  min-inline-size: 0;
+}
+.hb-title { font-size: var(--hb-fs-14); font-weight: 600; line-height: 1.3; }
+.hb-subtitle { color: var(--hb-muted); font-size: var(--hb-fs-12); }
+.hb-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-inline-size: 0;
+  color: var(--hb-muted);
+  font-size: var(--hb-fs-12);
+}
+.hb-status .hb-chip { font-size: 1em; white-space: normal; }
+.hb-status-meta { min-inline-size: 0; }
+.hb-header-actions { display: flex; flex: none; align-items: center; gap: 6px; }
+.hb-header--panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  row-gap: 4px;
+}
+.hb-header--panel > :is(.hb-status, .hb-subtitle) { grid-column: 1 / -1; }
+.hb-snapshot { display: grid; grid-template-columns: minmax(0, 1fr) max-content; }
+.hb-snapshot .hb-chip { justify-self: start; }
+.hb-snapshot time { white-space: nowrap; }
+
+/* Feedback strip between header and body: alerts and action results stay in view. */
+.hb-flash { display: grid; flex: none; }
+.hb-flash .hb-notice { margin: 8px 16px 0; }
+/* Two readable lines in every phase. An unusually long host error scrolls within
+   this region instead of resizing the reading pane or covering a task row. */
+.hb-readout {
+  block-size: 3em;
+  margin: 4px 16px 0;
+  overflow-y: auto;
+  color: var(--hb-sub);
+  font-size: var(--hb-fs-12);
+  line-height: 1.5;
+}
+.hb-readout:focus,
+.hb-readout:focus-visible {
+  outline: none;
+}
+.hb-readout[tabindex="0"]:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--hb-accent));
+  outline-offset: -2px;
+}
+.hb-readout .hb-read-error {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: inherit;
+}
+.hb-read-error strong { color: var(--hb-err-text); }
+.hb-usage-error { color: var(--hb-warn-text); font-weight: 600; }
+.hb-usage-retry { display: inline-block; max-inline-size: 100%; }
+.hb-read-note { color: var(--hb-sub); padding-block-start: 0.35em; }
+.hb-jump {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px;
+  padding: 0 4px;
+  border: none;
+  color: var(--hb-link);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.hb-jump:focus-visible { outline: 2px solid currentColor; outline-offset: -1px; }
+/* Keeps the live region in the accessibility tree without adding an empty row. */
+.hb-feedback { display: contents; }
+
+/* Body: the one part that scrolls. Programmatic focus draws no ring; keyboard Tab draws a full inset ring. */
+.hb-body {
+  display: grid;
+  /* Keep absolutely positioned screen-reader text inside this scroller. */
+  position: relative;
+  flex: 1 1 auto;
+  align-content: start;
+  gap: 14px;
+  min-block-size: 0;
+  padding: 12px 16px 16px;
+}
+.hb-body:focus { outline: none; }
+.hb-body:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--hb-accent));
+  outline-offset: -2px;
+}
+
+/* Footer: 管理连接 on the start side, 关闭 on the end side; the management region opens above them. */
+.hb-footer {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "toggle usage close";
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-block-start: 1px solid var(--hb-line);
+  background: var(--hb-bg);
+}
+.hb-footer--open { grid-template-areas: "manage manage manage" "toggle usage close"; }
+.hb-manage-toggle { grid-area: toggle; justify-self: start; }
+.hb-usage-jump { grid-area: usage; align-self: stretch; padding-inline: 4px; font-size: var(--hb-fs-12); white-space: nowrap; }
+.hb-footer-close { grid-area: close; }
+.hb-manage {
+  display: grid;
+  grid-area: manage;
+  gap: 8px;
+  max-block-size: min(55vh, 24rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px;
+  border: 1px solid var(--hb-line);
+  border-radius: var(--hb-radius);
+  background: var(--hb-soft);
+}
+/* A small caret drawn with borders: no generated text, so nothing is added to the button's name. */
+.hb-manage-toggle::after {
+  content: "";
+  display: inline-block;
+  margin-inline-start: 6px;
+  border-inline: 4px solid transparent;
+  border-block-start: 5px solid currentColor;
+  vertical-align: 0.15em;
+}
+.hb-manage-toggle[aria-expanded="true"]::after {
+  border-block-start: 0;
+  border-block-end: 5px solid currentColor;
+}
+
+/* Sections and key/value rows */
+.hb-section {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+}
+.hb-section-title {
+  color: var(--hb-sub);
+  font-size: var(--hb-fs-12);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.hb-pair {
+  padding: 12px;
+  border: 1px solid var(--hb-accent);
+  border-radius: var(--hb-radius-lg);
+  background: color-mix(in srgb, var(--hb-accent) 6%, var(--hb-soft));
+  scroll-margin-block: 12px;
+}
+.hb-pair > .hb-section-title { color: var(--hb-fg); font-size: var(--hb-fs-12); }
+.hb-kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 5px 14px;
+}
+/* Two pairs per row where there is room: the route facts take two lines, not four. */
+.hb-kv--pairs { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); }
+.hb-k { color: var(--hb-muted); font-size: var(--hb-fs-12); }
+.hb-v { min-inline-size: 0; }
+.hb-summary-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.hb-summary-job {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: min(20ch, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb-summary-endpoint { color: var(--hb-sub); overflow-wrap: anywhere; }
+.hb-mono { font-family: var(--hb-mono-font); font-size: var(--hb-fs-12); }
+.hb-dim { color: var(--hb-muted); font-size: var(--hb-fs-12); }
+.hb-strong { font-weight: 600; color: var(--hb-tone, inherit); }
+
+/* Tones: a tone class sets --hb-tone; components decide where it shows. */
+.hb-tone--ok { --hb-tone: var(--hb-ok); }
+.hb-tone--info { --hb-tone: var(--hb-info); }
+.hb-tone--warn { --hb-tone: var(--hb-warn); }
+.hb-tone--err { --hb-tone: var(--hb-err); }
+.hb-tone--muted { --hb-tone: var(--hb-muted); }
+
+.hb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--hb-tone, var(--hb-muted)) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--hb-tone, var(--hb-muted)) 10%, transparent);
+  color: var(--hb-tone, var(--hb-muted));
+  font-size: var(--hb-fs-12);
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.hb-chip.hb-tone--ok { color: var(--hb-ok-text); }
+.hb-chip.hb-tone--info { color: var(--hb-link); }
+.hb-chip.hb-tone--warn { color: var(--hb-warn-text); }
+.hb-chip.hb-tone--err { color: var(--hb-err-text); }
+
+.hb-banner,
+.hb-notice {
+  padding: 6px 10px;
+  border: 1px solid var(--hb-line);
+  border-inline-start: 4px solid var(--hb-tone, var(--hb-line));
+  border-radius: var(--hb-radius);
+  background: var(--hb-soft);
+  font-size: var(--hb-fs-12);
+}
+.hb-banner--sim {
+  --hb-tone: var(--hb-sim);
+  border-style: dashed;
+  border-inline-start-style: solid;
+  background: color-mix(in srgb, var(--hb-sim) 12%, var(--hb-bg));
+}
+/* Real subscription: who may spend it is stated up front; louder once T3 may send. */
+.hb-banner--live {
+  --hb-tone: var(--hb-live);
+  background: color-mix(in srgb, var(--hb-live) 10%, var(--hb-bg));
+}
+.hb-banner--armed {
+  --hb-tone: var(--hb-warn);
+  background: color-mix(in srgb, var(--hb-warn) 12%, var(--hb-bg));
+}
+.hb-wait-note {
+  padding: 7px 10px;
+  border: 1px dashed var(--hb-line);
+  border-radius: var(--hb-radius);
+  background: var(--hb-soft);
+  color: var(--hb-sub);
+  font-size: var(--hb-fs-12);
+}
+
+.hb-code-status,
+.hb-job-feedback { color: var(--hb-tone, inherit); font-size: var(--hb-fs-12); }
+.hb-code-status.hb-tone--ok,
+.hb-job-feedback.hb-tone--ok { color: var(--hb-ok-text); }
+.hb-code-status.hb-tone--warn,
+.hb-job-feedback.hb-tone--warn { color: var(--hb-warn-text); }
+.hb-code-status.hb-tone--err,
+.hb-job-feedback.hb-tone--err { color: var(--hb-err-text); }
+.hb-error-text,
+.hb-job-error { color: var(--hb-err-text); font-size: var(--hb-fs-12); }
+.hb-job-next {
+  color: var(--hb-sub);
+  font-size: var(--hb-fs-12);
+}
+.hb-job-next strong { color: var(--hb-warn); font-weight: 600; }
+/* Keep a short number together at high zoom; long IDs may still wrap within the card. */
+.hb-review-key, .hb-job .hb-hint code { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; vertical-align: top; }
+.hb-hint { color: var(--hb-muted); font-size: var(--hb-fs-12); }
+.hb-empty {
+  padding: 8px 12px;
+  border: 1px dashed var(--hb-line);
+  border-radius: var(--hb-radius);
+  color: var(--hb-muted);
+  font-size: var(--hb-fs-12);
+  text-align: center;
+}
+
+/* Enable steps (real bridge only) */
+.hb-steps {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-block: 8px;
+  padding-inline: 2.1em 12px;
+  border-radius: var(--hb-radius);
+  background: var(--hb-soft);
+  font-size: var(--hb-fs-12);
+}
+.hb-step::marker { color: var(--hb-live); font-weight: 600; }
+.hb-step .hb-chip { vertical-align: 0.05em; }
+
+/* Controls */
+.hb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.hb-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.hb-btn {
+  appearance: none;
+  padding: 5px 12px;
+  border: 1px solid var(--hb-line-strong);
+  border-radius: var(--hb-radius);
+  background: var(--hb-soft);
+  color: var(--hb-fg);
+  font: inherit;
+  font-size: var(--hb-fs-12);
+  line-height: 1.4;
+  cursor: pointer;
+}
+.hb-header-actions .hb-btn,
+.hb-footer .hb-btn { white-space: nowrap; }
+.hb-header-actions .hb-refresh { box-sizing: content-box; inline-size: 4.15em; }
+.hb-btn:hover:not(:disabled) { background: var(--hb-hover); }
+.hb-btn:disabled,
+.hb-btn[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; }
+.hb-btn--primary {
+  border-color: var(--hb-accent);
+  background: var(--hb-accent);
+  color: var(--hb-on-accent);
+  font-weight: 600;
+}
+.hb-btn--primary:hover:not(:disabled) { background: color-mix(in srgb, var(--hb-accent) 86%, var(--hb-fg)); }
+.hb-btn--danger {
+  border-color: color-mix(in srgb, var(--hb-err) 55%, var(--hb-bg));
+  background: transparent;
+  color: var(--hb-err-text);
+}
+.hb-btn--quiet { border-color: var(--hb-line); background: transparent; }
+.hb-btn--chip {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px;
+  padding: 2px 8px;
+  border-color: var(--hb-line);
+  border-radius: 999px;
+  background: transparent;
+  font-size: var(--hb-fs-12);
+}
+.hb-close { padding-inline: 10px; }
+.hb-more { justify-self: start; font-size: var(--hb-fs-12); }
+.hb-jobs-section { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.hb-jobs-section > :not(.hb-section-title):not(.hb-job-tools) { grid-column: 1 / -1; }
+.hb-job-tools { display: flex; gap: 10px; align-items: center; font-size: var(--hb-fs-12); }
+.hb-find-btn { min-block-size: 24px; padding: 2px 8px; font-size: 1em; }
+.hb-find { display: grid; gap: 3px; }
+.hb-find .hb-input { min-inline-size: 0; max-inline-size: none; scroll-margin-block: 4rem; }
+.hb-find .hb-hint:empty { display: none; }
+
+/* Copy for long identifiers: quiet, and on pointer devices only shown where it is wanted. */
+.hb-copy {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-block-size: 24px;
+  min-inline-size: 24px;
+  margin-block: -3px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--hb-radius-sm);
+  background: transparent;
+  color: var(--hb-muted);
+  font: inherit;
+  font-size: var(--hb-fs-12);
+  line-height: 1.6;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hb-copy:hover { border-color: var(--hb-line); color: var(--hb-fg); }
+@media (hover: hover) and (pointer: fine) {
+  .hb-job .hb-copy { opacity: 0; }
+  .hb-job:hover .hb-copy,
+  .hb-job:focus-within .hb-copy { opacity: 1; }
+}
+.hb-id-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.hb-id {
+  min-inline-size: 0;
+  font-size: var(--hb-fs-12);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.hb-field { display: grid; gap: 5px; }
+.hb-label { font-size: var(--hb-fs-12); font-weight: 600; }
+.hb-input {
+  inline-size: 100%;
+  max-inline-size: 24rem;
+  padding: 6px 10px;
+  border: 1px solid var(--hb-line-strong);
+  border-radius: var(--hb-radius);
+  background: Field;
+  color: FieldText;
+  font: inherit;
+}
+.hb-input[aria-invalid="true"] { border-color: var(--hb-err); }
+.hb-input:disabled { cursor: not-allowed; opacity: 0.6; }
+.hb-input--code {
+  max-inline-size: 14rem;
+  font-family: var(--hb-mono-font);
+  font-size: var(--hb-fs-14);
+  letter-spacing: 0.18em;
+}
+.hb-connection {
+  display: grid;
+  gap: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--hb-line);
+  border-radius: var(--hb-radius);
+  background: var(--hb-soft);
+}
+.hb-connection-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.hb-connection-name {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.hb-connection-row .hb-btn { flex-shrink: 0; }
+.hb-check { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.hb-checkbox {
+  flex-shrink: 0;
+  inline-size: 16px;
+  block-size: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--hb-accent);
+}
+.hb-btn:focus-visible,
+.hb-copy:focus-visible,
+.hb-input:focus-visible,
+.hb-connection-name:focus-visible,
+.hb-checkbox:focus-visible,
+.hb-radio:focus-visible,
+.hb-switch:focus-visible,
+.hb-select:focus-visible,
+.hb-details-summary:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--hb-accent));
+  outline-offset: 2px;
+}
+/* Programmatic focus targets (tabIndex=-1): never paint a focus ring (which sticky header/footer would clip). */
+.hb-panel:focus,
+.hb-panel:focus-visible,
+.hb-frame:focus,
+.hb-frame:focus-visible,
+.hb-usage:focus,
+.hb-usage:focus-visible,
+.hb-job:focus,
+.hb-job:focus-visible {
+  outline: none;
+}
+
+/* Jobs, host capabilities, meters, collapsible rules */
+.hb-jobs,
+.hb-caps,
+.hb-meters,
+.hb-meter-rows,
+.hb-rules {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hb-jobs { display: grid; gap: 6px; }
+.hb-job {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+  scroll-margin-block: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--hb-line);
+  border-radius: var(--hb-radius);
+}
+/* A display value of our own would otherwise override the hidden attribute. */
+.hb-job[hidden] { display: none; }
+/* One line: state first, then the identifier, which gives way before the time and endpoint do. */
+.hb-job-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-inline-size: 0;
+}
+.hb-job-id {
+  flex: 0 1 auto;
+  min-inline-size: 3em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb-job-when {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: 8px;
+  margin-inline-start: auto;
+  color: var(--hb-muted);
+  font-size: var(--hb-fs-12);
+  white-space: nowrap;
+}
+.hb-job-route { font-family: var(--hb-mono-font); }
+.hb-caps { display: grid; gap: 6px; }
+.hb-cap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding: 6px 10px;
+  border-radius: var(--hb-radius);
+  background: var(--hb-soft);
+}
+.hb-cap-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-inline-size: 0;
+}
+.hb-cap-name { font-weight: 600; font-size: var(--hb-fs-12); }
+.hb-cap-ver { color: var(--hb-muted); font-size: var(--hb-fs-12); }
+
+/* Subscription meters: what is left, as a number and a bar. */
+.hb-usage { scroll-margin-block: 6px; }
+.hb-meters { display: grid; gap: 6px; }
+.hb-meter {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--hb-radius);
+  background: var(--hb-soft);
+}
+.hb-meter-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+.hb-meter-name { font-weight: 600; font-size: var(--hb-fs-12); }
+.hb-meter-rows { display: grid; gap: 4px; }
+.hb-meter-row {
+  display: grid;
+  grid-template-columns: 4em minmax(0, 1fr) 5.8em 36%;
+  align-items: center;
+  gap: 2px 8px;
+  font-size: var(--hb-fs-12);
+}
+.hb-meter-label { color: var(--hb-sub); }
+.hb-meter-value { color: var(--hb-tone, var(--hb-fg)); font-weight: 600; white-space: nowrap; }
+.hb-meter-label + .hb-meter-value { grid-column: 2 / 4; white-space: normal; }
+.hb-meter-note { color: var(--hb-muted); font-size: var(--hb-fs-12); overflow-wrap: anywhere; }
+.hb-meter-facts { color: var(--hb-muted); font-size: var(--hb-fs-12); }
+.hb-meter-fact { color: var(--hb-tone, var(--hb-muted)); }
+.hb-meter-fact.hb-tone--warn { color: var(--hb-warn-text); }
+.hb-meter-fact.hb-tone--err { color: var(--hb-err-text); }
+.hb-meter-fact.hb-tone--ok { color: var(--hb-ok-text); }
+.hb-bar {
+  position: relative;
+  display: block;
+  min-inline-size: 0;
+  block-size: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--hb-fg) 12%, transparent);
+}
+.hb-bar-fill {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--hb-tone, var(--hb-ok));
+}
+/* An expired reading is shown as history: muted, never in the colours of "available". */
+.hb-meter--stale .hb-bar-fill { background: var(--hb-muted); }
+.hb-meter--stale .hb-meter-value { color: var(--hb-muted); }
+.hb-meter--stale .hb-bar { outline: 1px dashed var(--hb-line-strong); outline-offset: 1px; }
+
+.hb-details {
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--hb-line);
+}
+.hb-details-summary {
+  width: max-content;
+  max-inline-size: 100%;
+  padding: 2px 4px;
+  border-radius: var(--hb-radius-sm);
+  color: var(--hb-muted);
+  font-size: var(--hb-fs-12);
+  cursor: pointer;
+}
+.hb-details-summary:hover { color: var(--hb-fg); }
+.hb-details-body { margin-block-start: 8px; }
+.hb-details > .hb-section { margin-block-start: 8px; }
+.hb-rules {
+  display: grid;
+  gap: 4px;
+  margin-block-start: 6px;
+  padding: 10px 12px;
+  border-radius: var(--hb-radius);
+  background: var(--hb-soft);
+  color: var(--hb-muted);
+  font-size: var(--hb-fs-12);
+}
+
+/*
+ * Host wrapper rendered by the main controller (index.tsx): trigger, dialog,
+ * warning and loading states. Compact 28px composer rhythm keeps the native
+ * DSH model menu clear even in narrow windows.
+ */
+.hb-dock {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+  flex: 0 1 auto;
+  -webkit-app-region: no-drag;
+}
+.hb-open {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 62px;
+  gap: 5px;
+  block-size: 28px;
+  min-inline-size: 0;
+  max-inline-size: 11rem;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, currentColor 26%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--hb-fs-12);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.hb-open-text {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hb-open:hover { background: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, currentColor 8%, transparent)); }
+.hb-open:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--hb-accent)); outline-offset: 0; }
+/* The real bridge: a small mark beside the label, readable on light and dark hosts. */
+.hb-open--live::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  inline-size: 0.48em;
+  block-size: 0.48em;
+  border-radius: 50%;
+  background: #0d9488;
+}
+.hb-open--pending {
+  border-color: var(--dsw-alias-state-business-primary, light-dark(#0b57d0, #a8c7fa));
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #0b57d0) 12%, transparent);
+}
+.hb-open--connected {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, #116329) 45%, transparent);
+}
+.hb-open--connected.hb-open--live::before {
+  background: none;
+  border: solid var(--dsw-alias-state-success-primary, light-dark(#116329, #6ee7b7));
+  border-width: 0 2px 2px 0;
+  border-radius: 0;
+  inline-size: 0.35em;
+  block-size: 0.65em;
+  transform: translateY(-0.12em) rotate(45deg);
+}
+.hb-open--err {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #b42318) 55%, transparent);
+}
+.hb-sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* A compact in-window dialog, never a large window and never covered by titlebar drag. */
+.hb-modal {
+  box-sizing: border-box;
+  inline-size: min(34rem, calc(100vw - 16px));
+  max-inline-size: calc(100vw - 16px);
+  max-block-size: calc(100vh - 96px);
+  max-block-size: calc(100dvh - 96px);
+  -webkit-app-region: no-drag;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  border-radius: var(--dsw-radius-panel, 28px);
+  background: var(--hb-bg);
+  color: var(--hb-fg);
+  box-shadow: var(--dsw-elevation-prominent, 0 12px 32px rgb(0 0 0 / 0.22));
+}
+/* Open: a column whose body alone scrolls (closed dialogs keep the browser's display: none). */
+.hb-modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+.hb-modal:focus,
+.hb-modal:focus-visible { outline: none; }
+.hb-modal::backdrop {
+  top: var(--dsh-frame-chrome-top, 0px);
+  background: var(--dsw-alias-bg-mask-1, light-dark(rgb(0 0 0 / 0.24), rgb(0 0 0 / 0.5)));
+}
+.hb-modal > .hb-panel,
+.hb-modal > .hb-frame {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  max-inline-size: none;
+}
+.hb-modal .hb-body {
+  /* Below this the dialog scrolls as a whole, with header and footer kept by sticky. */
+  min-block-size: 4.5rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.hb-loading {
+  display: grid;
+  gap: 8px;
+}
+.hb-loading-title { color: var(--hb-fg); font-weight: 600; }
+.hb-loading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Settings section (index.tsx): live status card, parallel toggle, open-panel entry, and concise notes. */
+.hb-help {
+  display: grid;
+  gap: 10px;
+  color: var(--hb-fg);
+  font-size: var(--hb-fs-13);
+  line-height: 1.5;
+}
+.hb-help-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.hb-help-head > h3 {
+  margin: 0;
+  font-size: var(--hb-fs-16);
+  font-weight: 600;
+}
+.hb-help > h3,
+.hb-help > h4,
+.hb-help > p { margin: 0; }
+.hb-help > h3 { font-size: var(--hb-fs-16); font-weight: 600; }
+.hb-help > h4 { font-size: var(--hb-fs-14); font-weight: 600; margin-block-start: 4px; }
+.hb-help > ol { margin: 0; padding-inline-start: 1.4em; display: grid; gap: 4px; }
+.hb-settings-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--hb-line);
+  border-radius: var(--hb-radius);
+  background: var(--hb-soft);
+}
+.hb-settings-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.hb-settings-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-inline-size: 0;
+}
+.hb-settings-status .hb-chip {
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--hb-fg);
+  font-size: var(--hb-fs-13);
+  font-weight: 600;
+}
+.hb-settings-status .hb-chip::before {
+  content: "";
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--hb-tone, var(--hb-muted));
+}
+.hb-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.hb-settings-note {
+  margin: 0;
+  color: var(--hb-sub);
+  font-size: var(--hb-fs-12);
+}
+.hb-settings-parallel {
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--hb-line);
+}
+.hb-settings-parallel .hb-parallel {
+  padding-block-end: 0;
+  border-block-end: 0;
+}
+
+/* Medium-narrow composer: keep the trigger compact so the native model menu stays visible. */
+
+@media (max-width: 40rem) {
+  .hb-open { max-inline-size: 7.5rem; padding: 0 7px; }
+}
+
+/* Narrow screens: tighter spacing, full-width fields and buttons that are easy to hit. */
+@media (max-width: 30rem) {
+  .hb-header { padding: 10px 12px 8px; }
+  .hb-meter-row { grid-template-columns: 4em minmax(0, 1fr) 5.8em; }
+  .hb-meter-note { grid-column: 2 / -1; }
+  .hb-meter-fact { display: block; }
+  .hb-meter-separator { display: none; }
+  .hb-flash .hb-notice { margin-inline: 12px; }
+  .hb-readout { margin-inline: 12px; }
+  .hb-readout .hb-read-error { margin-inline: 0; }
+  .hb-body { gap: 12px; padding: 10px 12px 12px; }
+  .hb-footer { padding: 8px 12px; }
+  .hb-kv { gap: 4px 10px; }
+  .hb-kv--pairs { grid-template-columns: max-content minmax(0, 1fr); }
+  .hb-input,
+  .hb-input--code { max-inline-size: none; }
+  .hb-actions > .hb-btn { flex: 1 1 auto; }
+  .hb-job-head { flex-wrap: wrap; }
+  .hb-job-id { flex: 1 1 8em; }
+  .hb-cap { align-items: flex-start; }
+}
+@media (max-width: 18rem) {
+  .hb-snapshot { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 17rem) {
+  .hb-usage-jump { display: none; }
+}
+/* Give the reading pane more room at high zoom. Keep control sizes and the
+   one-line feedback slot fixed even during failure and retry. */
+@media (max-height: 420px) {
+  .hb-header--panel { padding-block: 4px 1px; row-gap: 0; }
+  .hb-snapshot .hb-chip { line-height: 1.25; }
+  .hb-readout { block-size: 1.5em; margin-block-start: 1px; }
+  .hb-read-note { padding-block-start: 0; }
+  .hb-body { gap: 8px; padding-block: 6px 8px; }
+  .hb-footer { padding-block: 2px 4px; }
+}
+@media (pointer: coarse) {
+  .hb-btn { min-block-size: 2.5rem; }
+  .hb-btn--chip { min-block-size: 2rem; }
+  .hb-copy { min-block-size: 2rem; }
+  .hb-checkbox { inline-size: 1.25em; block-size: 1.25em; margin-block-start: 0.1em; }
+}
+
+/* Windows high contrast and other forced palettes. */
+/*
+ * Layout 0.2.16. One status line in the header says whether the bridge can be used; what needs
+ * the owner sits in the fixed strip below it; then what is left of the subscriptions, then the
+ * tasks as flat rows. Colour appears only on 8px state dots, attention prompts and nearly empty
+ * bars. Sizes: title 15/600, text 13, secondary 12; spacing 4/8/12/16 only.
+ */
+.hb-panel {
+  /* DSH's tertiary label is 3.7:1 on white; 12px secondary text needs the secondary label. */
+  --hb-muted: var(--dsw-alias-label-secondary, light-dark(#59636e, #9198a1));
+  font-size: var(--hb-fs-14);
+  line-height: 1.55;
+}
+/* Amber is a marker, not a text colour: on white it is near 2:1. */
+.hb-banner .hb-strong,
+.hb-usage-error { color: var(--hb-fg); }
+.hb-header--panel { gap: 2px 8px; padding: 16px 24px 8px; border-block-end: 0; }
+.hb-title { font-size: var(--hb-fs-16); font-weight: 600; line-height: 24px; }
+.hb-header-actions { gap: 4px; }
+.hb-btn--icon,
+.hb-header-actions .hb-refresh {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--hb-sub);
+  font-size: var(--hb-fs-16);
+  line-height: 1;
+}
+.hb-btn--icon:hover:not(:disabled) { color: var(--hb-fg); }
+.hb-icon { display: block; }
+.hb-refresh[aria-busy="true"] .hb-icon { opacity: 0.45; }
+
+/* A state is a dot and words: the dot carries the colour, the words stay in the text colour. */
+.hb-status { color: var(--hb-muted); font-size: var(--hb-fs-12); }
+.hb-status .hb-chip,
+.hb-job-head > .hb-chip,
+.hb-meter-head > .hb-chip {
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--hb-fg);
+  font-size: var(--hb-fs-13);
+  font-weight: 600;
+  line-height: inherit;
+}
+.hb-status .hb-chip::before,
+.hb-job-head > .hb-chip::before,
+.hb-meter-head > .hb-chip::before {
+  content: "";
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--hb-tone, var(--hb-muted));
+}
+/* A long badge wraps inside the name column instead of running under the windows. */
+.hb-meter-head > .hb-chip { min-inline-size: 0; color: var(--hb-fg); font-size: var(--hb-fs-12); white-space: normal; word-break: keep-all; }
+.hb-status .hb-chip { white-space: normal; }
+@media (max-width: 26rem) {
+  .hb-status-meta-warn { display: none; }
+}
+
+/* The fixed strip: one line, the same height in every phase, so a refresh never moves the body. */
+.hb-flash { padding: 0 24px; border-block-end: 1px solid var(--hb-line); }
+.hb-flash .hb-notice { margin: 0 0 8px; }
+.hb-readout {
+  display: grid;
+  align-content: center;
+  block-size: 36px;
+  margin: 0;
+  color: var(--hb-muted);
+  font-size: var(--hb-fs-12);
+}
+.hb-readout:has(.hb-notice) { block-size: auto; max-block-size: 6.5em; padding-block: 4px 8px; }
+.hb-readout .hb-read-error:empty { display: none; }
+.hb-read-note {
+  display: flex;
+  align-items: center;
+  gap: 4px 8px;
+  min-inline-size: 0;
+  padding: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.hb-flash--attn .hb-read-note {
+  block-size: 30px;
+  padding-inline: 12px 8px;
+  border-inline-start: 3px solid var(--hb-warn);
+  border-radius: 0 var(--hb-radius-sm) var(--hb-radius-sm) 0;
+  background: color-mix(in srgb, var(--hb-warn) 10%, transparent);
+  color: var(--hb-fg);
+  font-size: var(--hb-fs-13);
+}
+.hb-attn { font-weight: 600; }
+.hb-flash--attn .hb-jump { margin-inline-start: auto; }
+.hb-jump { min-block-size: 24px; text-decoration: none; }
+.hb-jump:hover { text-decoration: underline; }
+
+.hb-body { gap: 12px; padding: 10px 24px 12px; }
+.hb-section { gap: 4px; }
+.hb-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-inline-size: 0;
+}
+.hb-section-title { color: var(--hb-fg); font-size: var(--hb-fs-14); font-weight: 600; letter-spacing: 0; }
+.hb-route-line {
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--hb-muted);
+  font-size: var(--hb-fs-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb-hint { font-size: var(--hb-fs-12); }
+.hb-empty { padding: 8px 0; border: 0; border-radius: 0; font-size: var(--hb-fs-13); text-align: start; }
+.hb-banner,
+.hb-notice { padding: 8px 12px; border: 0; border-inline-start: 3px solid var(--hb-tone, var(--hb-line)); border-radius: 0 var(--hb-radius-sm) var(--hb-radius-sm) 0; font-size: var(--hb-fs-13); }
+
+/* Subscriptions: one line each, the name on the left and its windows side by side. */
+.hb-usage { scroll-margin-block: 8px; }
+.hb-meters { display: grid; gap: 6px; }
+.hb-meter {
+  display: grid;
+  grid-template-columns: 8.25rem minmax(0, 1fr);
+  align-items: start;
+  gap: 0 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.hb-meter-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-inline-size: 0; }
+/* One-line rows (several accounts, narrow windows) take the whole row, not the name column. */
+.hb-meter > .hb-meter-compact { grid-column: 1 / -1; }
+.hb-meter-name { font-weight: 600; }
+.hb-meter-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6.25rem, 1fr));
+  gap: 0 12px;
+  min-inline-size: 0;
+}
+.hb-meter-compact {
+  grid-column: 1 / -1;
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  inline-size: 100%;
+  min-block-size: 24px;
+  padding: 2px 6px;
+  margin-inline: -6px;
+  border: 0;
+  border-radius: var(--hb-radius-sm);
+  background: transparent;
+  color: var(--hb-fg);
+  font: inherit;
+  font-size: var(--hb-fs-12);
+  line-height: 1.4;
+  text-align: start;
+  cursor: pointer;
+}
+.hb-meter-compact:hover { background: var(--hb-hover); }
+.hb-meter-compact:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--hb-accent));
+  outline-offset: 2px;
+}
+.hb-meter-compact--plain { cursor: default; }
+.hb-meter-compact--plain:hover { background: transparent; }
+.hb-meter-compact-text { min-inline-size: 0; flex: 1 1 auto; overflow-wrap: break-word; }
+.hb-meter-compact-name { font-weight: 600; color: var(--hb-fg); }
+.hb-meter-compact-val { font-weight: 600; color: var(--hb-fg); }
+.hb-meter-compact-val.hb-tone--warn { color: var(--hb-warn-text); }
+.hb-meter-compact-val.hb-tone--err { color: var(--hb-err-text); }
+.hb-meter-compact-meta { color: var(--hb-muted); display: inline-block; word-break: keep-all; }
+.hb-meter-compact-meta.hb-tone--warn { color: var(--hb-warn-text); font-weight: 600; }
+.hb-meter-compact-meta.hb-tone--err { color: var(--hb-err-text); font-weight: 600; }
+.hb-meter--group { grid-template-columns: minmax(0, 1fr); padding-block-start: 2px; }
+.hb-meter:not(:has(.hb-meter-rows)):not(:has(.hb-meter-facts)) { grid-template-columns: minmax(0, 1fr); }
+.hb-meter--group > .hb-meter-head { justify-content: flex-start; gap: 4px 8px; }
+.hb-meter-group-name { font-size: var(--hb-fs-12); font-weight: 600; color: var(--hb-sub); }
+.hb-meter--stale .hb-meter-compact-name,
+.hb-meter--stale .hb-meter-compact-val { color: var(--hb-muted); font-weight: 400; }
+.hb-meter-compact-caret {
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-end: 2px;
+  border-inline-end: 1.5px solid var(--hb-sub);
+  border-block-end: 1.5px solid var(--hb-sub);
+  transform: translateY(-2px) rotate(45deg);
+}
+.hb-meter-compact[aria-expanded="true"] .hb-meter-compact-caret {
+  transform: translateY(1px) rotate(225deg);
+}
+.hb-meter-expand {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 4px;
+  padding-block-start: 4px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--hb-line);
+}
+.hb-meter-row {
+  display: grid;
+  /* Drawn like Smart Flash: the window and what is left on one line, a full-width bar under it, so every window's
+     bar is as long as its column (they used to shrink by the width of their labels). */
+  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-areas: "label value" "bar bar" "note note";
+  align-items: center;
+  gap: 3px 6px;
+  min-inline-size: 0;
+}
+.hb-meter-row > .hb-meter-label { grid-area: label; color: var(--hb-sub); }
+.hb-meter-row > .hb-meter-value { grid-area: value; justify-self: end; color: var(--hb-fg); }
+.hb-meter-row > .hb-bar { grid-area: bar; }
+.hb-meter-row > .hb-meter-note { grid-area: note; color: var(--hb-muted); font-size: var(--hb-fs-12); }
+.hb-meter-facts { grid-column: 2; color: var(--hb-muted); font-size: var(--hb-fs-12); }
+.hb-bar { block-size: 4px; background: color-mix(in srgb, var(--hb-fg) 10%, transparent); }
+/* Same scale as Smart Flash: ≥25% green, 10–25% amber, under 10% red, an old reading grey. */
+.hb-bar--ok .hb-bar-fill { background: var(--hb-ok); }
+.hb-bar--warn .hb-bar-fill { background: var(--hb-warn); }
+.hb-bar--err .hb-bar-fill { background: var(--hb-err); }
+.hb-meter--stale .hb-bar .hb-bar-fill { background: var(--hb-muted); }
+.hb-meter-time { flex-basis: 100%; color: var(--hb-muted); font-size: var(--hb-fs-12); word-break: keep-all; }
+.hb-meter-row.hb-tone--warn > .hb-meter-value { color: var(--hb-warn-text); font-weight: 600; }
+.hb-meter--stale .hb-meter-name,
+.hb-meter--stale .hb-meter-label,
+.hb-meter--stale .hb-meter-value { color: var(--hb-muted); }
+
+/* Tasks: flat rows between hairlines, no cards. */
+.hb-jobs-section { display: grid; grid-template-columns: minmax(0, 1fr); }
+.hb-jobs-section > * { grid-column: 1 / -1; }
+.hb-cleanup-btn,
+.hb-find-btn {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--hb-sub);
+  font-size: var(--hb-fs-12);
+}
+.hb-find-btn { margin-inline-end: -6px; }
+.hb-cleanup-btn:hover:not(:disabled),
+.hb-find-btn:hover:not(:disabled) { background: var(--hb-hover); color: var(--hb-fg); }
+.hb-find { margin-block-end: 4px; }
+.hb-jobs { gap: 0; border-block-start: 1px solid var(--hb-line); }
+.hb-job {
+  gap: 3px;
+  padding: 6px 0;
+  border: 0;
+  border-block-end: 1px solid var(--hb-line);
+  border-radius: 0;
+  scroll-margin-block: 8px;
+}
+.hb-job-head { gap: 8px; }
+.hb-job-head > .hb-chip { flex: none; min-inline-size: 6.5rem; }
+.hb-job-id { color: var(--hb-sub); font-size: var(--hb-fs-12); }
+.hb-job-when { margin-inline-start: auto; gap: 8px; font-size: var(--hb-fs-12); }
+/* Everything under the head lines up with the state words, past the dot. */
+.hb-job > :not(.hb-job-head) { margin-inline-start: 14px; }
+.hb-job-next { color: var(--hb-fg); font-size: var(--hb-fs-13); }
+.hb-job-next strong { color: inherit; font-weight: 600; }
+.hb-job-next .hb-job-error { color: inherit; font-size: inherit; }
+.hb-review-key { display: inline; margin-inline-start: 4px; color: var(--hb-sub); }
+.hb-job-foot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 12px;
+  min-inline-size: 0;
+}
+.hb-job-foot:empty { display: none; }
+.hb-job-foot > .hb-job-act { grid-column: 2; grid-row: 1; justify-self: end; }
+.hb-job-act { display: inline-flex; align-items: center; justify-content: center; min-block-size: 24px; padding: 0 8px; font-size: var(--hb-fs-12); white-space: nowrap; }
+/* Eight characters, always: the full number is in the hover title, the copy button and the screen-reader text. */
+.hb-job-id-rest {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Optional actions are words in the secondary grey until pointed at; the decision the owner must make keeps its
+   outline, and each section keeps one blue way in (查找任务). Cancelling turns to the warning colour on hover. */
+.hb-btn--text { border-color: transparent; background: transparent; color: var(--hb-sub); }
+.hb-btn--text:hover:not(:disabled) { color: var(--hb-fg); }
+.hb-btn--text.hb-job-act:hover:not(:disabled) { color: color-mix(in srgb, var(--hb-warn) 70%, var(--hb-fg)); }
+.hb-job-foot .hb-btn { flex: none; white-space: nowrap; }
+.hb-btn--text:hover:not(:disabled) { background: var(--hb-hover); }
+.hb-job-feedback { font-size: var(--hb-fs-12); }
+.hb-confirm { gap: 8px; }
+.hb-more { display: inline-flex; align-items: center; justify-self: start; min-block-size: 24px; margin-block-start: 0; margin-inline-start: -4px; padding: 0 4px; border: 0; background: none; color: var(--hb-sub); font-size: var(--hb-fs-12); }
+.hb-more:hover { color: var(--hb-fg); }
+
+/* Details: three quiet disclosures in one row; an open one takes the full width. */
+.hb-disclosures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 4px 16px;
+  min-inline-size: 0;
+}
+.hb-disclosures > .hb-details { padding: 0; border: 0; }
+.hb-disclosures > .hb-details[open] { flex: 1 0 100%; }
+.hb-details-summary { min-block-size: 24px; padding: 3px 4px; color: var(--hb-sub); font-size: var(--hb-fs-13); font-weight: 400; line-height: 18px; }
+.hb-details-body { display: grid; gap: 8px; margin-block-start: 8px; }
+
+/* Footer: 管理连接 and 关闭 only, sharing one outline button style. */
+.hb-footer { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "toggle close"; padding: 8px 24px 12px; }
+.hb-footer--open { grid-template-areas: "manage manage" "toggle close"; }
+.hb-footer .hb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 28px;
+  padding: 0 12px;
+  font-size: var(--hb-fs-13);
+  line-height: 1;
+}
+.hb-manage-toggle::after { vertical-align: 0; }
+
+/* Entry in the composer row: native chip metrics (28px, 8px radius, 13/20, secondary label, no outline).
+   It folds with DSH's own model button: the row sets --dsh-composer-model-text-display: none when it is
+   short of room, so the word leaves the layout but stays the button's accessible name and tooltip. */
+.hb-open {
+  inline-size: auto;
+  gap: 4px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 8px);
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-size: var(--hb-fs-13);
+  font-weight: 600;
+  line-height: 20px;
+}
+.hb-open--pending,
+.hb-open--connected,
+.hb-open--err { border: 0; }
+.hb-open--err { color: var(--dsw-alias-state-error-primary, light-dark(#b42318, #f85149)); }
+.hb-open--live::before { background: var(--dsw-alias-state-success-primary, light-dark(#116329, #3fb950)); }
+.hb-open-icon { display: var(--dsh-composer-model-icon-display, none); flex: none; inline-size: 16px; block-size: 16px; font-size: var(--hb-fs-14); line-height: 16px; text-align: center; }
+.hb-open-icon::before { content: "⇄"; }
+@container style(--dsh-composer-model-text-display: none) {
+  .hb-open-text {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+/* DSH 0.4.0 scopes --dsh-composer-model-* to the sibling model button; fall back to the row's attribute. */
+[data-model-compact] .hb-open-icon { display: block; }
+[data-model-compact] .hb-open-text {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Panel buttons in DSH's own weights: ink primary, 0.5px inner outline, 8px corners. */
+.hb-btn {
+  min-block-size: 28px;
+  border-color: transparent;
+  border-radius: var(--hb-radius-sm);
+  background: transparent;
+  box-shadow: inset 0 0 0 0.5px var(--dsw-alias-border-l3, var(--hb-line-strong));
+}
+.hb-btn--primary {
+  border-color: transparent;
+  background: var(--dsw-alias-button-primary-fill, var(--hb-fg));
+  box-shadow: none;
+  color: var(--dsw-alias-label-primary-foreground, var(--hb-bg));
+  font-weight: 600;
+}
+.hb-btn--primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover, color-mix(in srgb, var(--hb-fg) 86%, var(--hb-bg))); }
+.hb-btn--quiet,
+.hb-btn--text,
+.hb-btn--icon,
+.hb-find-btn,
+.hb-more { box-shadow: none; }
+.hb-btn--danger { box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--hb-err) 55%, transparent); }
+
+/* Narrow (≤ 30rem, also a 640px window at 200%): windows stack, task rows fold to two lines. */
+@media (max-width: 30rem) {
+  .hb-modal { border-radius: var(--dsw-radius-lg, 16px); }
+  .hb-header--panel { padding: 10px 12px 8px; }
+  .hb-flash { padding-inline: 12px; }
+  .hb-body { gap: 12px; padding: 10px 12px 12px; }
+  .hb-footer { padding: 8px 12px; }
+  .hb-meters { gap: 4px; }
+  .hb-meter { grid-template-columns: minmax(0, 1fr); }
+  .hb-meter-facts { grid-column: 1; }
+  .hb-meter-rows { grid-template-columns: minmax(0, 1fr); }
+  /* State and time on the first line, the full task number on the second: never cut. */
+  .hb-job-head {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+    grid-template-areas: "state . when" "id id copy";
+    gap: 0 8px;
+  }
+  .hb-job-head > .hb-chip { grid-area: state; min-inline-size: 0; }
+  .hb-job-head > .hb-job-id { grid-area: id; padding-inline-start: 14px; white-space: normal; overflow-wrap: anywhere; }
+  .hb-job-head > .hb-copy { grid-area: copy; }
+  .hb-job-head > .hb-job-when { grid-area: when; }
+  /* The session a task runs in gets a line of its own in a narrow window. */
+  .hb-job-head > .hb-job-place { grid-column: 1 / -1; }
+  .hb-job-foot { grid-template-columns: minmax(0, 1fr); }
+  .hb-job-foot > .hb-job-act { grid-column: 1; grid-row: auto; justify-self: start; }
+  .hb-manage { max-block-size: min(48vh, 20rem); }
+  .hb-remember-config pre { max-block-size: 8rem; }
+}
+
+@media (max-height: 420px) {
+  .hb-header--panel { padding: 6px 12px 4px; row-gap: 0; }
+  .hb-title { font-size: var(--hb-fs-16); line-height: 20px; }
+  .hb-readout { block-size: 28px; }
+  .hb-flash--attn .hb-read-note { block-size: 24px; }
+  .hb-body { gap: 8px; padding: 8px 12px 8px; }
+  .hb-job { padding: 6px 0; gap: 2px; }
+  .hb-footer { padding: 4px 12px 6px; }
+  .hb-footer .hb-btn { min-block-size: 24px; }
+}
+
+@media (forced-colors: active) {
+  .hb-modal,
+  .hb-chip,
+  .hb-banner,
+  .hb-notice,
+  .hb-wait-note,
+  .hb-job,
+  .hb-cap,
+  .hb-connection,
+  .hb-pair,
+  .hb-empty,
+  .hb-rules,
+  .hb-steps,
+  .hb-meter,
+  .hb-manage,
+  .hb-bar { border: 1px solid CanvasText; }
+  .hb-bar-fill { forced-color-adjust: none; background: CanvasText; }
+  .hb-meter--stale .hb-bar-fill { background: GrayText; }
+  .hb-btn--primary { border: 2px solid ButtonText; }
+  .hb-btn:disabled,
+  .hb-btn[aria-disabled="true"] { color: GrayText; opacity: 1; }
+  .hb-copy { border-color: ButtonText; opacity: 1; }
+  .hb-open--live::before { forced-color-adjust: none; background: CanvasText; }
+}
+
+/* 0.2.17 visual pass: DSH line icons, quiet disclosures, a strip that is absent when it has nothing to
+   say, and an enable form with one clear action. Colour stays on dots, things to act on and low quota. */
+.hb-icon { inline-size: 16px; block-size: 16px; }
+.hb-open-icon::before { content: none; }
+.hb-open-icon > svg { display: block; }
+
+/* The browser's filled triangle reads heavier than the words; DSH uses a thin chevron. Turned, not animated. */
+.hb-details-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+}
+.hb-details-summary::-webkit-details-marker { display: none; }
+.hb-details-summary::before {
+  content: "";
+  flex: none;
+  inline-size: 5px;
+  block-size: 5px;
+  margin-inline: 2px 1px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.hb-details[open] > .hb-details-summary::before { transform: translateY(-2px) rotate(45deg); }
+/* 管理连接 opens upward over the footer: the same thin chevron, pointing down closed and up open. */
+.hb-manage-toggle::after {
+  inline-size: 5px;
+  block-size: 5px;
+  margin-inline: 8px 2px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+  vertical-align: middle;
+}
+.hb-manage-toggle[aria-expanded="true"]::after { border-block-end: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(1px) rotate(-135deg); }
+.hb-manage-toggle[data-hb-page="true"]::after { content: none; }
+
+/* Nothing to act on: the strip keeps only its divider (and its live regions for screen readers). */
+.hb-flash--quiet .hb-readout { block-size: 0; overflow: hidden; }
+
+/* Before enabling, the reason is plain text in the body, not a red alarm. */
+.hb-unavailable { margin: 0; color: var(--hb-sub); font-size: var(--hb-fs-13); line-height: 20px; }
+.hb-unavailable .hb-strong { color: var(--hb-fg); font-weight: 600; }
+
+/* Enable: steps as one quiet list, the field, one line of help with the quick fills, then the action. */
+.hb-steps {
+  gap: 2px;
+  margin-block-end: 8px;
+  padding: 0 0 0 1.4em;
+  border-radius: 0;
+  background: none;
+  color: var(--hb-sub);
+  font-size: var(--hb-fs-12);
+  line-height: 18px;
+}
+.hb-step::marker { color: var(--hb-muted); font-weight: 400; }
+.hb-step .hb-chip { margin-inline-start: 4px; }
+.hb-field { gap: 6px; }
+.hb-field > .hb-label { color: var(--hb-fg); font-size: var(--hb-fs-13); font-weight: 600; }
+.hb-quick-row { gap: 2px 6px; }
+.hb-quick-row > p.hb-hint { flex: 1 1 100%; margin: 0; }
+.hb-quick-label { margin-inline-end: 2px; }
+.hb-btn--chip {
+  min-block-size: 24px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  box-shadow: none;
+  color: var(--hb-link);
+  font-size: var(--hb-fs-12);
+  line-height: 20px;
+}
+.hb-btn--chip:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, var(--hb-hover)); }
+/* A primary that cannot be pressed yet steps back to an outline instead of a grey slab, keeping ≥4.5:1 text contrast. */
+.hb-btn--primary:disabled,
+.hb-btn--primary[aria-disabled="true"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 0.5px var(--dsw-alias-border-l3, var(--hb-line-strong));
+  color: var(--hb-muted);
+  opacity: 1;
+}
+
+/* 0.2.20 in-panel 「记住这台电脑」 controls inside 管理连接. */
+.hb-remember {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--hb-line);
+  border-radius: var(--hb-radius-sm);
+  background: var(--hb-soft);
+}
+.hb-remember-confirm,
+.hb-remember-config {
+  display: grid;
+  gap: 8px;
+  padding-block-start: 6px;
+  border-block-start: 1px solid var(--hb-line);
+}
+.hb-remember-config pre {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--hb-line);
+  border-radius: var(--hb-radius-sm);
+  background: var(--hb-bg);
+  font-size: var(--hb-fs-12);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-block-size: 12rem;
+  overflow: auto;
+}
+
+/* Keyboard focus on the composer entry must show like the ⚡ entry: an explicit color chain (the panel-scoped
+   --hb-accent is not defined on the dock) and enough specificity to beat the host chip reset. */
+.hb-dock .hb-open:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, light-dark(#0b57d0, #a8c7fa)));
+  outline-offset: 1px;
+}
+
+/* 0.2.19 · several tasks at once (P05). Same ink, lines and type as the rest; no new colours. */
+/* A failed refresh keeps the strip's height: one line, the alert still carries the whole sentence. */
+.hb-readout:has(.hb-notice) { block-size: 36px; max-block-size: none; padding-block: 0; }
+.hb-readout .hb-read-error.hb-notice { margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@media (max-height: 420px) {
+  .hb-readout:has(.hb-notice) { block-size: 28px; }
+}
+.hb-status-main { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 6px; min-inline-size: 0; }
+.hb-status-load {
+  color: var(--hb-fg);
+  font-size: var(--hb-fs-13);
+  font-variant-numeric: tabular-nums;
+  max-inline-size: 100%;
+  white-space: normal;
+}
+.hb-status-load > span { white-space: nowrap; }
+.hb-status-load::before { content: "·"; margin-inline-end: 6px; color: var(--hb-muted); }
+.hb-attn-place { min-inline-size: 0; overflow: hidden; color: var(--hb-sub); font-size: var(--hb-fs-12); text-overflow: ellipsis; }
+/* Where a task runs: the work session's DSH title, cut before the time is. */
+.hb-job-place {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 2px;
+  min-inline-size: 0;
+  color: var(--hb-sub);
+  font-size: var(--hb-fs-12);
+}
+.hb-job-place-name {
+  min-inline-size: 2em;
+  max-inline-size: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb-btn--text.hb-job-open,
+.hb-btn--text.hb-queue-toggle,
+.hb-intro .hb-btn--text,
+.hb-other-session .hb-btn--text {
+  min-block-size: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  box-shadow: none;
+  color: var(--hb-sub);
+  font-size: var(--hb-fs-12);
+  white-space: nowrap;
+}
+.hb-btn--text.hb-job-open:hover,
+.hb-btn--text.hb-queue-toggle:hover,
+.hb-intro .hb-btn--text:hover,
+.hb-other-session .hb-btn--text:hover { background: var(--dsw-alias-interactive-bg-hover, var(--hb-hover)); color: var(--hb-fg); }
+/* Tasks waiting for a work session: one quiet line in the list until opened. */
+.hb-queue {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 36px;
+  padding: 4px 0;
+  border-block-end: 1px solid var(--hb-line);
+  color: var(--hb-fg);
+  font-size: var(--hb-fs-13);
+  font-variant-numeric: tabular-nums;
+}
+.hb-queue-text { display: inline-flex; flex: 1 1 auto; align-items: center; gap: 6px; min-inline-size: 0; }
+.hb-queue-dot {
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--hb-muted);
+}
+.hb-queue--open { min-block-size: 28px; font-size: var(--hb-fs-12); }
+/* One line after an upgrade: what is new and that it can be turned off. */
+.hb-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
+  margin: 0;
+  color: var(--hb-sub);
+  font-size: var(--hb-fs-12);
+  line-height: 18px;
+}
+.hb-intro-text { flex: 1 1 14em; min-inline-size: 0; }
+/* 连接与授权: the owner's switch and limit, then one line on what it means. */
+.hb-parallel { display: grid; gap: 4px; padding-block-end: 8px; border-block-end: 1px solid var(--hb-line); }
+.hb-parallel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-block-size: 28px;
+  color: var(--hb-fg);
+  font-size: var(--hb-fs-13);
+  line-height: 20px;
+}
+.hb-switch-label { display: inline-flex; align-items: center; gap: 8px; min-block-size: 24px; cursor: pointer; }
+.hb-parallel-max-label { display: inline-flex; align-items: center; min-block-size: 24px; cursor: pointer; }
+.hb-switch {
+  appearance: none;
+  box-sizing: border-box;
+  position: relative;
+  flex: none;
+  inline-size: 36px;
+  block-size: 24px;
+  margin: 0;
+  border: 0;
+  border-block: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--dsw-alias-border-l3, color-mix(in srgb, CanvasText 18%, Canvas));
+  background-clip: padding-box;
+  font-size: var(--hb-fs-13);
+  cursor: pointer;
+  transition: background-color .15s;
+}
+.hb-switch::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  inline-size: 16px;
+  block-size: 16px;
+  border-radius: 50%;
+  background: var(--dsw-alias-switch-thumb, Canvas);
+  box-shadow: 0 1px 2px rgb(0 0 0 / .16);
+  transition: transform .15s;
+}
+.hb-switch:checked { background: var(--dsw-alias-brand-primary, var(--hb-fg)); background-clip: padding-box; }
+.hb-switch:checked::before { transform: translateX(16px); }
+.hb-switch:disabled { cursor: default; opacity: .4; }
+.hb-select {
+  min-block-size: 28px;
+  padding: 0 4px 0 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: transparent;
+  box-shadow: inset 0 0 0 0.5px var(--dsw-alias-border-l3, var(--hb-line-strong));
+  color: var(--hb-fg);
+  font: inherit;
+  font-size: var(--hb-fs-13);
+  font-variant-numeric: tabular-nums;
+}
+.hb-select:disabled { color: var(--hb-muted); }
+@media (prefers-reduced-motion: reduce) {
+  .hb-switch, .hb-switch::before { transition: none; }
+}
+@media (max-width: 30rem) {
+  .hb-status-main { display: contents; }
+  .hb-status-load { grid-column: 1 / -1; grid-row: 2; padding-inline-start: 14px; }
+  .hb-status-load::before { content: none; }
+  .hb-job-head { grid-template-areas: "state place when" "id id copy" "sub sub sub"; }
+  .hb-job-head > .hb-job-place { grid-area: place; justify-self: start; max-inline-size: 100%; }
+  .hb-job-head > .hb-job-when { grid-area: when; justify-self: end; margin-inline-start: 0; }
+  .hb-job-head > .hb-job-subagents { grid-area: sub; padding-inline-start: 14px; }
+  .hb-job-place-name { max-inline-size: none; }
+}
+/* Mirror narrow task-row grid when the panel is rendered in narrow mode (360px / split view). */
+.hb-panel[data-hb-narrow="true"] .hb-job-head {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  grid-template-areas: "state place when" "id id copy" "sub sub sub";
+  gap: 2px 8px;
+}
+.hb-panel[data-hb-narrow="true"] .hb-job-head > .hb-chip { grid-area: state; min-inline-size: 0; }
+.hb-panel[data-hb-narrow="true"] .hb-job-head > .hb-job-id { grid-area: id; padding-inline-start: 14px; white-space: normal; overflow-wrap: anywhere; }
+.hb-panel[data-hb-narrow="true"] .hb-job-head > .hb-copy { grid-area: copy; }
+.hb-panel[data-hb-narrow="true"] .hb-job-head > .hb-job-place { grid-area: place; justify-self: start; max-inline-size: 100%; }
+.hb-panel[data-hb-narrow="true"] .hb-job-head > .hb-job-when { grid-area: when; justify-self: end; margin-inline-start: 0; }
+.hb-panel[data-hb-narrow="true"] .hb-job-head > .hb-job-subagents { grid-area: sub; padding-inline-start: 14px; }
+@media (forced-colors: active) {
+  .hb-select,
+  .hb-remember,
+  .hb-remember-config pre { border: 1px solid CanvasText; }
+  .hb-switch {
+    forced-color-adjust: none;
+    border: 1px solid ButtonText;
+    background: Canvas;
+    background-clip: border-box;
+  }
+  .hb-switch::before {
+    forced-color-adjust: none;
+    inset-block-start: 3px;
+    background: ButtonText;
+  }
+  .hb-switch:checked {
+    border-color: Highlight;
+    background: Highlight;
+    background-clip: border-box;
+  }
+  .hb-switch:checked::before { background: HighlightText; }
+  .hb-status .hb-chip::before,
+  .hb-job-head > .hb-chip::before,
+  .hb-meter-head > .hb-chip::before {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+  }
+  .hb-queue-dot { border: 1px solid CanvasText; }
+}
+
+/* Task rows: the state word repeats on every row and the dot already carries it, so the session name leads.
+ * A row that waits for the owner, or failed, keeps its state in bold. */
+.hb-job-head > .hb-chip:not(.hb-tone--warn, .hb-tone--err) { font-weight: 400; }
+.hb-job-place-name { color: var(--hb-fg); }
+
+/* 0.2.20 · N34: batch review confirm, manage confirm and work-session origin bar. */
+.hb-flash--attn .hb-attn-act { margin-inline-start: auto; flex: none; }
+.hb-flash--attn .hb-attn-act + .hb-jump { margin-inline-start: 0; }
+@media (max-width: 30rem) {
+  .hb-flash--attn .hb-read-note { gap: 4px; padding-inline: 8px 4px; }
+  .hb-flash--attn .hb-attn-act, .hb-flash--attn .hb-jump { padding-inline: 4px; }
+}
+.hb-batch-confirm {
+  display: grid;
+  gap: 6px;
+  margin-block: 4px 8px;
+  padding: 8px 12px;
+  border-inline-start: 3px solid var(--hb-warn);
+  border-radius: 0 var(--hb-radius-sm) var(--hb-radius-sm) 0;
+  background: var(--hb-soft);
+  font-size: var(--hb-fs-13);
+}
+/* 0.4.76: only the names scroll; the sentence above them and the two buttons below stay put. The cap is what the
+   dialog (100vh - 96px) has left after its header, strip, footer, this block's own lines and the body's 4.5rem:
+   432px in all. In a shorter window the body gives way first (352px), so about three rows still show. The wheel
+   stops at the list's ends: the dialog behind can scroll too, and would carry the buttons away. */
+.hb-batch-instruction { margin: 0; }
+.hb-modal .hb-panel:has(.hb-batch-confirm) .hb-body { min-block-size: 0; }
+.hb-batch-list {
+  max-block-size: clamp(min(6.5rem, 100vh - 352px), 100vh - 432px, 24rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline: 8px;
+  border: 1px solid var(--hb-line-strong);
+  border-radius: var(--hb-radius-sm);
+  background: var(--hb-bg);
+}
+/* The list is a Tab stop of its own. The ring sits outside the frame, where the pinned heading cannot cover it. */
+.hb-batch-list:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--hb-accent));
+  outline-offset: 1px;
+}
+/* In the lowest windows the dialog scrolls as a whole: keep the focused part clear of its sticky header and footer. */
+.hb-batch-list,
+.hb-batch-confirm .hb-btn { scroll-margin-block: 4rem; }
+.hb-batch-list ul { margin: 0; padding: 0; list-style: none; }
+/* Time and number sit beside the name where 14em of name still fits, otherwise under it. Names wrap, never cut. */
+.hb-batch-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  padding-block: 4px;
+}
+.hb-batch-list li + li { border-block-start: 1px solid var(--hb-line); }
+.hb-batch-place { flex: 1 1 14em; min-inline-size: 0; }
+.hb-batch-meta { color: var(--hb-sub); font-size: var(--hb-fs-12); }
+/* What is left out must not go unseen below the fold: its heading stays pinned to the list's edge. */
+.hb-batch-held {
+  position: sticky;
+  inset-block: 0;
+  margin: 0;
+  padding-block: 4px;
+  border-block: 1px solid var(--hb-line);
+  background: var(--hb-bg);
+  font-weight: 600;
+}
+.hb-batch-held:first-child { border-block-start: 0; }
+.hb-batch-held + ul { color: var(--hb-sub); }
+@media (max-height: 420px) {
+  .hb-modal .hb-panel:has(.hb-batch-confirm) .hb-body { padding-block: 0; }
+  .hb-batch-list { max-block-size: clamp(2.75rem, 100vh - 320px, 6.5rem); }
+  .hb-batch-held { position: static; }
+}
+.hb-manage-confirm {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--hb-line-strong);
+  border-radius: var(--hb-radius-sm);
+  background: var(--hb-bg);
+}
+.hb-job-acts { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; grid-column: 2; grid-row: 1; justify-self: end; }
+@media (max-width: 30rem) {
+  .hb-job-foot > .hb-job-acts { grid-column: 1; grid-row: auto; justify-self: start; }
+}
+.hb-worker-origin { display: grid; gap: 8px; }
+.hb-other-session { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.hb-other-session-text { flex: 1 1 14em; min-inline-size: 0; }
+.hb-job-subagents { color: var(--hb-sub); font-size: var(--hb-fs-12); white-space: nowrap; }
+.hb-unconfigured { display: grid; gap: 8px; }
+/* Narrow windows promote 管理连接 to an in-panel sub-page so the body never splits into two scrollbars. */
+.hb-manage-page-head { display: flex; align-items: center; gap: 8px; }
+.hb-manage--page { max-block-size: none; overflow: visible; padding: 0; border: 0; border-radius: 0; background: transparent; }
+@media (forced-colors: active) {
+  .hb-batch-confirm,
+  .hb-manage-confirm { border: 1px solid CanvasText; }
+}
+
+/* Bilingual EN / 中文 toggle button in panel header and settings title bar. */
+.hb-lang-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-block-size: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--hb-line-strong);
+  border-radius: var(--hb-radius-sm);
+  background: transparent;
+  color: var(--hb-sub);
+  font: inherit;
+  font-size: var(--hb-fs-12);
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hb-lang-btn:hover:not(:disabled) {
+  background: var(--hb-hover);
+  color: var(--hb-fg);
+}
+.hb-lang-btn:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--hb-accent));
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .hb-lang-btn { min-block-size: 2rem; }
+}
+@media (forced-colors: active) {
+  .hb-lang-btn { border: 1px solid ButtonText; }
+}

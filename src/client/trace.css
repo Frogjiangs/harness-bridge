@@ -1,0 +1,677 @@
+/*
+ * Harness Bridge task timeline styles. Bundled by the DSH main controller with
+ * bridge.css at build time; TraceView.tsx never imports this file.
+ * Every selector is strictly scoped to hb- classes so nothing leaks onto host
+ * elements. Inherits --hb-* tokens when mounted inside .hb-panel and provides
+ * matching light/dark, legacy-engine, narrow-screen, keyboard focus, reduced
+ * motion, and Windows forced-colors support when rendered standalone.
+ */
+
+.hb-trace {
+  color-scheme: var(--hb-color-scheme);
+  --hb-trace-fg: var(--hb-fg, CanvasText);
+  --hb-trace-bg: var(--hb-bg, Canvas);
+  --hb-trace-line: var(--hb-line, color-mix(in srgb, CanvasText 18%, Canvas));
+  --hb-trace-soft: var(--hb-soft, color-mix(in srgb, CanvasText 5%, Canvas));
+  --hb-trace-muted: var(--hb-muted, light-dark(#59636e, #9198a1));
+  --hb-trace-ok: var(--hb-ok, light-dark(#116329, #3fb950));
+  --hb-trace-info: var(--hb-info, light-dark(#0550ae, #4493f8));
+  --hb-trace-warn: var(--hb-warn, light-dark(#7d4e00, #d29922));
+  --hb-trace-err: var(--hb-err, light-dark(#b42318, #f85149));
+  --hb-trace-accent: var(--hb-accent, light-dark(#0b57d0, #a8c7fa));
+  --hb-trace-link: var(--hb-link, color-mix(in srgb, var(--hb-trace-accent) 85%, var(--hb-trace-fg)));
+  --hb-trace-mono: var(--hb-mono-font, ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace);
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  color: var(--hb-trace-fg);
+  font: inherit;
+  font-size: 0.88em;
+  line-height: 1.45;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+@supports not (color: light-dark(#000, #fff)) {
+  .hb-trace {
+    --hb-trace-line: var(--hb-line, #d1d9e0);
+    --hb-trace-soft: var(--hb-soft, #f6f8fa);
+    --hb-trace-muted: var(--hb-muted, #59636e);
+    --hb-trace-ok: var(--hb-ok, #116329);
+    --hb-trace-info: var(--hb-info, #0550ae);
+    --hb-trace-warn: var(--hb-warn, #7d4e00);
+    --hb-trace-err: var(--hb-err, #b42318);
+    --hb-trace-accent: var(--hb-accent, #0b57d0);
+    --hb-trace-link: var(--hb-link, #0b57d0);
+  }
+  @media (prefers-color-scheme: dark) {
+    .hb-trace {
+      --hb-trace-line: var(--hb-line, #3d444d);
+      --hb-trace-soft: var(--hb-soft, #151b23);
+      --hb-trace-muted: var(--hb-muted, #9198a1);
+      --hb-trace-ok: var(--hb-ok, #3fb950);
+      --hb-trace-info: var(--hb-info, #4493f8);
+      --hb-trace-warn: var(--hb-warn, #d29922);
+      --hb-trace-err: var(--hb-err, #f85149);
+      --hb-trace-accent: var(--hb-accent, #a8c7fa);
+      --hb-trace-link: var(--hb-link, #a8c7fa);
+    }
+  }
+}
+
+.hb-trace,
+.hb-trace *,
+.hb-trace *::before,
+.hb-trace *::after {
+  box-sizing: border-box;
+}
+
+.hb-trace-alert,
+.hb-trace-metrics,
+.hb-trace-metric-k,
+.hb-trace-metric-v,
+.hb-trace-list,
+.hb-trace-step-detail,
+.hb-trace-box-line,
+.hb-trace-box-meta,
+.hb-trace-foot {
+  margin: 0;
+}
+
+/* Tones */
+.hb-trace-tone--ok { --hb-trace-tone: var(--hb-trace-ok); }
+.hb-trace-tone--info { --hb-trace-tone: var(--hb-trace-info); }
+.hb-trace-tone--warn { --hb-trace-tone: var(--hb-trace-warn); }
+.hb-trace-tone--err { --hb-trace-tone: var(--hb-trace-err); }
+.hb-trace-tone--muted { --hb-trace-tone: var(--hb-trace-muted); }
+
+/* Compact disclosure toggle bar */
+.hb-trace-toggle {
+  appearance: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 5px 9px;
+  border: 1px solid var(--hb-trace-line);
+  border-radius: 8px;
+  background: var(--hb-trace-soft);
+  color: var(--hb-trace-fg);
+  font: inherit;
+  line-height: 1.4;
+  text-align: start;
+  cursor: pointer;
+}
+
+.hb-trace-toggle:hover {
+  background: color-mix(in srgb, var(--hb-trace-fg) 8%, var(--hb-trace-bg));
+}
+
+.hb-trace-toggle:focus-visible {
+  outline: 2px solid var(--hb-trace-accent);
+  outline-offset: 2px;
+}
+
+.hb-trace-toggle-main {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.hb-trace-caret {
+  display: inline-block;
+  inline-size: 0.9em;
+  color: var(--hb-trace-muted);
+  text-align: center;
+  transition: transform 140ms ease;
+}
+
+.hb-trace-toggle[aria-expanded="true"] .hb-trace-caret {
+  transform: rotate(90deg);
+}
+
+.hb-trace-heading {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hb-trace-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--hb-trace-tone, var(--hb-trace-muted)) 55%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--hb-trace-tone, var(--hb-trace-muted)) 10%, var(--hb-trace-bg));
+  color: var(--hb-trace-tone, var(--hb-trace-muted));
+  font-size: 0.86em;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.hb-trace-badge--soft {
+  border-style: dashed;
+}
+
+.hb-trace-summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-inline-size: 0;
+  color: var(--hb-trace-muted);
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+}
+
+.hb-trace-digest {
+  min-inline-size: 0;
+}
+
+.hb-trace-cue {
+  color: var(--hb-trace-sub, var(--hb-sub, inherit));
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Expanded timeline body */
+.hb-trace-body {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--hb-trace-line);
+  border-radius: 8px;
+  background: var(--hb-trace-bg);
+}
+
+.hb-trace-alert {
+  padding: 6px 9px;
+  border: 1px solid color-mix(in srgb, var(--hb-trace-tone, var(--hb-trace-warn)) 40%, var(--hb-trace-line));
+  border-inline-start: 3px solid var(--hb-trace-tone, var(--hb-trace-warn));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--hb-trace-tone, var(--hb-trace-warn)) 10%, var(--hb-trace-bg));
+  color: var(--hb-trace-fg);
+  font-size: 0.92em;
+}
+
+/* Stage duration summary tiles (waiting vs execution kept separate) */
+.hb-trace-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6.2rem, 1fr));
+  gap: 6px;
+}
+
+.hb-trace-metric {
+  display: grid;
+  gap: 1px;
+  min-inline-size: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--hb-trace-line);
+  border-radius: 6px;
+  background: var(--hb-trace-soft);
+}
+
+.hb-trace-metric-k {
+  color: var(--hb-trace-muted);
+  font-size: 0.84em;
+}
+
+.hb-trace-metric-v {
+  color: var(--hb-trace-tone, var(--hb-trace-fg));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Chronological vertical timeline */
+.hb-trace-list {
+  display: grid;
+  padding: 2px 0;
+  list-style: none;
+}
+
+.hb-trace-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 0 8px;
+  padding-block-end: 8px;
+}
+
+.hb-trace-step:last-child {
+  padding-block-end: 0;
+}
+
+.hb-trace-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 6px;
+  inset-block-start: 14px;
+  inset-block-end: 0;
+  inline-size: 2px;
+  background: var(--hb-trace-line);
+}
+
+.hb-trace-dot {
+  position: relative;
+  z-index: 1;
+  inline-size: 10px;
+  block-size: 10px;
+  margin-block-start: 4px;
+  margin-inline-start: 2px;
+  border: 2px solid var(--hb-trace-muted);
+  border-radius: 50%;
+  background: var(--hb-trace-bg);
+}
+
+.hb-trace-step--done .hb-trace-dot {
+  border-color: var(--hb-trace-info);
+  background: var(--hb-trace-info);
+}
+
+.hb-trace-step--ok .hb-trace-dot {
+  border-color: var(--hb-trace-ok);
+  background: var(--hb-trace-ok);
+}
+
+.hb-trace-step--active .hb-trace-dot {
+  border-color: var(--hb-trace-accent);
+  background: var(--hb-trace-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--hb-trace-accent) 26%, transparent);
+}
+
+.hb-trace-step--warn .hb-trace-dot {
+  border-color: var(--hb-trace-warn);
+  background: var(--hb-trace-warn);
+}
+
+.hb-trace-step--err .hb-trace-dot {
+  border-color: var(--hb-trace-err);
+  background: var(--hb-trace-err);
+}
+
+.hb-trace-step--muted .hb-trace-dot {
+  border-color: var(--hb-trace-muted);
+  background: var(--hb-trace-muted);
+}
+
+.hb-trace-step--missing .hb-trace-dot,
+.hb-trace-step--skipped .hb-trace-dot {
+  border-style: dashed;
+  border-color: var(--hb-trace-muted);
+  background: var(--hb-trace-bg);
+}
+
+.hb-trace-step--pending .hb-trace-dot {
+  border-color: var(--hb-trace-line);
+  background: var(--hb-trace-bg);
+}
+
+.hb-trace-step-body {
+  display: grid;
+  gap: 1px;
+  min-inline-size: 0;
+}
+
+.hb-trace-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  min-inline-size: 0;
+}
+
+.hb-trace-step-title {
+  font-weight: 600;
+}
+
+.hb-trace-step-bucket {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--hb-trace-soft);
+  color: var(--hb-trace-muted);
+  font-size: 0.8em;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.hb-trace-time {
+  margin-inline-start: auto;
+  color: var(--hb-trace-muted);
+  font-family: var(--hb-trace-mono);
+  font-size: 0.86em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hb-trace-time--missing {
+  font-family: inherit;
+}
+
+.hb-trace-step-detail {
+  color: var(--hb-trace-muted);
+  font-size: 0.9em;
+}
+
+/* Error & next-step callouts */
+.hb-trace-box {
+  display: grid;
+  gap: 2px;
+  padding: 6px 9px;
+  border: 1px solid var(--hb-trace-line);
+  border-inline-start: 3px solid var(--hb-trace-tone, var(--hb-trace-line));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--hb-trace-tone, var(--hb-trace-muted)) 8%, var(--hb-trace-bg));
+}
+
+.hb-trace-box-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+}
+
+.hb-trace-box-label {
+  color: var(--hb-trace-tone, var(--hb-trace-fg));
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hb-trace-box-meta {
+  color: var(--hb-trace-muted);
+  font-size: 0.88em;
+}
+
+.hb-trace-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  color: var(--hb-trace-muted);
+  font-family: var(--hb-trace-mono);
+  font-size: 0.8em;
+}
+
+/* Narrow viewports */
+@media (max-width: 30rem) {
+  .hb-trace-toggle {
+    padding: 6px 8px;
+  }
+  .hb-trace-body {
+    padding: 8px;
+  }
+  .hb-trace-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hb-trace-time {
+    margin-inline-start: 0;
+  }
+}
+
+@media (max-width: 20rem) {
+  .hb-trace-metrics {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (pointer: coarse) {
+  .hb-trace-toggle {
+    min-block-size: 2.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hb-trace-caret {
+    transition: none;
+  }
+}
+
+/* Windows high contrast and forced color palettes */
+@media (forced-colors: active) {
+  .hb-trace-toggle,
+  .hb-trace-body,
+  .hb-trace-alert,
+  .hb-trace-metric,
+  .hb-trace-badge,
+  .hb-trace-box,
+  .hb-trace-step-bucket {
+    border: 1px solid CanvasText;
+  }
+  .hb-trace-step:not(:last-child)::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .hb-trace-dot {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    background: Canvas;
+  }
+  .hb-trace-step--done .hb-trace-dot,
+  .hb-trace-step--ok .hb-trace-dot,
+  .hb-trace-step--active .hb-trace-dot,
+  .hb-trace-step--warn .hb-trace-dot,
+  .hb-trace-step--err .hb-trace-dot,
+  .hb-trace-step--muted .hb-trace-dot {
+    background: CanvasText;
+  }
+}
+
+/* Compact row (0.2.16 job list): facts and the details toggle on one line, no frame, no status;
+   details open below, indented, one step per line with the time right-aligned. */
+.hb-trace--compact {
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.hb-trace-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-inline-size: 0;
+}
+
+.hb-trace-facts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 4px;
+  min-inline-size: 0;
+  color: var(--hb-trace-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.hb-trace-fact {
+  white-space: nowrap;
+}
+
+.hb-trace-fact + .hb-trace-fact::before {
+  content: "\00b7";
+  content: "\00b7" / "";
+  margin-inline-end: 4px;
+}
+
+.hb-trace-endpoint {
+  color: var(--hb-trace-fg);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.hb-trace--compact .hb-trace-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  inline-size: auto;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 0 6px;
+  margin-inline-start: -6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--hb-sub, var(--hb-trace-fg));
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.hb-trace--compact .hb-trace-toggle:hover {
+  background: color-mix(in srgb, var(--hb-trace-fg) 6%, transparent);
+  color: var(--hb-fg, var(--hb-trace-fg));
+}
+
+.hb-trace--compact .hb-trace-caret {
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-start: 2px;
+  border-inline-end: 1.5px solid currentColor;
+  border-block-end: 1.5px solid currentColor;
+  color: inherit;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.hb-trace--compact .hb-trace-toggle[aria-expanded="true"] .hb-trace-caret {
+  transform: translateY(1px) rotate(225deg);
+}
+
+.hb-trace-detail {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  margin-block-start: 4px;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--hb-trace-line);
+}
+
+.hb-trace-stuck,
+.hb-trace-note,
+.hb-trace-cause,
+.hb-trace-next,
+.hb-trace-rows {
+  margin: 0;
+}
+
+.hb-trace-stuck {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  font-size: 13px;
+}
+
+.hb-trace-stuck-k {
+  color: var(--hb-trace-tone);
+  font-weight: 600;
+}
+
+.hb-trace-rows {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.hb-trace-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 8px;
+}
+
+.hb-trace-row-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  margin-block-start: calc(0.75em - 4px);
+  border: 1px solid var(--hb-trace-muted);
+  border-radius: 50%;
+  background: var(--hb-trace-muted);
+}
+
+.hb-trace-row--ok .hb-trace-row-dot { border-color: var(--hb-trace-ok); background: var(--hb-trace-ok); }
+.hb-trace-row--active .hb-trace-row-dot { border-color: var(--hb-trace-info); background: var(--hb-trace-info); }
+.hb-trace-row--warn .hb-trace-row-dot { border-color: var(--hb-trace-warn); background: var(--hb-trace-warn); }
+.hb-trace-row--err .hb-trace-row-dot { border-color: var(--hb-trace-err); background: var(--hb-trace-err); }
+.hb-trace-row--missing .hb-trace-row-dot,
+.hb-trace-row--pending .hb-trace-row-dot,
+.hb-trace-row--skipped .hb-trace-row-dot { background: transparent; }
+.hb-trace-row--stuck .hb-trace-row-dot { border-color: var(--hb-trace-tone); background: var(--hb-trace-tone); }
+
+.hb-trace-row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  min-inline-size: 0;
+}
+
+.hb-trace-row-title {
+  color: var(--hb-trace-fg);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.hb-trace-row--stuck .hb-trace-row-title,
+.hb-trace-row--err .hb-trace-row-title,
+.hb-trace-row--warn .hb-trace-row-title {
+  font-weight: 600;
+}
+
+.hb-trace-row-note,
+.hb-trace-row-time,
+.hb-trace-note,
+.hb-trace-cause-k,
+.hb-trace-code {
+  color: var(--hb-trace-muted);
+}
+
+.hb-trace-row-time {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.hb-trace-cause {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  font-size: 13px;
+}
+
+.hb-trace-code {
+  font: inherit;
+  font-size: 12px;
+}
+
+.hb-trace-next {
+  font-size: 13px;
+}
+
+@media (forced-colors: active) {
+  .hb-trace-row-dot {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    background: Canvas;
+  }
+  .hb-trace-row--done .hb-trace-row-dot,
+  .hb-trace-row--ok .hb-trace-row-dot,
+  .hb-trace-row--active .hb-trace-row-dot,
+  .hb-trace-row--warn .hb-trace-row-dot,
+  .hb-trace-row--err .hb-trace-row-dot,
+  .hb-trace-row--stuck .hb-trace-row-dot {
+    background: CanvasText;
+  }
+  .hb-trace--compact .hb-trace-toggle {
+    border: 1px solid ButtonText;
+  }
+}
+
+@media (pointer: coarse) {
+  .hb-trace--compact .hb-trace-toggle {
+    min-block-size: 2.5rem;
+  }
+}
