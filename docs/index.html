@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Harness Bridge — Safe Local Control Plane for DeepSeek Harness Desktop</title>
-  <meta name="description" content="Drive local DeepSeek Harness Desktop safely, in parallel, and with verifiable recovery over encrypted local IPC and MCP. Open-source control plane with a SQLite idempotent ledger, isolated work sessions, and a pending-review safety gate.">
+  <meta name="description" content="Drive local DeepSeek Harness Desktop safely, in parallel, and with verifiable recovery over encrypted local IPC and MCP. Open-source control plane with a WAL SQLite idempotent ledger, isolated work sessions, a pending-review safety gate, and zero open TCP ports — all control traffic, task ledger, and authorizations stay strictly local.">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2016%2016'%3E%3Crect%20width='16'%20height='16'%20rx='3.5'%20fill='%230f172a'/%3E%3Cpath%20d='M2.5%205.5H13.5M2.5%2010.5H13.5M5.5%202.5V13.5M10.5%202.5V13.5'%20stroke='%23ffffff'%20stroke-width='1.6'%20stroke-linecap='round'/%3E%3C/svg%3E">
   <style>
     :root {
@@ -1537,7 +1537,7 @@
         </p>
 
         <p class="hero-sub" data-i18n="hero.sub">
-          An open-source local MCP control plane built for real desktop coding workflows. Connects T3 and MCP clients to DSH Desktop over encrypted local IPC with a SQLite idempotent ledger, isolated work sessions, and a pending-review safety gate. Every conversation stays strictly on your machine.
+          An open-source local MCP control plane built for real desktop coding workflows. Connects T3 and MCP clients to DSH Desktop over encrypted local IPC with a WAL SQLite idempotent ledger, isolated work sessions, and a pending-review safety gate. All control traffic, task ledger, and authorizations stay strictly local with zero open TCP ports.
         </p>
 
         <div class="hero-actions">
@@ -1571,7 +1571,7 @@
               <span class="tag-ok">MCP</span>
             </div>
             <div class="status-label" data-i18n="stat.tools.label">MCP Tools</div>
-            <div class="status-meta" data-i18n="stat.tools.meta">Single-file stdio connector · submit, wait, cancel, health</div>
+            <div class="status-meta" data-i18n="stat.tools.meta">Single-file dsh-bridge.mjs stdio · submit, wait, cancel, route, doctor</div>
           </div>
 
           <div class="status-item" role="listitem">
@@ -1579,31 +1579,31 @@
               <span>SQLite</span>
               <span class="tag-ok">WAL</span>
             </div>
-            <div class="status-label" data-i18n="stat.ledger.label">SQLite Task Ledger</div>
-            <div class="status-meta" data-i18n="stat.ledger.meta">Strict requestId idempotency across restarts</div>
+            <div class="status-label" data-i18n="stat.ledger.label">Crash-Idempotent Task Ledger</div>
+            <div class="status-meta" data-i18n="stat.ledger.meta">BEGIN IMMEDIATE CAS · (scope, requestId) dedup across restarts</div>
           </div>
 
           <div class="status-item" role="listitem">
             <div class="status-val">
               <span>0</span>
-              <span class="tag-ok">IPC</span>
+              <span class="tag-ok">TCP</span>
             </div>
-            <div class="status-label" data-i18n="stat.ipc.label">Exposed TCP Ports</div>
-            <div class="status-meta" data-i18n="stat.ipc.meta">Windows Named Pipe / POSIX 0600 Socket only</div>
+            <div class="status-label" data-i18n="stat.ipc.label">Exposed TCP Ports · Encrypted Local IPC</div>
+            <div class="status-meta" data-i18n="stat.ipc.meta">Windows Named Pipe / POSIX 0600 socket · X25519 + HKDF-SHA256 + AES-256-GCM</div>
           </div>
 
           <div class="status-item" role="listitem">
             <div class="status-val">
-              <span>337</span>
+              <span>3,282</span>
               <span class="tag-ok" data-i18n="stat.tests.badge">PASS</span>
             </div>
-            <div class="status-label" data-i18n="stat.tests.label">Cluster-Executed Test Files</div>
-            <div class="status-meta" data-i18n="stat.tests.meta">3,282 passed · 0 failed · DSH 0.3 &amp; 0.4</div>
+            <div class="status-label" data-i18n="stat.tests.label">Tests Passed · DSH 0.3 &amp; 0.4</div>
+            <div class="status-meta" data-i18n="stat.tests.meta">337 files · 260 real-window checks green · 0 failed</div>
           </div>
         </div>
 
         <p class="verify-note" data-i18n="verify.note">
-          Verified: 337 cluster-executed test files · 3,282 passed · 0 failed across DSH 0.3 &amp; 0.4 · 10/10 real-window groups PASS × Smart Flash v0.6.13
+          Verified: 337 cluster-executed test files · 3,282 passed · 0 failed across DSH 0.3 &amp; 0.4 · 260 real-window checks green × Smart Flash v0.6.13
         </p>
       </div>
     </section>
@@ -1612,10 +1612,10 @@
     <section class="section" id="guarantees">
       <div class="container">
         <div class="section-head">
-          <span class="eyebrow" data-i18n="guarantees.eyebrow">Core Safety Guarantees</span>
-          <h2 class="section-title" data-i18n="guarantees.title">Four hard boundaries enforced in protocol &amp; state</h2>
+          <span class="eyebrow" data-i18n="guarantees.eyebrow">Core Safety &amp; Engineering</span>
+          <h2 class="section-title" data-i18n="guarantees.title">Four hard boundaries enforced in protocol, state &amp; crypto</h2>
           <p class="section-desc" data-i18n="guarantees.desc">
-            Trust should not depend on prompts. Session isolation, subscription billing boundaries, anti-duplicate gates, and local authorization are built directly into the runtime.
+            Trust should not depend on prompts: session isolation, subscription-only billing, idempotent anti-resend gates, and encrypted local authorization are enforced in verifiable protocol rules, state transitions, and tests.
           </p>
         </div>
 
@@ -1633,12 +1633,13 @@
             </div>
             <h3 data-i18n="g1.title">Never Touches Personal Chats</h3>
             <p data-i18n="g1.desc">
-              Off by default and opt-in per root conversation; full-access sessions are refused outright. Parallel tasks run in isolated <code>T3 · …</code> work sessions without stealing UI focus, and yield control back to you the instant you type a message (<code>OWNER_JOINED</code>).
+              Off by default and opt-in per standard root conversation; <code>danger-full-access</code> sessions are refused outright. Parallel work runs in isolated <code>T3 · …</code> sessions — default 4, presets up to 64, or auto-sized with 1 slot always reserved for you. The folder fence canonicalizes <code>realpath</code> and rejects UNC paths, drive roots, home, temp, <code>DSH_HOME</code>, and system or dot-config directories. The moment you speak, edit, or change permissions inside a work session, <code>OWNER_JOINED</code> hands control back in milliseconds and stops forwarding later replies to T3.
             </p>
             <div class="chip-row">
-              <span class="chip" data-i18n="g1.c1">Isolated Work Sessions</span>
-              <span class="chip">OWNER_JOINED</span>
-              <span class="chip" data-i18n="g1.c3">Refuses Full-Access</span>
+              <span class="chip" data-i18n="g1.c1">Isolated T3 · … Workers</span>
+              <span class="chip" data-i18n="g1.c2">OWNER_JOINED</span>
+              <span class="chip" data-i18n="g1.c3">realpath Directory Fence</span>
+              <span class="chip" data-i18n="g1.c4">Up to 64 · Auto Reserves 1</span>
             </div>
           </article>
 
@@ -1656,12 +1657,12 @@
             </div>
             <h3 data-i18n="g2.title">Zero Silent Pay-As-You-Go</h3>
             <p data-i18n="g2.desc">
-              <code>bridge_route</code> blocks selecting official balance or metered providers at the protocol layer, and the bridge never alters Smart Flash billing toggles. Paired with <strong>Smart Flash 0.6.13+</strong>, T3 tasks and child agents use subscriptions only — even if official balance is on for your own chats.
+              The bridge never alters Smart Flash billing toggles. With <strong>Smart Flash 0.6.13+</strong> reporting <code>officialBalanceServesT3: false</code>, a three-layer fail-closed contract enforces subscription-only billing: (1) admission rejects missing or exhausted subscriptions (<code>SUBSCRIPTION_NOT_CONFIGURED</code> / <code>SUBSCRIPTION_EXHAUSTED</code>) with no silent paid fallback; (2) capacity and routing count only subscription slots in <code>flashTotal</code> and hard-block paid routes in the <code>bridge_route</code> allowlist; (3) the panel reports the real subscription outage instead of mislabeling official balance. Even with Official Balance on for your own chats, T3 tasks, work sessions, and background subagents stay subscription-only.
             </p>
             <div class="chip-row">
-              <span class="chip">Smart Flash 0.6.13+</span>
-              <span class="chip" data-i18n="g2.c2">Protocol Route Guard</span>
-              <span class="chip" data-i18n="g2.c3">Subscriptions Only for T3</span>
+              <span class="chip" data-i18n="g2.c1">Smart Flash 0.6.13+</span>
+              <span class="chip" data-i18n="g2.c2">officialBalanceServesT3: false</span>
+              <span class="chip" data-i18n="g2.c3">3-Layer Fail-Closed Isolation</span>
             </div>
           </article>
 
@@ -1679,12 +1680,13 @@
             </div>
             <h3 data-i18n="g3.title">Pending-Review Safety Gate</h3>
             <p data-i18n="g3.desc">
-              A WAL SQLite ledger with <code>requestId</code> idempotency prevents duplicate dispatch. Interrupted queued tasks resolve to <code>NOT_SENT</code>; if a running task disconnects or restarts unexpectedly, only that session pauses (<code>SESSION_MUST_RECONCILE</code>) until you inspect DSH and confirm it stopped.
+              The ledger runs SQLite <code>WAL + synchronous=FULL</code> and commits every state transition under <code>BEGIN IMMEDIATE</code> compare-and-set, deduplicating on <code>(scope, requestId)</code> across restarts and reconnects. Queued tasks interrupted before send resolve to <code>NOT_SENT</code>; sent tasks with an unknown outcome become <code>uncertain</code> and pause only the affected session (<code>SESSION_MUST_RECONCILE</code>) — never auto-resent or marked complete until you inspect the original conversation. <code>TraceView</code> turns 190+ error codes into plain-language stage timelines so diagnosis never relies on guesswork.
             </p>
             <div class="chip-row">
-              <span class="chip" data-i18n="g3.c1">requestId Idempotency</span>
-              <span class="chip">SESSION_MUST_RECONCILE</span>
-              <span class="chip" data-i18n="g3.c3">Blocks Silent Retries</span>
+              <span class="chip" data-i18n="g3.c1">BEGIN IMMEDIATE CAS</span>
+              <span class="chip" data-i18n="g3.c2">(scope, requestId)</span>
+              <span class="chip" data-i18n="g3.c3">uncertain Review Gate</span>
+              <span class="chip" data-i18n="g3.c4">190+ Error Codes</span>
             </div>
           </article>
 
@@ -1701,12 +1703,13 @@
             </div>
             <h3 data-i18n="g4.title">Encrypted Local-Only IPC</h3>
             <p data-i18n="g4.desc">
-              Zero TCP ports opened: uses user-scoped Windows Named Pipes or POSIX <code>0600</code> Unix Domain Sockets in <code>0700</code> directories. Every session negotiates X25519 + HKDF-SHA256 + AES-256-GCM keys and requires manual 6-digit confirmation in DSH (read-only by default).
+              Zero TCP ports opened: Windows uses user-scoped Named Pipes; macOS / Linux use <code>0600</code> Unix Domain Sockets inside <code>0700</code> private directories. When a socket path exceeds the 103-byte <code>sun_path</code> limit, a deterministic four-level fallback lands both peers on the same private short path. Every session uses X25519 + HKDF-SHA256 + AES-256-GCM bidirectional encryption; local authorization paths reject symlinks and junctions. First pairing is read-only until you enter the 6-digit code in DSH (valid for 10 minutes).
             </p>
             <div class="chip-row">
-              <span class="chip">Named Pipe / 0600 Socket</span>
-              <span class="chip">X25519 + AES-256-GCM</span>
-              <span class="chip" data-i18n="g4.c3">6-Digit Manual Confirm</span>
+              <span class="chip" data-i18n="g4.c1">0 TCP Ports</span>
+              <span class="chip" data-i18n="g4.c2">X25519 + HKDF-SHA256 + AES-256-GCM</span>
+              <span class="chip" data-i18n="g4.c3">POSIX 103B Fallback</span>
+              <span class="chip" data-i18n="g4.c4">6-Digit Manual Confirm</span>
             </div>
           </article>
         </div>
@@ -1914,15 +1917,15 @@
           <span class="eyebrow" data-i18n="qs.eyebrow">3-Minute Quick Start</span>
           <h2 class="section-title" data-i18n="qs.title">Connect T3 in three steps with copy-ready configs</h2>
           <p class="section-desc" data-i18n="qs.desc">
-            Works across Windows, macOS, and Linux using DSH’s bundled Node.js 24 runtime — zero system PATH edits, full rollback support.
+            Start from the v0.4.102 Release downloads or run same-version <code>deploy-desktop.mjs</code> offline on Windows, macOS, and Linux. Install Smart Flash <code>v0.6.13+</code> with a subscription account first; both paths use DSH’s bundled Node.js 24, need zero system PATH edits, and support full rollback.
           </p>
         </div>
 
         <div class="steps-row">
           <div class="step-card">
             <span class="step-badge">STEP 01</span>
-            <h3 data-i18n="qs.s1.title">Install plugin &amp; sync connector</h3>
-            <p data-i18n="qs.s1.desc">Fully quit DSH, then run <code>deploy-desktop.mjs preflight</code> and <code>install --apply</code> from the release folder to install offline with automatic backup.</p>
+            <h3 data-i18n="qs.s1.title">Install from the v0.4.102 Release</h3>
+            <p data-i18n="qs.s1.desc">Download <code>personal-harness-bridge-0.4.102.tgz</code> and <code>connector-v0.4.102.zip</code> from the Release page and verify with <code>SHA256SUMS.txt</code>; install the <code>.tgz</code> in DSH (Plugins → Add plugin), extract <code>connector/</code> outside <code>DSH_HOME</code>, then fully quit and reopen DSH. Or quit DSH first and run same-version <code>deploy-desktop.mjs preflight</code> → <code>install --apply</code>.</p>
           </div>
           <div class="step-card">
             <span class="step-badge">STEP 02</span>
@@ -1932,7 +1935,7 @@
           <div class="step-card">
             <span class="step-badge">STEP 03</span>
             <h3 data-i18n="qs.s3.title">Pair with 6-digit code &amp; verify</h3>
-            <p data-i18n="qs.s3.desc">Select “Flash 1214 · Smart Subscription” in a normal DSH chat, open Bridge, confirm the 6-digit code, and run <code>doctor.mjs</code> anytime without spending quota.</p>
+            <p data-i18n="qs.s3.desc">Select “Flash 1214 · Smart Subscription” with read-only or workspace-write mode in a normal DSH chat, open Bridge, confirm the 6-digit code, and run <code>doctor.mjs</code> anytime without spending quota.</p>
           </div>
         </div>
 
@@ -2149,39 +2152,47 @@
           'nav.companion': '配套项目',
           'nav.timeline': '版本时间线',
           'hero.tagline': '让外部 AI 编程助手安全、可并行、可核对地驱动本机 DeepSeek Harness Desktop',
-          'hero.sub': '专为本地桌面编码场景设计的开源 MCP 控制面：基于纯本机加密通道连接 T3 等 MCP 客户端与 DSH Desktop，内置 SQLite 幂等账本、独立工作会话池与待核实安全闸门，全部对话与代码修改始终留在你自己的电脑里。',
+          'hero.sub': '专为本地桌面编码场景设计的开源 MCP 控制面：通过纯本机加密 IPC 连接 T3 等 MCP 客户端与 DSH Desktop，内置 WAL SQLite 幂等账本、隔离工作会话与待核实安全闸门。所有连接控制、任务账本与授权记录仅留在你本机，零公网监听端口。',
           'hero.ctaStart': '3 分钟上手',
           'hero.ctaRepo': '查看仓库与文档',
           'hero.ctaCompanion': '配套项目：Smart Flash',
           'hero.ctaRepoZh': '简体中文 README',
-          'stat.tools.label': '个 MCP 工具',
-          'stat.tools.meta': '标准 stdio 连接器 · 派发/等待/取消/体检',
-          'stat.ledger.label': '持久化任务账本',
-          'stat.ledger.meta': 'requestId 严格幂等 · 重启不丢单',
-          'stat.ipc.label': '端口暴露本机 IPC',
-          'stat.ipc.meta': 'Named Pipe / 0600 Socket · 无 TCP 监听',
+          'stat.tools.label': '个标准 MCP 工具',
+          'stat.tools.meta': 'dsh-bridge.mjs 单文件 stdio · 派发 / 等待 / 取消 / 选路 / 体检',
+          'stat.ledger.label': '崩溃幂等任务账本',
+          'stat.ledger.meta': 'BEGIN IMMEDIATE CAS · (scope, requestId) 跨重启去重',
+          'stat.ipc.label': '开放 TCP 端口 · 端到端加密 IPC',
+          'stat.ipc.meta': 'Windows Named Pipe / POSIX 0600 Socket · X25519 + HKDF-SHA256 + AES-256-GCM',
           'stat.tests.badge': '全绿',
-          'stat.tests.label': '份集群执行测试文件',
-          'stat.tests.meta': '3,282 项通过 · 0 失败 · DSH 0.3 & 0.4',
-          'verify.note': '验证口径：337 份测试文件经集群执行 · 3,282 项通过 · 0 失败（DSH 0.3 & 0.4）· 10/10 组真实桌面窗口联测通过 × Smart Flash v0.6.13',
-          'guarantees.eyebrow': '核心安全保障',
-          'guarantees.title': '把「敢不敢放心连」拆成四条硬底线',
-          'guarantees.desc': '不靠口头约定，把会话隔离、订阅边界、防重发闸门与本机加密授权全部落到协议与状态机里。',
+          'stat.tests.label': '项测试通过 · DSH 0.3 & 0.4',
+          'stat.tests.meta': '337 份文件 · 260 项实窗全绿 · 0 失败',
+          'verify.note': '验证口径：337 份测试文件经集群执行 · 3,282 项通过 · 0 失败（DSH 0.3 & 0.4）· 260 项真实桌面窗口检查全绿 × Smart Flash v0.6.13',
+          'guarantees.eyebrow': '核心安全与工程壁垒',
+          'guarantees.title': '四条硬底线，写进协议、状态机与加密层',
+          'guarantees.desc': '不靠口头约定：会话隔离、仅订阅计费边界、幂等防重发与本机加密授权，全部落到可验证的协议约束、状态迁移与真实测试里。',
           'g1.title': '不碰个人对话',
-          'g1.desc': '桥接默认关闭，必须由本人在普通根会话中显式启用，直接拒绝「完全权限」会话。并行任务隔离在自动创建的独立 <code>T3 · …</code> 工作会话中，不抢界面焦点；只要你在该会话里发过一句消息，控制权立即自动交还给你（<code>OWNER_JOINED</code>）。',
-          'g1.c1': '工作会话隔离',
-          'g1.c3': '拒绝完全权限',
+          'g1.desc': '桥接默认关闭，必须由本人在普通根会话显式启用，直接拒绝 <code>danger-full-access</code> 完全权限。并行任务运行在隔离的 <code>T3 · …</code> 工作会话中，默认 4 路、预设最高 64 路，自动扩展时始终为你预留 1 路；目录围栏经 <code>realpath</code> 解析真路径，拦截 UNC、盘符根、用户主目录、临时目录、<code>DSH_HOME</code> 及系统与点号配置目录。只要你在工作会话中发言、编辑或改动权限，立即以 <code>OWNER_JOINED</code> 毫秒级交还控制权，并停止向 T3 转发后续回复。',
+          'g1.c1': 'T3 · … 隔离工作会话',
+          'g1.c2': 'OWNER_JOINED',
+          'g1.c3': 'realpath 真路径目录围栏',
+          'g1.c4': '最高 64 路 · 自动预留 1 路',
           'g2.title': '绝不偷偷按量扣费',
-          'g2.desc': '协议层禁止 <code>bridge_route</code> 锁定官方余额或内置按量线路，且桥接器永不修改 Smart Flash 任何收费开关。配合 <strong>Smart Flash 0.6.13+</strong> 使用时，T3 派发的主任务及后台子智能体严格仅走包月订阅，哪怕日常对话开了官方余额也绝不扣费。',
-          'g2.c2': '协议层禁锁按量',
-          'g2.c3': 'T3 严格仅走订阅',
+          'g2.desc': '桥接器永不修改 Smart Flash 收费开关；配合 <strong>Smart Flash 0.6.13+</strong> 的 <code>officialBalanceServesT3: false</code>，以三层同步 Fail-Closed 锁定仅订阅计费：① 准入层对未配置或额度耗尽的订阅直接拒绝（<code>SUBSCRIPTION_NOT_CONFIGURED</code> / <code>SUBSCRIPTION_EXHAUSTED</code>），绝不静默回退按量；② 并发与选路层 <code>flashTotal</code> 只计订阅名额，<code>bridge_route</code> 白名单硬拒按量线路；③ 展示层如实说明订阅不可用原因，绝不误报走官方余额。哪怕你为日常对话开了官方余额，T3 任务、工作会话与后台子智能体也只用订阅额度。',
+          'g2.c1': 'Smart Flash 0.6.13+',
+          'g2.c2': 'officialBalanceServesT3: false',
+          'g2.c3': '三层同步 Fail-Closed 隔离',
           'g3.title': '待核实安全闸门',
-          'g3.desc': '以 SQLite 账本配合 <code>requestId</code> 幂等键防重复派单：未发出即中断直接标记 <code>NOT_SENT</code>；一旦请求发出后遭遇异常重启、断流或未确认取消，仅暂停该会话接新单（<code>SESSION_MUST_RECONCILE</code>），由你亲眼在 DSH 确认已停止后再放行，彻底阻断静默重派。',
-          'g3.c1': 'requestId 幂等',
-          'g3.c3': '阻断异常重派',
+          'g3.desc': '账本采用 SQLite <code>WAL + synchronous=FULL</code>，每次状态迁移都在 <code>BEGIN IMMEDIATE</code> 下做 CAS 提交，按 <code>(scope, requestId)</code> 严格去重，跨重启、重连都不重复派单。队列中未发出的任务中断即落 <code>NOT_SENT</code>；已发出但结果不明的任务标记 <code>uncertain</code>，只暂停受影响会话接新单（<code>SESSION_MUST_RECONCILE</code>），绝不自作主张重发或代标完成，须由你核对原对话后手动解除。<code>TraceView</code> 把 190+ 条错误码翻译成可读阶段时间线，排障不靠猜。',
+          'g3.c1': 'BEGIN IMMEDIATE CAS',
+          'g3.c2': '(scope, requestId)',
+          'g3.c3': 'uncertain 待核实闸门',
+          'g3.c4': '190+ 错误码时间线',
           'g4.title': '零越权本机加密通道',
-          'g4.desc': '不开放任何本地 TCP 端口：Windows 走用户隔离 Named Pipe，macOS / Linux 走 <code>0700</code> 私有目录下 <code>0600</code> Unix Domain Socket。握手基于 X25519 + HKDF-SHA256 + AES-256-GCM 双向加密，且首次配对默认只读，必须由你在 DSH 手动输入 6 位确认码授权。',
-          'g4.c3': '6 位人工确认码',
+          'g4.desc': '不开放任何 TCP 监听端口：Windows 走用户隔离 Named Pipe，macOS / Linux 走 <code>0700</code> 私有目录下的 <code>0600</code> Unix Domain Socket；路径超过 <code>sun_path</code> 的 103 字节上限时，按确定性四级顺序回退到私有短路径，监听端与客户端自动收敛同一目标。每次会话使用 X25519 + HKDF-SHA256 + AES-256-GCM 双向加密，本机授权路径拒绝软链与目录联接；首次配对默认只读，必须由你在 DSH 手动输入 6 位确认码（10 分钟内有效）后才放行。',
+          'g4.c1': '0 TCP 端口',
+          'g4.c2': 'X25519 + HKDF-SHA256 + AES-256-GCM',
+          'g4.c3': 'POSIX 103B 长路径回退',
+          'g4.c4': '6 位人工确认码',
           'preview.eyebrow': '真实界面展示',
           'preview.title': '运行在 DSH 内的真实控制面板',
           'preview.desc': '选择标签查看 DSH 界面。点击截图放大，再用左右方向键切换图片。',
@@ -2217,13 +2228,13 @@
           't.health': '健康体检',
           'qs.eyebrow': '3 分钟上手',
           'qs.title': '三步接入 T3，支持一键复制与只读体检',
-          'qs.desc': '支持 Windows、macOS、Linux 三平台；复用 DSH 自带 Node 24 运行时，无需改动系统 PATH，随时可撤销或无损卸载。',
-          'qs.s1.title': '离线安装双插件与连接器',
-          'qs.s1.desc': '彻底退出 DSH 后，在发行目录运行 <code>deploy-desktop.mjs preflight</code> 与 <code>install --apply</code>，自动同步连接器目录并保留完整备份以便回退。',
+          'qs.desc': '首选从 v0.4.102 Release 直接下载安装，也可用同版 <code>deploy-desktop.mjs</code> 离线部署（Windows / macOS / Linux）。请先安装 Smart Flash <code>v0.6.13+</code> 并添加订阅账号；两种方式都复用 DSH 自带 Node 24，不改系统 PATH，支持完整回退。',
+          'qs.s1.title': '从 v0.4.102 Release 下载安装',
+          'qs.s1.desc': '从 Release 页面下载 <code>personal-harness-bridge-0.4.102.tgz</code> 与 <code>connector-v0.4.102.zip</code>，按 <code>SHA256SUMS.txt</code> 校验；在 DSH「插件 → 添加插件」安装 <code>.tgz</code>，把 <code>connector/</code> 解压到 <code>DSH_HOME</code> 以外的固定目录，再彻底退出并重开 DSH。也可先退出 DSH，改跑同版 <code>deploy-desktop.mjs preflight</code> → <code>install --apply</code> 离线部署。',
           'qs.s2.title': '粘贴 T3 MCP JSON 配置',
           'qs.s2.desc': '按需从下方选择「手动配对」「记住本机」或「限定工作区」配置，填入实际绝对路径后加入 T3 MCP 设置并重开 T3 对话。',
           'qs.s3.title': '6 位码配对并体检连通',
-          'qs.s3.desc': '在 DSH 普通会话选用「Flash 1214 · 智能订阅」，点击输入栏「桥接」启用并用 6 位码完成首次配对，随时用 <code>doctor.mjs</code> 只读排查。',
+          'qs.s3.desc': '在 DSH 普通会话选「Flash 1214 · 智能订阅」及只读或工作区写入权限，点「桥接」启用并确认 6 位配对码；随时用 <code>doctor.mjs</code> 只读体检，零额度消耗。',
           'cfg.manual': '手动配对',
           'cfg.remembered': '记住本机',
           'cfg.workspace': '限定工作区',
@@ -2280,39 +2291,47 @@
           'nav.companion': 'Companion',
           'nav.timeline': 'Timeline',
           'hero.tagline': 'Drive local DeepSeek Harness Desktop from external AI coding assistants — safely, in parallel, and with verifiable recovery.',
-          'hero.sub': 'An open-source local MCP control plane built for real desktop coding workflows. Connects T3 and MCP clients to DSH Desktop over encrypted local IPC with a SQLite idempotent ledger, isolated work sessions, and a pending-review safety gate. Every conversation stays strictly on your machine.',
+          'hero.sub': 'An open-source local MCP control plane built for real desktop coding workflows. Connects T3 and MCP clients to DSH Desktop over encrypted local IPC with a WAL SQLite idempotent ledger, isolated work sessions, and a pending-review safety gate. All control traffic, task ledger, and authorizations stay strictly local with zero open TCP ports.',
           'hero.ctaStart': '3-Min Quick Start',
           'hero.ctaRepo': 'Repository & Docs',
           'hero.ctaCompanion': 'Companion: Smart Flash',
           'hero.ctaRepoZh': 'Chinese README',
           'stat.tools.label': 'MCP Tools',
-          'stat.tools.meta': 'Single-file stdio connector · submit, wait, cancel, health',
-          'stat.ledger.label': 'SQLite Task Ledger',
-          'stat.ledger.meta': 'Strict requestId idempotency across restarts',
-          'stat.ipc.label': 'Exposed TCP Ports',
-          'stat.ipc.meta': 'Windows Named Pipe / POSIX 0600 Socket only',
+          'stat.tools.meta': 'Single-file dsh-bridge.mjs stdio · submit, wait, cancel, route, doctor',
+          'stat.ledger.label': 'Crash-Idempotent Task Ledger',
+          'stat.ledger.meta': 'BEGIN IMMEDIATE CAS · (scope, requestId) dedup across restarts',
+          'stat.ipc.label': 'Exposed TCP Ports · Encrypted Local IPC',
+          'stat.ipc.meta': 'Windows Named Pipe / POSIX 0600 socket · X25519 + HKDF-SHA256 + AES-256-GCM',
           'stat.tests.badge': 'PASS',
-          'stat.tests.label': 'Cluster-Executed Test Files',
-          'stat.tests.meta': '3,282 passed · 0 failed · DSH 0.3 & 0.4',
-          'verify.note': 'Verified: 337 cluster-executed test files · 3,282 passed · 0 failed across DSH 0.3 & 0.4 · 10/10 real-window groups PASS × Smart Flash v0.6.13',
-          'guarantees.eyebrow': 'Core Safety Guarantees',
-          'guarantees.title': 'Four hard boundaries enforced in protocol & state',
-          'guarantees.desc': 'Trust should not depend on prompts. Session isolation, subscription billing boundaries, anti-duplicate gates, and local authorization are built directly into the runtime.',
+          'stat.tests.label': 'Tests Passed · DSH 0.3 & 0.4',
+          'stat.tests.meta': '337 files · 260 real-window checks green · 0 failed',
+          'verify.note': 'Verified: 337 cluster-executed test files · 3,282 passed · 0 failed across DSH 0.3 & 0.4 · 260 real-window checks green × Smart Flash v0.6.13',
+          'guarantees.eyebrow': 'Core Safety & Engineering',
+          'guarantees.title': 'Four hard boundaries enforced in protocol, state & crypto',
+          'guarantees.desc': 'Trust should not depend on prompts: session isolation, subscription-only billing, idempotent anti-resend gates, and encrypted local authorization are enforced in verifiable protocol rules, state transitions, and tests.',
           'g1.title': 'Never Touches Personal Chats',
-          'g1.desc': 'Off by default and opt-in per root conversation; full-access sessions are refused outright. Parallel tasks run in isolated <code>T3 · …</code> work sessions without stealing UI focus, and yield control back to you the instant you type a message (<code>OWNER_JOINED</code>).',
-          'g1.c1': 'Isolated Work Sessions',
-          'g1.c3': 'Refuses Full-Access',
+          'g1.desc': 'Off by default and opt-in per standard root conversation; <code>danger-full-access</code> sessions are refused outright. Parallel work runs in isolated <code>T3 · …</code> sessions — default 4, presets up to 64, or auto-sized with 1 slot always reserved for you. The folder fence canonicalizes <code>realpath</code> and rejects UNC paths, drive roots, home, temp, <code>DSH_HOME</code>, and system or dot-config directories. The moment you speak, edit, or change permissions inside a work session, <code>OWNER_JOINED</code> hands control back in milliseconds and stops forwarding later replies to T3.',
+          'g1.c1': 'Isolated T3 · … Workers',
+          'g1.c2': 'OWNER_JOINED',
+          'g1.c3': 'realpath Directory Fence',
+          'g1.c4': 'Up to 64 · Auto Reserves 1',
           'g2.title': 'Zero Silent Pay-As-You-Go',
-          'g2.desc': '<code>bridge_route</code> blocks selecting official balance or metered providers at the protocol layer, and the bridge never alters Smart Flash billing toggles. Paired with <strong>Smart Flash 0.6.13+</strong>, T3 tasks and child agents use subscriptions only — even if official balance is on for your own chats.',
-          'g2.c2': 'Protocol Route Guard',
-          'g2.c3': 'Subscriptions Only for T3',
+          'g2.desc': 'The bridge never alters Smart Flash billing toggles. With <strong>Smart Flash 0.6.13+</strong> reporting <code>officialBalanceServesT3: false</code>, a three-layer fail-closed contract enforces subscription-only billing: (1) admission rejects missing or exhausted subscriptions (<code>SUBSCRIPTION_NOT_CONFIGURED</code> / <code>SUBSCRIPTION_EXHAUSTED</code>) with no silent paid fallback; (2) capacity and routing count only subscription slots in <code>flashTotal</code> and hard-block paid routes in the <code>bridge_route</code> allowlist; (3) the panel reports the real subscription outage instead of mislabeling official balance. Even with Official Balance on for your own chats, T3 tasks, work sessions, and background subagents stay subscription-only.',
+          'g2.c1': 'Smart Flash 0.6.13+',
+          'g2.c2': 'officialBalanceServesT3: false',
+          'g2.c3': '3-Layer Fail-Closed Isolation',
           'g3.title': 'Pending-Review Safety Gate',
-          'g3.desc': 'A WAL SQLite ledger with <code>requestId</code> idempotency prevents duplicate dispatch. Interrupted queued tasks resolve to <code>NOT_SENT</code>; if a running task disconnects or restarts unexpectedly, only that session pauses (<code>SESSION_MUST_RECONCILE</code>) until you inspect DSH and confirm it stopped.',
-          'g3.c1': 'requestId Idempotency',
-          'g3.c3': 'Blocks Silent Retries',
+          'g3.desc': 'The ledger runs SQLite <code>WAL + synchronous=FULL</code> and commits every state transition under <code>BEGIN IMMEDIATE</code> compare-and-set, deduplicating on <code>(scope, requestId)</code> across restarts and reconnects. Queued tasks interrupted before send resolve to <code>NOT_SENT</code>; sent tasks with an unknown outcome become <code>uncertain</code> and pause only the affected session (<code>SESSION_MUST_RECONCILE</code>) — never auto-resent or marked complete until you inspect the original conversation. <code>TraceView</code> turns 190+ error codes into plain-language stage timelines so diagnosis never relies on guesswork.',
+          'g3.c1': 'BEGIN IMMEDIATE CAS',
+          'g3.c2': '(scope, requestId)',
+          'g3.c3': 'uncertain Review Gate',
+          'g3.c4': '190+ Error Codes',
           'g4.title': 'Encrypted Local-Only IPC',
-          'g4.desc': 'Zero TCP ports opened: uses user-scoped Windows Named Pipes or POSIX <code>0600</code> Unix Domain Sockets in <code>0700</code> directories. Every session negotiates X25519 + HKDF-SHA256 + AES-256-GCM keys and requires manual 6-digit confirmation in DSH (read-only by default).',
-          'g4.c3': '6-Digit Manual Confirm',
+          'g4.desc': 'Zero TCP ports opened: Windows uses user-scoped Named Pipes; macOS / Linux use <code>0600</code> Unix Domain Sockets inside <code>0700</code> private directories. When a socket path exceeds the 103-byte <code>sun_path</code> limit, a deterministic four-level fallback lands both peers on the same private short path. Every session uses X25519 + HKDF-SHA256 + AES-256-GCM bidirectional encryption; local authorization paths reject symlinks and junctions. First pairing is read-only until you enter the 6-digit code in DSH (valid for 10 minutes).',
+          'g4.c1': '0 TCP Ports',
+          'g4.c2': 'X25519 + HKDF-SHA256 + AES-256-GCM',
+          'g4.c3': 'POSIX 103B Fallback',
+          'g4.c4': '6-Digit Manual Confirm',
           'preview.eyebrow': 'Real Desktop Interface',
           'preview.title': 'Native control panel inside DSH Desktop',
           'preview.desc': 'Choose a view to explore the DSH interface. Expand the screenshot and use the arrow keys to move between views.',
@@ -2348,13 +2367,13 @@
           't.health': 'Read-only health',
           'qs.eyebrow': '3-Minute Quick Start',
           'qs.title': 'Connect T3 in three steps with copy-ready configs',
-          'qs.desc': 'Works across Windows, macOS, and Linux using DSH’s bundled Node.js 24 runtime — zero system PATH edits, full rollback support.',
-          'qs.s1.title': 'Install plugin & sync connector',
-          'qs.s1.desc': 'Fully quit DSH, then run <code>deploy-desktop.mjs preflight</code> and <code>install --apply</code> from the release folder to install offline with automatic backup.',
+          'qs.desc': 'Start from the v0.4.102 Release downloads or run same-version <code>deploy-desktop.mjs</code> offline on Windows, macOS, and Linux. Install Smart Flash <code>v0.6.13+</code> with a subscription account first; both paths use DSH’s bundled Node.js 24, need zero system PATH edits, and support full rollback.',
+          'qs.s1.title': 'Install from the v0.4.102 Release',
+          'qs.s1.desc': 'Download <code>personal-harness-bridge-0.4.102.tgz</code> and <code>connector-v0.4.102.zip</code> from the Release page and verify with <code>SHA256SUMS.txt</code>; install the <code>.tgz</code> in DSH (Plugins → Add plugin), extract <code>connector/</code> outside <code>DSH_HOME</code>, then fully quit and reopen DSH. Or quit DSH first and run same-version <code>deploy-desktop.mjs preflight</code> → <code>install --apply</code>.',
           'qs.s2.title': 'Copy a T3 MCP JSON config',
           'qs.s2.desc': 'Choose Manual Pairing, Remembered Device, or Workspace-Scoped below, fill in absolute paths, add it to T3 MCP settings, and reopen your T3 chat.',
           'qs.s3.title': 'Pair with 6-digit code & verify',
-          'qs.s3.desc': 'Select “Flash 1214 · Smart Subscription” in a normal DSH chat, open Bridge, confirm the 6-digit code, and run <code>doctor.mjs</code> anytime without spending quota.',
+          'qs.s3.desc': 'Select “Flash 1214 · Smart Subscription” with read-only or workspace-write mode in a normal DSH chat, open Bridge, confirm the 6-digit code, and run <code>doctor.mjs</code> anytime without spending quota.',
           'cfg.manual': 'Manual Pairing',
           'cfg.remembered': 'Remembered Device',
           'cfg.workspace': 'Workspace-Scoped',
