@@ -8,7 +8,7 @@
  * 5. 未启用桥接且没有历史任务时，不露空「任务」区；有历史任务或已启用后正常显示。
  * 6. 点「刷新状态」拿到新状态后，收掉「已复制…」等非错误提示；出错提示留着。
  */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -257,7 +257,9 @@ describe('3. 全面板与说明书统一「可发单」，配对复选框保持�
     expect(fieldLabelled(host, '允许 T3 发送和取消任务').checked).toBe(false)
     expect(textOf(host)).toContain('勾选后可发单')
 
-    const guide = readFileSync(resolve(process.cwd(), 'docs/LIVE-BRIDGE.md'), 'utf8')
+    const zhGuide = resolve(process.cwd(), 'docs/LIVE-BRIDGE.zh-CN.md')
+    const fallbackGuide = resolve(process.cwd(), 'docs/LIVE-BRIDGE.md')
+    const guide = readFileSync(existsSync(zhGuide) ? zhGuide : fallbackGuide, 'utf8')
     expect(guide).toContain('可发单')
     expect(guide).toContain('允许 T3 发送和取消任务')
     expect(guide).not.toContain('可以派任务')

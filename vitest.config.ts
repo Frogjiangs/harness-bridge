@@ -89,6 +89,8 @@ const crossRepoOrDeployTests = [
   "tests/rate-limited-088.spec.ts",
   "tests/review-workers-088.spec.ts",
   "tests/same-id-088.spec.ts",
+  // Needs the built cross-repo ACP host; without it standalone CI fails with ACP_HANDSHAKE_FAILED.
+  "tests/session-routing.spec.ts",
   "tests/sf0613-contract-102.spec.ts",
   "tests/stop-all-087.spec.ts",
   "tests/stop-attacks.spec.ts",

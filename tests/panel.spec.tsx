@@ -118,7 +118,7 @@ describe('默认与空白状态', () => {
   it('没有会话时只显示空白说明和关闭按钮', async () => {
     const { host, close, send } = mount(view({ sessionId: '' }))
     expect(textOf(host)).toContain('没有当前会话')
-    expect([...host.querySelectorAll('button')].map(b => b.getAttribute('aria-label'))).toEqual(['关闭面板'])
+    expect([...host.querySelectorAll('button')].map(b => b.getAttribute('aria-label'))).toEqual(['Switch to English', '关闭面板'])
     await press(buttonNamed(host, '关闭面板'))
     expect(close).toHaveBeenCalledTimes(1)
     expect(send).not.toHaveBeenCalled()
