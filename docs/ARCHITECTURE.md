@@ -6,6 +6,32 @@ Harness Bridge lets an MCP client such as T3 Code submit asynchronous jobs to a 
 
 Two questions drive the design. **Who may run this job?** Harness Bridge checks the grant, session, and sandbox before dispatch and throughout the turn. **Did the previous job run?** A SQLite ledger preserves the receipt across reconnects. If execution may have started and the outcome is unknown, the bridge pauses new work for that session until the owner reviews it.
 
+## Six Hard Engineering Problems Solved
+
+1. **Retry after a crash without dispatching twice.** The [SQLite ledger](../src/store.ts) uses WAL, `BEGIN IMMEDIATE`, and `synchronous=FULL` for creation, pre-dispatch, and terminal writes.
+   A matching retry of `(scope, requestId)` returns the stored receipt.
+   If a crash leaves the outcome `uncertain`, the [runner](../src/runner.ts) blocks that session until the owner reviews it.
+
+2. **Authenticate local IPC without opening a TCP port.** Windows uses a named pipe. On macOS and Linux the listener requests mode `0600` on its Unix socket.
+   [`resolveUnixTarget()`](../src/local-link.ts) tries fallback paths in a fixed order until one fits the 103-byte UTF-8 budget for `sun_path`.
+   Ephemeral X25519 and transcript-bound HKDF-SHA256 derive a pairing code and separate AES-256-GCM keys for each direction.
+
+3. **Run workers without stealing focus.** The panel offers fixed limits up to 64 or automatic sizing.
+   [`effectiveLimit()`](../src/workers.ts) reserves one slot for the owner, with a floor of one worker while enabled.
+   `OWNER_JOINED` hands the worker back and cuts off replies to T3. [`stopTree()`](../src/task-tree.ts) propagates cancellation to child agents.
+
+4. **Enforce path restrictions through symlinks and junctions.** [`workFolder()`](../src/folders.ts) uses `realpathSync.native()` to reject filesystem roots, the home directory, and protected system paths.
+   It rejects the `~/.t3/worktrees` container but allows individual projects inside it.
+   The [grant store](../src/remembered-device.ts) rejects a symlink or junction at the authorization directory itself.
+
+5. **Keep T3 off the owner's personal balance.** The [protocol](../src/protocol.ts) rejects explicit paid routes.
+   When Smart Flash reports `officialBalanceServesT3: false`, the [host](../src/live-service.ts) blocks paid fallback and the [panel](../src/client/panel-meters.ts) explains why subscriptions are unavailable.
+   Capacity and billing eligibility share a [per-session cache](../src/live-desktop.ts) for up to five seconds or until `linesVersion()` changes.
+
+6. **Pinpoint failures without loading the host SDK.** The core and four pure UI models have zero `@deepseek-ai/*` runtime imports.
+   [`TraceView`](../src/client/TraceView.tsx) identifies the failing phase and explains [190+ public error codes](../src/client/trace-model.ts).
+   [`doctor.mjs --export`](../scripts/doctor.mjs) writes redacted diagnostics without prompts or answers.
+
 ## Control plane and data plane
 
 | Responsibility | Harness Bridge · control plane | Smart Flash · data plane |

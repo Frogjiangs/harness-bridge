@@ -6,6 +6,39 @@ Harness Bridge 是面向本地多 Agent 协同的 **MCP 控制面桥接系统**�
 
 ---
 
+## 解决的六大核心工程难题
+
+1. **崩溃与断流后的安全幂等与防重发**
+   - `store.ts` 内嵌 Node 24 原生 `node:sqlite`（WAL + `BEGIN IMMEDIATE` 串行写事务），登记、发出、终态三处边界强制 `synchronous = FULL`，配合 `claimScope` 独立保留锁防跨进程写冲突。
+   - 按 `(scope, requestId)` 唯一约束与加盐指纹实现幂等回放（账本不落盘 Prompt 原文）；同号异内容抛 `conflict`，跨会话复用抛 `REQUEST_USED_ELSEWHERE`。
+   - `store.start()` 在调起模型前原子落盘 `running`：发前中断冷启归为 `NOT_SENT`；发后崩溃、断流或取消超时一律转终态 `uncertain` 并触发会话级待核实闸门（`SESSION_MUST_RECONCILE`，`prune` 永不清理），须本机核实停稳写入 `reviewed_jobs` 才放行新单，原任务永不重发。
+
+2. **零公网端口跨三端加密本机 IPC**
+   - `local-link.ts` 不开任何 TCP/HTTP 端口（含 `localhost`）：Windows 走用户哈希命名管道，macOS/Linux 走 `0700` 私有目录 + `0600` Unix 域套接字；`resolveUnixTarget()` 针对 103 字节 `sun_path` 上限按四级纯函数确定性回退，双端无需探测磁盘即收敛至同一路径。
+   - 握手执行 `commit → hello → reveal` 防中间人操控，由临时 X25519 + HKDF-SHA256 派生双向独立 AES-256-GCM 密钥（隐式单调计数器 Nonce 防重放乱序）与人工 6 位确认码。
+   - 配对后叠加 `identity.ts` 的 Ed25519 随机挑战防管道抢注，并以 `control` / `wait` 双车道流控与相同等待去重，避免长轮询饿死取消与健康查询。
+
+3. **「人优先」多路并行调度与不抢焦点隔离**
+   - `workers.ts` 与 `runner.ts` 后台按需新建独立工作会话，不切视图、不抢焦点；默认 4 路、固定档最高 64 路或随订阅自动扩缩，`effectiveLimit()` 恒为主会话预留 1 路（并行开启保底 1 路，单主会话排队上限 256 / 单连接 128，跨连接轮询公平调度）。
+   - 发消息前同步登记 `bridge_message_ids`（消息 ID + SHA-256 指纹）与 `bridge-splice` 序号；一旦检测到用户在工作会话插话、编辑消息或改权限，立即触发 `OWNER_JOINED` 永久交还控制权并停止向外转发后续回复。
+   - `task-tree.ts` 追踪嵌套子智能体、后续唤醒轮次与 `dsh-tool-jobs` 后台命令，撤权、停用或中途降权（`MODE_NARROWED`）时经 `stopTree` / `stopDelegated` / `stopWider` 级联叫停全树。
+
+4. **防符号链接穿越的目录与授权路径围栏**
+   - `folders.ts` 的 `workFolder()` 先按字面拦截 UNC 网络/设备路径与相对路径，再经 `realpathSync.native` 解析规范真路径，屏蔽磁盘根、用户家目录、临时目录根、`DSH_HOME`、系统目录、受保护点号配置目录及其 `worktrees` 容器（仅放行具体项目子目录）。
+   - 自定义目录权限封顶 `workspace-write`（绝不放行 `danger-full-access`），工作会话创建后回读复验，不一致即标记 `refused` 并归档。
+   - `remembered-device.ts` 与 `local-link.ts` 同步以 `lstat` 拦阻授权目录、凭据文件与套接字路径上的软链/联接，并校验凭据单硬链（`nlink === 1`）与私有权限。
+
+5. **跨插件三层 Fail-Closed 仅订阅计费隔离**
+   - 配合 Smart Flash `v0.6.13+` 声明的 `officialBalanceServesT3: false`，即便日常对话开启官方按量余额，外部派单与子任务仍在三层兜底：协议层 `NON_SUBSCRIPTION_ROUTES` 禁指定按量线路；宿主层 `live-agent.ts` 核验 `owns()` 与仅订阅标记，额满即拒、绝不静默切按量；面板层 `flashTotal` 仅计订阅名额，`panel-meters.ts` 准确提示不可用原因。
+   - 读路径严格同步零网络 I/O（数据面违约返回 thenable 立即判 `ROUTE_UNAVAILABLE`），`live-desktop.ts` 以 5 秒会话级共享投影缓存（`LINES_TTL_MS`）同快照读取并行名额与计费开关，由 `linesVersion()` / `onLinesChanged` / `pick()` 事件即时失效，仅手动 `refresh()` 才刷新上游额度。
+
+6. **零宿主 SDK 运行时锁定与可观测排障**
+   - `desktop.ts`、`workers.ts` 仅 `import type` 引用宿主类型，`dsh-home.ts` 零依赖复刻路径规则，`build-connector.mjs` 静态拦截模拟代码混入单文件 `dsh-bridge.mjs`；4 个纯 UI 状态模型（`panel-errors` / `panel-meters` / `panel-jobs` / `trace-model`）零 `@deepseek-ai/*`、零 React/DOM 依赖，支持纯 Node 毫秒级单测穷举。
+   - `TraceView` 基于 `trace-model.ts` 构建毫秒级阶段时间线（缺口显式标 `gap`，超时绝不误判成功），内置 190+ 公开错误码（`ERROR_CATALOG`）中英文人话归因与下一步指引，未登记错误自动隐藏原文。
+   - `scripts/doctor.mjs` 联合 `diagnostics.ts` 按字段白名单导出脱敏诊断 JSON，保留版本、阶段耗时、断点与恢复建议，绝不落盘任务正文、回答、推理过程、配对码与本机路径。
+
+---
+
 ## 1. 双层协同全景：控制面与数据面的职责切分
 
 系统采用清晰的双插件解耦架构：**Harness Bridge 负责控制面（Control Plane）**，**Smart Flash 负责数据面（Data Plane）**。两者之间不存在静态强依赖——Bridge 仅通过 Cordis 宿主上下文动态感知可选服务 `smartFlashSubscriptions`，即使 Smart Flash 未安装、被禁用或热重载，Bridge 宿主与本地诊断能力仍能正常加载并安全降级（Fail-Closed）。
