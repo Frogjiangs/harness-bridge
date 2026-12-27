@@ -1,10 +1,7 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg">
-  <img src="docs/assets/logo-light.svg" alt="" width="68">
-</picture>
+<a href="docs/assets/logo-dark.svg#gh-dark-mode-only"><img src="docs/assets/logo-dark.svg#gh-dark-mode-only" alt="" width="68"></a>
+<a href="docs/assets/logo-light.svg#gh-light-mode-only"><img src="docs/assets/logo-light.svg#gh-light-mode-only" alt="" width="68"></a>
 
 <h1>Harness Bridge</h1>
 
@@ -19,11 +16,8 @@ Bridge connects locally without opening a TCP port, and Smart Flash 0.6.13+ rout
 
 </div>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-overview-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-overview-light.png">
-  <img src="docs/assets/hero-overview-light.png" alt="The Bridge panel shows remaining quota by account, completed tasks and a limit of four parallel work sessions." width="100%">
-</picture>
+<a href="docs/assets/hero-overview-dark.png#gh-dark-mode-only"><img src="docs/assets/hero-overview-dark.png#gh-dark-mode-only" alt="The Bridge panel shows remaining quota by account, completed tasks and a limit of four parallel work sessions." width="100%"></a>
+<a href="docs/assets/hero-overview-light.png#gh-light-mode-only"><img src="docs/assets/hero-overview-light.png#gh-light-mode-only" alt="The Bridge panel shows remaining quota by account, completed tasks and a limit of four parallel work sessions." width="100%"></a>
 
 <p align="center"><em>The Bridge panel in DeepSeek Harness Desktop (DSH) shows tasks and subscription quota. Figures are illustrative.</em></p>
 
@@ -131,11 +125,8 @@ New sessions use the current project folder unless you allow T3 to choose other 
 
 ## Check interrupted tasks and revoke access
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/safety-gates-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/safety-gates-light.png">
-  <img src="docs/assets/safety-gates-light.png" alt="Review an interrupted task in its conversation, revoke a remembered device or disable Bridge." width="100%">
-</picture>
+<a href="docs/assets/safety-gates-dark.png#gh-dark-mode-only"><img src="docs/assets/safety-gates-dark.png#gh-dark-mode-only" alt="Review an interrupted task in its conversation, revoke a remembered device or disable Bridge." width="100%"></a>
+<a href="docs/assets/safety-gates-light.png#gh-light-mode-only"><img src="docs/assets/safety-gates-light.png#gh-light-mode-only" alt="Review an interrupted task in its conversation, revoke a remembered device or disable Bridge." width="100%"></a>
 
 - **After a disconnect**, ask T3 to find the original task with `bridge_list` and its `requestId`. Bridge never resends it automatically.
 - **Pending review** pauses only the affected session. Open the conversation and confirm the task has stopped before clearing the hold.

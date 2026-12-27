@@ -1,10 +1,7 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg">
-  <img src="docs/assets/logo-light.svg" width="68" alt="">
-</picture>
+<a href="docs/assets/logo-dark.svg#gh-dark-mode-only"><img src="docs/assets/logo-dark.svg#gh-dark-mode-only" width="68" alt=""></a>
+<a href="docs/assets/logo-light.svg#gh-light-mode-only"><img src="docs/assets/logo-light.svg#gh-light-mode-only" width="68" alt=""></a>
 
 <h1>Harness Bridge</h1>
 
@@ -19,11 +16,8 @@
 
 </div>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-overview-zh-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-overview-zh-light.png">
-  <img src="docs/assets/hero-overview-zh-light.png" width="100%" alt="中文桥接面板显示各账号的订阅余量和任务进度，右侧是并行上限、目录权限和输入栏中的桥接入口">
-</picture>
+<a href="docs/assets/hero-overview-zh-dark.png#gh-dark-mode-only"><img src="docs/assets/hero-overview-zh-dark.png#gh-dark-mode-only" width="100%" alt="中文桥接面板显示各账号的订阅余量和任务进度，右侧是并行上限、目录权限和输入栏中的桥接入口"></a>
+<a href="docs/assets/hero-overview-zh-light.png#gh-light-mode-only"><img src="docs/assets/hero-overview-zh-light.png#gh-light-mode-only" width="100%" alt="中文桥接面板显示各账号的订阅余量和任务进度，右侧是并行上限、目录权限和输入栏中的桥接入口"></a>
 
 <p align="center"><em>从 DSH 输入栏点「桥接」，就能查任务进度和订阅余量。图中的任务和用量均为示例。</em></p>
 
@@ -127,11 +121,8 @@ DSH 0.3 系列从 `0.3.0-rc.2` 起支持，0.4 系列从 `0.4.0-rc.1` 起支持�
 
 ## 断线后怎么查，怎么停
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/safety-gates-zh-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/safety-gates-zh-light.png">
-  <img src="docs/assets/safety-gates-zh-light.png" width="100%" alt="中文面板提示先核实任务是否已停止，管理连接菜单可撤销记住本机或停用桥接">
-</picture>
+<a href="docs/assets/safety-gates-zh-dark.png#gh-dark-mode-only"><img src="docs/assets/safety-gates-zh-dark.png#gh-dark-mode-only" width="100%" alt="中文面板提示先核实任务是否已停止，管理连接菜单可撤销记住本机或停用桥接"></a>
+<a href="docs/assets/safety-gates-zh-light.png#gh-light-mode-only"><img src="docs/assets/safety-gates-zh-light.png#gh-light-mode-only" width="100%" alt="中文面板提示先核实任务是否已停止，管理连接菜单可撤销记住本机或停用桥接"></a>
 
 - **断线后先查原任务。** 让 T3 用 `bridge_list` 和原来的 `requestId` 查结果。桥接器不会自动重发任务。
 - **待核实。** 只有相关会话会暂停。先点「去对话查看」，确认任务已停再解除暂停。[查看中断处理步骤](docs/LIVE-BRIDGE.zh-CN.md#中断以后怎么收拾)
