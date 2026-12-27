@@ -1,0 +1,3 @@
+- insert:
+    - id: harness-bridge
+      name: '@personal/harness-bridge'

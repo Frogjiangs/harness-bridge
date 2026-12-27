@@ -1,0 +1,163 @@
+name: Bug Report
+description: Report a reproducible problem with Harness Bridge in a real T3 + DSH Desktop workflow.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Harness Bridge. Please keep reports factual, reproducible, and **fully redacted**.
+
+        > **Do not report security vulnerabilities here.** Follow [SECURITY.md](https://github.com/OWNER/REPO/blob/main/SECURITY.md) and use a private GitHub Security Advisory instead.
+
+        > **Never paste** API keys, tokens, subscription credentials, pairing codes, connection names, `.npmrc` contents, `DSH_HOME` files, raw logs, or private conversation text. For diagnostics, use only the redacted output of `doctor.mjs --export` described below.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Preflight checks
+      description: Confirm the following before submitting.
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I am using a supported release version (not a simulation build such as `0.1.0-sim.2` or a test-fixture package).
+          required: true
+        - label: This is not a security vulnerability; security reports go through SECURITY.md privately.
+          required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and architecture
+      description: Include the OS version and architecture (for example, Windows 11 x64, macOS 15 arm64, Ubuntu 24.04 x64).
+      placeholder: "Windows 11 Pro 24H2 x64"
+    validations:
+      required: true
+
+  - type: input
+    id: dsh-version
+    attributes:
+      label: DSH Desktop version
+      description: The version shown in DSH Desktop (for example, `0.4.0-rc.1` or `0.3.0-rc.2`).
+      placeholder: "0.4.0-rc.1"
+    validations:
+      required: true
+
+  - type: input
+    id: smart-flash-version
+    attributes:
+      label: Smart Flash version
+      description: The Smart Flash plugin version installed alongside DSH Desktop (skip only if Smart Flash is not installed).
+      placeholder: "v0.6.13"
+    validations:
+      required: false
+
+  - type: input
+    id: bridge-version
+    attributes:
+      label: Harness Bridge version
+      description: The Harness Bridge / connector release version (for example, `v0.4.102`).
+      placeholder: "v0.4.102"
+    validations:
+      required: true
+
+  - type: input
+    id: node-version
+    attributes:
+      label: Node.js version
+      description: The Node.js runtime used by DSH Desktop or by the connector (for example, `24.22.3`).
+      placeholder: "24.22.3"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected area
+      description: Where did the problem happen?
+      options:
+        - MCP connector or T3 calls
+        - DSH panel UI
+        - Pairing and authorization
+        - Task dispatch or parallel work sessions
+        - Pending-Review resend gate
+        - Subscription routing (Smart Flash integration)
+        - Install, upgrade, rollback, or uninstall
+        - Diagnostics or `doctor.mjs`
+        - Other or not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Impact
+      description: How much does this block your normal workflow?
+      options:
+        - Blocks normal use with no workaround
+        - Blocks a feature, but a workaround exists
+        - Minor inconvenience
+        - Cosmetic or wording issue
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the exact steps in order, starting from a fresh DSH Desktop session. Say whether the task was sent from T3 or the DSH panel.
+      placeholder: |
+        1. Pair the connector from T3 (read-only) and confirm the 6-digit code in the DSH panel.
+        2. Enable "Allow T3 to send and cancel tasks".
+        3. Send a task from T3 with a new requestId.
+        4. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What actually happened? Include the exact visible error text or panel state if shown.
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted diagnostics (optional)
+      description: |
+        If available, run the read-only doctor script with DSH's Node runtime and attach or paste only the redacted export:
+        - Windows: `& $DshNode "$ConnectorDir\doctor.mjs" --remembered --export "doctor-report.json"`
+        - macOS / Linux: `"$DSH_NODE" "$CONNECTOR_DIR/doctor.mjs" --remembered --export "doctor-report.json"`
+        `--export` writes whitelisted fields only (no task text, answers, reasoning, pairing codes, connection names, session IDs, or absolute paths).
+        Review the file once before sharing, and **never** paste raw logs, API keys, tokens, pairing codes, `DSH_HOME` contents, or private conversation content.
+        Do not use `desktop-session.mjs --send-once` for troubleshooting: it sends a real task and consumes quota.
+      render: shell
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Screenshots (redacted), trace notes, or anything else that helps reproduce the issue. Drag images here to attach them.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: redaction-confirmation
+    attributes:
+      label: Redaction confirmation
+      options:
+        - label: I confirm this report and all attachments contain no API keys, tokens, subscription credentials, pairing codes, raw logs, `DSH_HOME` state, or private conversation content.
+          required: true

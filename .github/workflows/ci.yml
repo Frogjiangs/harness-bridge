@@ -1,0 +1,232 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      require_full_checks:
+        description: "Fail the run when @deepseek-ai/* dependencies cannot be installed (for maintainers / self-hosted runners)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene:
+    name: Repository hygiene and static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Locate Harness Bridge package directory
+        id: locate
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "harness-bridge/package.json" ]; then
+            echo "dir=harness-bridge" >> "$GITHUB_OUTPUT"
+          elif [ -f "package.json" ] && grep -q '"name"[[:space:]]*:[[:space:]]*"@personal/harness-bridge"' "package.json"; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          else
+            echo "::error title=Package not found::Could not find harness-bridge/package.json or a root @personal/harness-bridge package.json."
+            exit 1
+          fi
+
+      - name: Validate JSON manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const roots = ['package.json', 'harness-bridge/package.json'].filter((p) => fs.existsSync(p));
+          if (roots.length === 0) {
+            console.error('No package.json found to validate.');
+            process.exit(1);
+          }
+          for (const file of roots) {
+            JSON.parse(fs.readFileSync(file, 'utf8'));
+            console.log(`ok: ${file}`);
+          }
+          EOF
+
+      - name: Check for forbidden committed files and credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail=0
+          tracked=$(git ls-files)
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              *.tgz|*.log|.env|.env.*|*/.env|*/.env.*|node_modules/*|*/node_modules/*|*/state/harness-bridge/*|*/state/smart-flash-subscriptions/*)
+                echo "::error file=$file::Forbidden file is tracked in git: $file"
+                fail=1
+                ;;
+              *.npmrc|npmrc|.npmrc|*/.npmrc)
+                if grep -qE '_authToken|_auth|password' "$file" 2>/dev/null; then
+                  echo "::error file=$file::Credentials found in tracked npmrc file: $file"
+                  fail=1
+                fi
+                ;;
+            esac
+          done <<< "$tracked"
+          if [ "$fail" -ne 0 ]; then
+            exit 1
+          fi
+          echo "No forbidden tracked files found."
+
+      - name: Enforce zero runtime @deepseek-ai/* imports in core and pure UI
+        shell: bash
+        env:
+          PKG_DIR: ${{ steps.locate.outputs.dir }}
+        run: |
+          set -euo pipefail
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const pkgDir = process.env.PKG_DIR || '.';
+          const candidates = [
+            'src/protocol.ts',
+            'src/store.ts',
+            'src/folders.ts',
+            'src/runner.ts',
+            'src/diagnostics.ts',
+            'src/health-report.ts',
+            'src/remembered-device.ts',
+            'src/local-link.ts',
+            'src/client/BridgePanel.tsx',
+            'src/client/TraceView.tsx',
+          ];
+          const present = candidates
+            .map((rel) => path.join(pkgDir, rel))
+            .filter((file) => fs.existsSync(file));
+          if (present.length === 0) {
+            console.log('No core/pure-UI source files found in this layout; skipping import boundary check.');
+            process.exit(0);
+          }
+          const runtimeImport = /(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^;]*?from\s+['"]@deepseek-ai\/[^'"]+['"]|(?:^|\n)\s*import\s+['"]@deepseek-ai\/[^'"]+['"]|require\(\s*['"]@deepseek-ai\/[^'"]+['"]\s*\)/g;
+          const violations = [];
+          for (const file of present) {
+            const source = fs
+              .readFileSync(file, 'utf8')
+              .replace(/\/\*[\s\S]*?\*\//g, '')
+              .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+            let match;
+            while ((match = runtimeImport.exec(source)) !== null) {
+              const line = source.slice(0, match.index).split('\n').length;
+              violations.push(`${file}:${line}`);
+            }
+          }
+          if (violations.length > 0) {
+            console.error('Runtime @deepseek-ai/* imports found in core or pure UI files (type-only imports are allowed):');
+            for (const v of violations) console.error(`  ${v}`);
+            process.exit(1);
+          }
+          console.log(`Checked ${present.length} core/pure-UI files: no runtime @deepseek-ai/* imports.`);
+          EOF
+
+  checks:
+    name: Type-check and unit tests
+    needs: hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Optional: set repository variable DSH_NPM_REGISTRY and secret DSH_NPM_TOKEN
+      # when @deepseek-ai/* packages are served from a private registry.
+      DSH_NPM_REGISTRY: ${{ vars.DSH_NPM_REGISTRY }}
+      DSH_NPM_TOKEN: ${{ secrets.DSH_NPM_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Locate Harness Bridge package directory
+        id: locate
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "harness-bridge/package.json" ]; then
+            echo "dir=harness-bridge" >> "$GITHUB_OUTPUT"
+          elif [ -f "package.json" ] && grep -q '"name"[[:space:]]*:[[:space:]]*"@personal/harness-bridge"' "package.json"; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          else
+            echo "::error title=Package not found::Could not find harness-bridge/package.json or a root @personal/harness-bridge package.json."
+            exit 1
+          fi
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.21.0
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache-dependency-path: "**/pnpm-lock.yaml"
+
+      - name: Configure optional private registry auth
+        if: env.DSH_NPM_REGISTRY != '' && env.DSH_NPM_TOKEN != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          registry="${DSH_NPM_REGISTRY%/}/"
+          npmrc="$HOME/.npmrc"
+          touch "$npmrc"
+          echo "@deepseek-ai:registry=${registry}" >> "$npmrc"
+          host_part="${registry#*://}"
+          host_part="${host_part%%/*}"
+          echo "//${host_part}/:_authToken=${DSH_NPM_TOKEN}" >> "$npmrc"
+          echo "Configured @deepseek-ai registry auth."
+
+      - name: Install dependencies
+        id: install
+        continue-on-error: true
+        shell: bash
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Report private registry requirement
+        if: steps.install.outcome == 'failure' && inputs.require_full_checks != true
+        shell: bash
+        run: |
+          {
+            echo "::notice title=Private @deepseek-ai/* registry required::"
+            echo "Dependency installation was skipped because @deepseek-ai/* packages are not available from the public registry in this run."
+            echo "Static repository hygiene checks passed. Type-check (pnpm run check) and unit tests (pnpm test) were not run."
+            echo "Maintainers: configure repository variable DSH_NPM_REGISTRY and secret DSH_NPM_TOKEN, use a self-hosted runner with a warm pnpm store, or run the workflow manually with require_full_checks=true."
+          } | tr '\n' ' '
+          echo ""
+
+      - name: Fail when full checks are required
+        if: steps.install.outcome == 'failure' && inputs.require_full_checks == true
+        shell: bash
+        run: |
+          echo "::error title=Full checks required::@deepseek-ai/* dependencies could not be installed. Configure DSH_NPM_REGISTRY plus DSH_NPM_TOKEN or use a runner with access to the private registry."
+          exit 1
+
+      - name: Type-check (pnpm run check)
+        if: steps.install.outcome == 'success'
+        shell: bash
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: pnpm run check
+
+      - name: Unit tests (pnpm test)
+        if: steps.install.outcome == 'success'
+        shell: bash
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: pnpm test

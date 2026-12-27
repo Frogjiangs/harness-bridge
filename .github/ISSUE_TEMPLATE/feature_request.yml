@@ -1,0 +1,109 @@
+name: Feature Request
+description: Propose an improvement grounded in a real T3 + DSH Desktop workflow pain point.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing an idea for Harness Bridge. We prioritize **real pain points hit in everyday T3 + DSH workflows** over hypothetical edge cases, and we keep the design simple.
+
+        Proposals are welcome when they stay compatible with the existing security boundaries: local-only IPC (no TCP listener), read-only by default, the manual 6-digit confirmation code confirmed by the owner in the DSH panel, explicit authorization for send / cancel / parallel / folder selection, the Pending-Review resend gate, path and symlink validation, and diagnostic redaction.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Preflight checks
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: This is based on a real workflow problem I actually hit (not only a hypothetical corner case).
+          required: true
+        - label: I have read SECURITY.md and understand the security boundaries listed above.
+          required: true
+
+  - type: textarea
+    id: pain-point
+    attributes:
+      label: Real workflow pain point
+      description: What were you trying to do in T3 + DSH Desktop? What went wrong or got in the way, and how often does it happen? Describe the observed impact, not a speculative scenario.
+      placeholder: |
+        When I run parallel work sessions from T3, I cannot tell at a glance ...
+        This happens every time I ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Related area
+      description: Which part of Harness Bridge does this concern?
+      options:
+        - Single task dispatch from T3
+        - Parallel work sessions
+        - Pairing and authorization
+        - DSH panel UI or readability
+        - Pending-Review resend gate
+        - Install, upgrade, rollback, or uninstall
+        - Diagnostics and troubleshooting (`doctor.mjs`, trace)
+        - Smart Flash / multi-account subscription integration
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: Expected behavior
+      description: Describe the outcome you want from a user's point of view. Focus on what should happen, not a specific implementation.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workaround you use today, or other approaches you considered and why they fall short.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: boundary-impact
+    attributes:
+      label: Security boundary impact
+      description: Would the proposal loosen any existing security default?
+      options:
+        - No — purely additive or opt-in, existing defaults stay unchanged
+        - No — it strengthens an existing boundary or redaction
+        - Yes — it would change a default or permission behavior (explain below)
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: boundary-compatibility
+    attributes:
+      label: Compatibility with security boundaries
+      description: |
+        Explain how the proposal stays compatible with the existing security boundaries: local-only IPC with no TCP listener, read-only by default, manual 6-digit confirmation typed by the owner in DSH, explicit authorization for send / cancel / parallel / folder selection, the Pending-Review gate (no automatic resend while `uncertain`), path and symlink validation, and redaction of sensitive fields.
+        If it would weaken or change any default, describe the threat model, why the change is necessary, and what consent step the owner would go through. Proposals that silently loosen defaults will not be accepted.
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Mockups, redacted screenshots, links to related docs, or examples. Do not include API keys, tokens, pairing codes, raw logs, or private conversation content.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: redaction-confirmation
+    attributes:
+      label: Redaction confirmation
+      options:
+        - label: I confirm this request and all attachments contain no API keys, tokens, subscription credentials, pairing codes, raw logs, `DSH_HOME` state, or private conversation content.
+          required: true
