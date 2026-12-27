@@ -37,7 +37,7 @@ The rest of this document describes this path in detail.
 - **macOS / Linux note:** `deploy-desktop.mjs` natively supports macOS (`DeepSeek Harness.app` or `DeepSeek Harness.app/Contents`) and Linux (an extracted/installed directory containing `deepseek-harness` or `DeepSeek Harness`). The default `DSH_HOME` is `~/.dsh`, and the recommended fixed connector directory is `~/.local/share/dsh-bridge/connector/current`. For a quick command reference, see [Quick deployment on macOS and Linux](#quick-deployment-on-macos-and-linux).
 - **Where to start:**
   - Windows, neither plugin installed before: do [Preparation](#preparation-quit-dsh-and-locate-the-directories) → [First-time installation](#first-time-installation).
-  - Windows, an older version already installed: do [Preparation](#preparation-quit-dsh-and-locate-the-directories) → [Upgrading an existing installation](#upgrading-an-existing-installation); if something goes wrong, see [Rolling back to the previous version](#rolling-back-to-the-previous-version).
+  - Windows, an older version already installed: do [Preparation](#preparation-quit-dsh-and-locate-the-directories) → [Upgrade an existing installation](#upgrade-an-existing-installation); if something goes wrong, see [Rollback to the previous version](#rollback-to-the-previous-version).
   - macOS / Linux users: see [Quick deployment on macOS and Linux](#quick-deployment-on-macos-and-linux).
   - Done with the plugins: see [Uninstallation](#uninstallation).
 
@@ -145,7 +145,7 @@ Keep DSH fully quit, run the read-only preflight, then apply the rollback (if th
 
 The rollback removes both plugins and restores the pre-install package manifest (other plugins are unaffected). If you already configured `dsh-bridge` in T3, delete that entry and clean up `$ConnectorDir` as well.
 
-## Upgrading an existing installation
+## Upgrade an existing installation
 
 ### 1. Check before upgrading, and keep a way back
 
@@ -185,7 +185,7 @@ Once you see `preflight-ok` and have verified `current` and `version` are correc
 & $DshNode $Deploy install @DeployArgs --apply
 ```
 
-Note the printed `backup` (the pre-upgrade baseline backup). Once you see `installed` and both plugins are at the target version, you can continue. If an error occurs midway: on `CLI_FAILED`, complete the offline cache and simply rerun the same install command; for any other error, keep DSH quit and go to [Rolling back to the previous version](#rolling-back-to-the-previous-version) — do not reinstall over the baseline.
+Note the printed `backup` (the pre-upgrade baseline backup). Once you see `installed` and both plugins are at the target version, you can continue. If an error occurs midway: on `CLI_FAILED`, complete the offline cache and simply rerun the same install command; for any other error, keep DSH quit and go to [Rollback to the previous version](#rollback-to-the-previous-version) — do not reinstall over the baseline.
 
 ### 3. Sync T3, reopen, and verify against the original task ID
 
@@ -205,7 +205,7 @@ $env:DSH_HOME = $DshHome
 
 4. In T3, confirm `bridge_connection({})` and `bridge_health({})` report the real subscription mode, and use `bridge_status({id, trace:true})` to verify the original task ID. If it is not found, reconcile in the original DSH session first — do not resend.
 
-## Rolling back to the previous version
+## Rollback to the previous version
 
 ### Before you roll back
 

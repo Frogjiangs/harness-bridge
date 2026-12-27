@@ -101,7 +101,7 @@ $DeployArgs = @('--app-dir', $AppDir, '--dsh-home', $DshHome,
 ```
 
 3. 记下终端打印的 `backup` 路径。看到 `installed` 且两款均为目标版本后：
-   - 把工具打印的 T3 MCP JSON 配置粘贴到 T3 的 MCP 设置（详细配置示例见 [LIVE-BRIDGE.md](LIVE-BRIDGE.md)）。
+   - 把工具打印的 T3 MCP JSON 配置粘贴到 T3 的 MCP 设置（详细配置示例见 [LIVE-BRIDGE.zh-CN.md](LIVE-BRIDGE.zh-CN.md)）。
    - 打开 DSH，在左侧 **「插件」** 确认 Smart Flash 与 Harness Bridge 已载入，并在 Smart Flash 中配置好至少一个订阅账号。
 
 ### 首次安装一键撤回
@@ -264,7 +264,7 @@ CONNECTOR_DIR="$HOME/.local/share/dsh-bridge/connector/current"
   --backup-dir "$BACKUP_DIR" --connector-dir "$CONNECTOR_DIR"
 ```
 
-安装完成后，把终端打印的 T3 MCP 配置粘贴到 T3 设置中（详细说明见 [使用说明（LIVE-BRIDGE.md）](LIVE-BRIDGE.md)），再重新打开 DSH 与 T3 会话即可。
+安装完成后，把终端打印的 T3 MCP 配置粘贴到 T3 设置中（详细说明见 [使用说明（LIVE-BRIDGE.zh-CN.md）](LIVE-BRIDGE.zh-CN.md)），再重新打开 DSH 与 T3 会话即可。
 
 ## 卸载
 
@@ -285,5 +285,5 @@ $env:DSH_HOME = $DshHome
    - `DSH_HOME\state\harness-bridge`
    - `DSH_HOME\state\smart-flash-subscriptions`（含 `logs/` 本地运行日志，可整个删除）
 
-相关文档：[使用说明（LIVE-BRIDGE.md）](LIVE-BRIDGE.md) · [项目首页（README.md）](../README.md)
+相关文档：[使用说明（LIVE-BRIDGE.zh-CN.md）](LIVE-BRIDGE.zh-CN.md) · [项目首页（README.zh-CN.md）](../README.zh-CN.md)
 

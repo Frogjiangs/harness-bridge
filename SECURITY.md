@@ -11,10 +11,9 @@
 
 Please **do not** disclose vulnerability details, exploit code, real credentials, or personal session content through public issues, discussions, or pull requests.
 
-Once the repository is published, report privately via GitHub Security Advisories:
+Report privately via GitHub Security Advisories (**Security → Advisories → Report a vulnerability**):
 
-> **Placeholder:** Before publishing, replace `<OWNER>/<REPO>` below with the actual repository path, or use the repository page **Security → Advisories → Report a vulnerability**.
-> `https://github.com/Frogjiangs/harness-bridge/security/advisories/new`
+- <https://github.com/Frogjiangs/harness-bridge/security/advisories/new>
 
 Please include as much of the following as possible:
 

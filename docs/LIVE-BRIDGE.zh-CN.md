@@ -9,8 +9,8 @@
 - **DSH 版本**：支持 DeepSeek Harness Desktop `0.3.0-rc.2` 及以上（0.3 系列）和 `0.4.0-rc.1` 及以上（0.4 系列）。换到其他大版本时，DSH 会不载入桥接器，需等待适配新版后再升级。另注意：DSH 从 0.3 升到 0.4 后会改写工作区记录，退不回 0.3。
 - **必需前置条件**：必须先在 DSH 中**安装并启用 Smart Flash 插件**，并在 Smart Flash 里**配置好至少一个可用的订阅账号**；否则桥接面板无法启用，只会提示「去设置添加账号」。
 - **操作系统边界**：
-  - **Windows**：完整支持；随完整发行包提供一键离线部署、升级与回退脚本 `deploy-desktop.mjs`（Windows / macOS / Linux 三平台通用，见 [DEPLOY.md](DEPLOY.md)）。
-  - **macOS / Linux**：插件核心、T3 连接器（`dsh-bridge.mjs`）、排障脚本与离线部署脚本 `deploy-desktop.mjs` 均已支持 macOS（`.app`）与 Linux（详见 [DEPLOY.md](DEPLOY.md)）；建议固定连接器目录设为 `~/.local/share/dsh-bridge/connector/current`，默认 `DSH_HOME` 为 `~/.dsh`，并用 DSH 自带的 Node 24 配置 T3 MCP。
+  - **Windows**：完整支持；随完整发行包提供一键离线部署、升级与回退脚本 `deploy-desktop.mjs`（Windows / macOS / Linux 三平台通用，见 [DEPLOY.zh-CN.md](DEPLOY.zh-CN.md)）。
+  - **macOS / Linux**：插件核心、T3 连接器（`dsh-bridge.mjs`）、排障脚本与离线部署脚本 `deploy-desktop.mjs` 均已支持 macOS（`.app`）与 Linux（详见 [DEPLOY.zh-CN.md](DEPLOY.zh-CN.md)）；建议固定连接器目录设为 `~/.local/share/dsh-bridge/connector/current`，默认 `DSH_HOME` 为 `~/.dsh`，并用 DSH 自带的 Node 24 配置 T3 MCP。
 - **先看费用**：桥接器不会替你打开或关闭 Smart Flash（DSH 里管理包月订阅线路的插件）的计费开关。搭配 **Smart Flash 0.6.13 及以上**时，T3 派出的任务**只走订阅线路**，不会走「官方余额」（按用量扣费的 DeepSeek 官方余额）——开关开着也不扣费。搭配更旧的 Smart Flash 且手动开启了「官方余额」时，T3 任务可能扣费，面板会在「订阅剩余」下提示；只想用订阅，请升级 Smart Flash，并到 **「管理线路和账号」** 确认官方余额已关闭，同时确认供应商订阅不超额扣款。
 - **DSH 0.4 还有一处会扣官方余额**：登录了 DeepSeek 账号时，会话标题、翻译、时间线报告这类小请求默认走官方账号。装了 Smart Flash 0.6.8 或更新的版本就不用管（建议直接用 **0.6.13 及以上**），它们会跟着走订阅；更旧的版本要到 DSH「设置 → 模型 → 辅助模型」，把 **「默认辅助模型」** 从「自动」换成 **「Flash 1214 · 智能订阅」**。
 
@@ -286,7 +286,7 @@ Test-Path -LiteralPath $DshNode, "$Connector\doctor.mjs"
 3. **停用并卸载插件**：打开 DSH，把还在用 **「Flash 1214 · 智能订阅」** 的会话（包括 `T3 · …` 工作会话）切回原生模型，不需要的工作会话归档或删除；然后到 DSH 左侧 **「插件」** 停用并卸载 Harness Bridge（及按需卸载 Smart Flash）。
 4. **按需清理本地状态目录**：如不再保留旧任务记录和接入配置，再次彻底退出 DSH，移走备份或删除 `DSH_HOME\state\harness-bridge`（以及不再需要时 `DSH_HOME\state\smart-flash-subscriptions`；删后无法再按原号查历史任务）。
 
-完整的 Windows 离线安装、升级与整包回退命令见 [DEPLOY.md](DEPLOY.md)。
+完整的 Windows 离线安装、升级与整包回退命令见 [DEPLOY.zh-CN.md](DEPLOY.zh-CN.md)。
 
 ## 快捷键
 

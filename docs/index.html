@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Harness Bridge — Safe Local Control Plane for DeepSeek Harness Desktop</title>
   <meta name="description" content="Drive local DeepSeek Harness Desktop safely, in parallel, and with verifiable recovery over encrypted local IPC and MCP. Open-source control plane with a SQLite idempotent ledger, isolated work sessions, and a pending-review safety gate.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2016%2016'%3E%3Crect%20width='16'%20height='16'%20rx='3.5'%20fill='%230f172a'/%3E%3Cpath%20d='M2.5%205.5H13.5M2.5%2010.5H13.5M5.5%202.5V13.5M10.5%202.5V13.5'%20stroke='%23ffffff'%20stroke-width='1.6'%20stroke-linecap='round'/%3E%3C/svg%3E">
   <style>
     :root {
       --bg: #fcfcfd;
@@ -1546,11 +1547,18 @@
               <path d="M5 12h14M13 5l7 7-7 7"/>
             </svg>
           </a>
-          <a class="btn btn-secondary" href="https://github.com/Frogjiangs/harness-bridge/blob/main/README.md">
+          <a class="btn btn-secondary" href="https://github.com/Frogjiangs/harness-bridge">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/>
             </svg>
             <span data-i18n="hero.ctaRepo">Repository &amp; Docs</span>
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/Frogjiangs/dsh-smart-flash">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5"/>
+              <path d="M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5"/>
+            </svg>
+            <span data-i18n="hero.ctaCompanion">Companion: Smart Flash</span>
           </a>
           <a class="btn btn-secondary" href="https://github.com/Frogjiangs/harness-bridge/blob/main/README.zh-CN.md" data-i18n="hero.ctaRepoZh">简体中文 README</a>
         </div>
@@ -1988,8 +1996,6 @@
             </p>
           </div>
           <div class="companion-cta">
-            <!-- After publication, replace #architecture with https://github.com/Frogjiangs/dsh-smart-flash
-                 using the GitHub username or organization in place of OWNER. -->
             <a class="btn btn-secondary" href="#architecture" data-i18n="comp.cta">How Smart Flash works with Bridge</a>
           </div>
         </div>
@@ -2146,6 +2152,7 @@
           'hero.sub': '专为本地桌面编码场景设计的开源 MCP 控制面：基于纯本机加密通道连接 T3 等 MCP 客户端与 DSH Desktop，内置 SQLite 幂等账本、独立工作会话池与待核实安全闸门，全部对话与代码修改始终留在你自己的电脑里。',
           'hero.ctaStart': '3 分钟上手',
           'hero.ctaRepo': '查看仓库与文档',
+          'hero.ctaCompanion': '配套项目：Smart Flash',
           'hero.ctaRepoZh': '简体中文 README',
           'stat.tools.label': '个 MCP 工具',
           'stat.tools.meta': '标准 stdio 连接器 · 派发/等待/取消/体检',
@@ -2276,6 +2283,7 @@
           'hero.sub': 'An open-source local MCP control plane built for real desktop coding workflows. Connects T3 and MCP clients to DSH Desktop over encrypted local IPC with a SQLite idempotent ledger, isolated work sessions, and a pending-review safety gate. Every conversation stays strictly on your machine.',
           'hero.ctaStart': '3-Min Quick Start',
           'hero.ctaRepo': 'Repository & Docs',
+          'hero.ctaCompanion': 'Companion: Smart Flash',
           'hero.ctaRepoZh': 'Chinese README',
           'stat.tools.label': 'MCP Tools',
           'stat.tools.meta': 'Single-file stdio connector · submit, wait, cancel, health',
@@ -2398,8 +2406,7 @@
 
       var GALLERY = [
         {
-          light: 'assets/hero-overview-light.png',
-          dark: 'assets/hero-overview-dark.png',
+          slug: 'hero-overview',
           zh: {
             title: '从 DSH 输入栏管理并行任务',
             alt: 'DSH 输入栏的桥接入口、各账号订阅余量、任务耗时和目录权限',
@@ -2412,8 +2419,7 @@
           }
         },
         {
-          light: 'assets/safety-gates-light.png',
-          dark: 'assets/safety-gates-dark.png',
+          slug: 'safety-gates',
           zh: {
             title: '核实任务结果，随时撤销授权',
             alt: '待核实任务的二次确认框，以及撤销设备授权和停用桥接的选项',
@@ -2426,8 +2432,7 @@
           }
         },
         {
-          light: 'assets/trace-diagnostics-light.png',
-          dark: 'assets/trace-diagnostics-dark.png',
+          slug: 'trace-diagnostics',
           zh: {
             title: '任务时间线与只读诊断',
             alt: '任务各阶段耗时和失败原因，右侧显示只读的智能选路与宿主诊断信息',
@@ -2591,12 +2596,21 @@
       galleryImg.addEventListener('error', updateImageStatus);
       galleryImg.addEventListener('load', updateImageStatus);
 
+      /* Build (lang x theme) asset path: assets/<slug>[-zh]-<dark|light>.png */
+      function galleryAssetSrc(item) {
+        var theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+        var langSuffix = state.lang === 'zh' ? '-zh' : '';
+        return 'assets/' + item.slug + langSuffix + '-' + theme + '.png';
+      }
+
       function renderGallery() {
         var item = GALLERY[state.galleryIndex];
         var copy = item[state.lang];
-        var src = item[document.documentElement.dataset.theme];
+        var src = galleryAssetSrc(item);
         if (galleryImg.getAttribute('src') !== src) {
           galleryImg.src = src;
+        }
+        if (lightboxImg.getAttribute('src') !== src) {
           lightboxImg.src = src;
         }
         updateImageStatus();
