@@ -1,0 +1,265 @@
+{
+  "version": "0.2.10",
+  "connector": true,
+  "server": {
+    "name": "dsh-bridge",
+    "version": "0.2.10"
+  },
+  "count": 11,
+  "tools": {
+    "bridge_cancel": {
+      "params": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[\\w.:-]+$"
+        },
+        "ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[\\w.:-]+$"
+          }
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_connection": {
+      "params": {},
+      "required": [],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_disconnect": {
+      "params": {},
+      "required": [],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_events": {
+      "params": {
+        "after": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[\\w.:-]+$"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_health": {
+      "params": {},
+      "required": [],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_list": {
+      "params": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_pair": {
+      "params": {
+        "alias": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48,
+          "pattern": "^[a-z0-9][a-z0-9-]*[a-z0-9]$"
+        }
+      },
+      "required": [
+        "alias"
+      ],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_route": {
+      "params": {
+        "pick": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "go",
+            "ollama"
+          ]
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[\\w.:-]+$"
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_status": {
+      "params": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[\\w.:-]+$"
+        },
+        "ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[\\w.:-]+$"
+          }
+        },
+        "trace": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_submit": {
+      "params": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[\\w.:-]+$"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[\\w.:-]+$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32000
+        }
+      },
+      "required": [
+        "requestId",
+        "text"
+      ],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_wait": {
+      "params": {
+        "after": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[\\w.:-]+$"
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15000
+        },
+        "until": {
+          "type": "string",
+          "enum": [
+            "event",
+            "terminal"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "outputSchema": false
+    }
+  },
+  "reasons": [
+    "ACTION_NOT_ALLOWED",
+    "ACTIVE_JOBS",
+    "ALREADY_PAIRING_OR_PAIRED",
+    "BAD_COMMAND",
+    "BATCH_BAD_ID",
+    "BATCH_DUPLICATE",
+    "BATCH_SIZE",
+    "BOUND_SESSION_ONLY",
+    "DEVICE_DETACHED",
+    "EFFORT_NOT_SUPPORTED",
+    "E_LINK_BUSY",
+    "E_LINK_CLOSED",
+    "E_LINK_REVOKED",
+    "E_LINK_TIMEOUT",
+    "ID_OR_IDS",
+    "ITEM_FAILED",
+    "PAIR_EXPIRED",
+    "PAIR_REQUIRED",
+    "PERMISSION_BYPASS",
+    "PERMISSION_UNVERIFIED",
+    "READ_ONLY",
+    "ROUTE_UNAVAILABLE",
+    "SESSION_BUSY",
+    "SESSION_MISMATCH",
+    "SESSION_MUST_RECONCILE",
+    "SESSION_NOT_READY",
+    "SUBSCRIPTION_RELOADED",
+    "SUBSCRIPTION_UNAVAILABLE",
+    "TOO_MANY_SUBSCRIBERS",
+    "TOO_MANY_WAITS",
+    "TRACE_SINGLE_ONLY",
+    "UNEXPECTED_PEER",
+    "UNKNOWN_JOB",
+    "UNKNOWN_SESSION",
+    "conflict"
+  ],
+  "envelope": "error{code:bridge_command_failed,reason,message}",
+  "descriptions": {
+    "bridge_submit": "仅在本人授权发送后，向当前 DSH 桌面会话提交真实订阅任务。不要传 sessionId。没有任务号时，先用 bridge_list 按原 requestId 查找任务号；不要重发。",
+    "bridge_status": "查询任务的当前状态。传 id 查单个任务；传 ids 一次查询多个任务。批量时，答案正文合计过大的项不带 result 并标 resultOmitted:true，请对其单独查询；只读连接不返回答案正文。",
+    "bridge_list": "列出桥接任务（含 id 和 requestId），可限制返回条数。",
+    "bridge_events": "读取任务事件；after 表示只读该序号之后的事件。",
+    "bridge_wait": "等待任务出现新事件或超时；timeoutMs 单位为毫秒（0–15000）。until=terminal 时进度不会提前结束等待，只在任务进入终态或总时限到达时返回。返回的 events 从 after 起分页：more 为 true 时用 cursor 继续读；gap 是已被保留上限淘汰、无法再读的序号区间。",
+    "bridge_cancel": "请求取消任务。传 id 取消单个任务；传 ids 按顺序逐项取消多个任务，已结束的任务返回当前状态，某项失败不影响其他项。批量回执中的长正文可能省略并标 resultOmitted:true，请用原 id 调用 bridge_status 单查。只读连接不能取消。",
+    "bridge_route": "查询或选择桥接路由（auto、go 或 ollama）。sessionId 可指定本桥接任务所在的会话（取自 bridge_status）；桌面通道只服务已绑定的会话，不接受 sessionId。",
+    "bridge_pair": "使用 DSH 面板的完整连接名配对。把返回的六位码展示给本人在 DSH 输入，禁止代为确认。",
+    "bridge_connection": "查询当前桥接连接。",
+    "bridge_disconnect": "断开当前桥接连接。",
+    "bridge_health": "检查桥接服务的健康状态。"
+  }
+}

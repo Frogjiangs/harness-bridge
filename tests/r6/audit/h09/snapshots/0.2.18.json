@@ -1,0 +1,286 @@
+{
+  "version": "0.2.18",
+  "connector": true,
+  "server": {
+    "name": "dsh-bridge",
+    "version": "0.2.18"
+  },
+  "count": 11,
+  "tools": {
+    "bridge_cancel": {
+      "params": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[\\w.:-]+$"
+        },
+        "ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[\\w.:-]+$"
+          }
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_connection": {
+      "params": {},
+      "required": [],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_disconnect": {
+      "params": {},
+      "required": [],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_events": {
+      "params": {
+        "after": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[\\w.:-]+$"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_health": {
+      "params": {},
+      "required": [],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_list": {
+      "params": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[\\w.:-]+$"
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_pair": {
+      "params": {
+        "alias": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48,
+          "pattern": "^[a-z0-9][a-z0-9-]*[a-z0-9]$"
+        }
+      },
+      "required": [
+        "alias"
+      ],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_route": {
+      "params": {
+        "pick": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[\\w.:-]+$"
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_status": {
+      "params": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[\\w.:-]+$"
+        },
+        "ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[\\w.:-]+$"
+          }
+        },
+        "trace": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_submit": {
+      "params": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[\\w.:-]+$"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[\\w.:-]+$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32000
+        }
+      },
+      "required": [
+        "requestId",
+        "text"
+      ],
+      "additionalProperties": false,
+      "outputSchema": false
+    },
+    "bridge_wait": {
+      "params": {
+        "after": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[\\w.:-]+$"
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 600000
+        },
+        "until": {
+          "type": "string",
+          "enum": [
+            "event",
+            "terminal"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "outputSchema": false
+    }
+  },
+  "reasons": [
+    "ACTION_NOT_ALLOWED",
+    "ACTIVE_JOBS",
+    "ALREADY_PAIRING_OR_PAIRED",
+    "BAD_COMMAND",
+    "BATCH_BAD_ID",
+    "BATCH_DUPLICATE",
+    "BATCH_SIZE",
+    "BOUND_SESSION_ONLY",
+    "BRIDGE_CLOSING",
+    "DEVICE_DETACHED",
+    "EFFORT_NOT_SUPPORTED",
+    "EMPTY_ANSWER",
+    "E_LINK_BUSY",
+    "E_LINK_CLOSED",
+    "E_LINK_REVOKED",
+    "E_LINK_TIMEOUT",
+    "E_LINK_UNAVAILABLE",
+    "ID_OR_IDS",
+    "INCLUDED_USAGE_UNKNOWN",
+    "INSUFFICIENT_INCLUDED_ALLOWANCE",
+    "INVALID_PROVIDER_BINDING",
+    "ITEM_FAILED",
+    "JOURNAL_BUSY",
+    "JOURNAL_UNAVAILABLE",
+    "METER_UNAVAILABLE",
+    "MODEL_NOT_CONFIGURED",
+    "NOT_CONFIGURED",
+    "OWNER_JOINED",
+    "PAIR_EXPIRED",
+    "PAIR_REQUIRED",
+    "PERMISSION_BYPASS",
+    "PERMISSION_UNVERIFIED",
+    "PROVIDER_CHANGED",
+    "QUEUE_FULL",
+    "READ_ONLY",
+    "REQUEST_USED_ELSEWHERE",
+    "ROUTE_UNAVAILABLE",
+    "SESSION_BUSY",
+    "SESSION_MISMATCH",
+    "SESSION_MUST_RECONCILE",
+    "SESSION_NOT_READY",
+    "SMART_FLASH_LIVE_NO_ROUTE",
+    "SUBSCRIPTION_EXHAUSTED",
+    "SUBSCRIPTION_RELOADED",
+    "SUBSCRIPTION_UNAVAILABLE",
+    "TOO_MANY_SUBSCRIBERS",
+    "TOO_MANY_WAITS",
+    "TRACE_SINGLE_ONLY",
+    "UNAPPROVED_PROVIDER_TARGET",
+    "UNEXPECTED_PEER",
+    "UNKNOWN_JOB",
+    "UNKNOWN_SESSION",
+    "conflict"
+  ],
+  "envelope": "error{code:bridge_command_failed,reason,message}",
+  "descriptions": {
+    "bridge_submit": "向已授权的 DSH 会话发一个任务，会用掉用户的订阅额度。拿返回的 id 调 bridge_wait 取结果。没有任务号时，先用 bridge_list({requestId}) 查原任务；返回 [] 只代表当前会话没有登记，未换会话时可用同一 requestId 和相同文本再提交一次，同号只登记一次，不会重复执行。中途换过会话或重新配对过，不要重提，请用户到原来的会话核对；不要换新 requestId。",
+    "bridge_status": "按任务号查状态和答案（result）。传 id 查一个，传 ids 批量查。批量时答案过长的项标 resultOmitted:true，请单独查；只读连接不返回答案。只读连接返回的 requestId 为 null，请按任务 id 核对；可写连接照常返回自己的 requestId。",
+    "bridge_list": "列出最近的任务（不含答案），默认 20 条，最多 100 条。传原 requestId 精确查已保留回执，不受条数限制；返回 [] 表示这个 requestId 没有登记（[] 只代表当前会话没有登记；中途换过会话或重新配对过，不要重提，请用户到原来的会话核对），未换会话时可用同一 requestId 和相同文本重新提交。只读连接列出的 requestId 一律为 null，只认任务 id；只有用完全相同的原号精确查询且该号不像验证码、号码或密钥时，才回显这个原号，否则返回空列表。",
+    "bridge_events": "读任务的事件明细；after 填上次读到的序号。只要结果时用 bridge_wait。",
+    "bridge_wait": "等任务结果。常用 bridge_wait({id, until:\"terminal\", timeoutMs:55000})：连接器在内部续等，只在任务结束或到时返回 {job, events:[], cursor}，job.result 即答案，过程明细用 bridge_events 取。没结束就把 cursor 作为 after 原样再调，不要改用 bridge_status 轮询，也不要重发任务。timeoutMs 默认 15000，最大 600000；超过 55000 需要客户端的工具超时更长。不传 until 时有新事件就返回；events 分页时 more 为 true 用 cursor 续读，gap 是读不到的序号区间。只读连接返回的 requestId 为 null，请按任务 id 核对；可写连接照常返回自己的 requestId。",
+    "bridge_cancel": "取消任务。传 id，或传 ids 按顺序逐项取消；已结束的任务返回当前状态，一项失败不影响其他项。批量回执里的长答案可能省略并标 resultOmitted:true，请用原 id 调 bridge_status 单查。任务记录被占用时该项为 ITEM_FAILED：先按原 id 查状态，仍需取消再按原 id 单项重试，不要换 requestId 重发。只读连接不能取消。",
+    "bridge_route": "查看当前线路。传 pick 会改变之后任务走的线路（auto 自动、go、ollama 或已登记的新线路名，不支持 official），只在用户明确要求时传；只读连接不能改。",
+    "bridge_pair": "用 DSH 桥接面板上的完整连接名发起配对。把返回的六位码原样告诉用户，请用户在 DSH 桥接面板输入并确认，不要代为确认。发码后先停下等用户回复，再调用一次 bridge_connection；不要循环查询。码过期就重新 bridge_pair。",
+    "bridge_connection": "查看是否已配对、能否发送，以及有没有等待确认的配对。配对发码后，等用户说已确认再调一次；不要循环查询。",
+    "bridge_disconnect": "断开这条连接。断开后要用户在 DSH 重新配对才能再用；只在用户要求或 diagnostics.next 让你断开时调用。",
+    "bridge_health": "第一次使用前或任何调用出错时先调用。照 diagnostics.next 去做；write:false 表示只读，不能发任务。"
+  }
+}
