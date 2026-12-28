@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BridgePanel, type BridgeView, type PanelAction } from '../src/client/BridgePanel.tsx'
 import { TraceView, type JobTrace } from '../src/client/TraceView.tsx'
 import { LOCALE_STORAGE_KEY, getUiLocale, resetUiLocaleForTest } from '../src/client/i18n.ts'
-import { T0, enabledLiveView, mountRealDock, settleMicrotasks } from './r6/first-run/harness.tsx'
+import { T0, enabledLiveView, mountRealDock, settleMicrotasks } from './suites/first-run/harness.tsx'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -40,7 +40,8 @@ const textOf = (el: Element | null | undefined) => (el?.textContent ?? '').repla
 function textWithoutLangToggle(root: HTMLElement): string {
   const clone = root.cloneNode(true) as HTMLElement
   for (const btn of clone.querySelectorAll('[data-hb="lang-toggle"]')) btn.remove()
-  return textOf(clone)
+  // DSH 的模型菜单在英文界面也写「智能订阅」，叫人去选时要照它的真名写。
+  return textOf(clone).replaceAll('Flash 1214 · 智能订阅', 'Flash 1214')
 }
 
 function richView(over: Partial<BridgeView> = {}): BridgeView {
@@ -192,7 +193,7 @@ describe('Harness Bridge 中英双语切换（BridgePanel / TraceView / Settings
     // 1. 默认中文态
     expect(getUiLocale()).toBe('zh')
     expect(panel.getAttribute('lang')).toBe('zh-CN')
-    expect(textOf(host.querySelector('[data-hb="title"]'))).toBe('T3 任务桥接')
+    expect(textOf(host.querySelector('[data-hb="title"]'))).toBe('任务桥接')
     expect(textOf(toggleBtn())).toBe('EN')
     expect(toggleBtn().classList.contains('hb-lang-btn')).toBe(true)
     expect(textOf(host.querySelector('.hb-usage'))).toContain('订阅剩余')
@@ -223,7 +224,7 @@ describe('Harness Bridge 中英双语切换（BridgePanel / TraceView / Settings
     expect(getUiLocale()).toBe('en')
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('en')
     expect(panel.getAttribute('lang')).toBe('en')
-    expect(textOf(host.querySelector('[data-hb="title"]'))).toBe('T3 Task Bridge')
+    expect(textOf(host.querySelector('[data-hb="title"]'))).toBe('Task Bridge')
     expect(textOf(toggleBtn())).toBe('中文')
 
     const enText = textWithoutLangToggle(panel)
@@ -244,7 +245,7 @@ describe('Harness Bridge 中英双语切换（BridgePanel / TraceView / Settings
     expect(enText).toContain('Remembered session')
     expect(enText).toContain('Change permission')
     expect(enText).toContain('Revoke remembered device')
-    expect(enText).toContain('Disable bridge')
+    expect(enText).toContain('Disable and revoke all access')
     expect(enText).toContain('Details')
     expect(enText).toContain('Queued')
     expect(enText).toContain('Execution started')
@@ -259,7 +260,7 @@ describe('Harness Bridge 中英双语切换（BridgePanel / TraceView / Settings
     expect(getUiLocale()).toBe('zh')
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('zh')
     expect(panel.getAttribute('lang')).toBe('zh-CN')
-    expect(textOf(host.querySelector('[data-hb="title"]'))).toBe('T3 任务桥接')
+    expect(textOf(host.querySelector('[data-hb="title"]'))).toBe('任务桥接')
     expect(textOf(toggleBtn())).toBe('EN')
     expect(textOf(host.querySelector('.hb-usage'))).toContain('订阅剩余')
     expect(textOf(host.querySelector('[data-hb="manage-toggle"]'))).toBe('管理连接')
@@ -271,6 +272,7 @@ describe('Harness Bridge 中英双语切换（BridgePanel / TraceView / Settings
   it('设置页与面板通过全局 lang-toggle 实时双向联动，输入栏按钮也同步切换 桥接 / Bridge', async () => {
     const view = enabledLiveView({
       sessionId: 'i18n-sync-sess',
+      route: { simulation: false, mode: 'auto', protocol: 1, meters: {}, officialBalanceServesT3: false },
       connected: true,
       allowSend: true,
       remembered: true,
@@ -309,17 +311,19 @@ describe('Harness Bridge 中英双语切换（BridgePanel / TraceView / Settings
     expect(textWithoutLangToggle(settings())).toContain('Allow T3 to run parallel tasks')
     expect(textWithoutLangToggle(settings())).toContain('Open Bridge Panel')
     expect(textWithoutLangToggle(settings())).toContain('First-time manual pairing')
+    expect(textWithoutLangToggle(settings())).toContain('Bridge tasks use subscription quota only; official balance is not billed.')
+    expect(textWithoutLangToggle(settings())).not.toContain('pay-as-you-go charges')
     expect(textWithoutLangToggle(settings())).not.toMatch(/[\u4e00-\u9fff]/)
 
     // 打开面板后已是英文态，点面板里的「中文」按钮 -> 面板、设置页与触发按钮同时切回中文
     await dock.openModal()
-    expect(textOf(dock.dialog().querySelector('[data-hb="title"]'))).toBe('T3 Task Bridge')
+    expect(textOf(dock.dialog().querySelector('[data-hb="title"]'))).toBe('Task Bridge')
     const panelToggle = dock.dialog().querySelector<HTMLButtonElement>('[data-hb="lang-toggle"]')!
     expect(textOf(panelToggle)).toBe('中文')
 
     await press(panelToggle)
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('zh')
-    expect(textOf(dock.dialog().querySelector('[data-hb="title"]'))).toBe('T3 任务桥接')
+    expect(textOf(dock.dialog().querySelector('[data-hb="title"]'))).toBe('任务桥接')
     expect(textOf(settings().querySelector('h3'))).toBe('Harness Bridge · 本地会话桥接')
     expect(dock.trigger().querySelector('.hb-open-text')?.textContent).toBe('桥接 · 已连接')
   })
@@ -344,7 +348,7 @@ describe('Harness Bridge 中英双语切换（BridgePanel / TraceView / Settings
     }))
     const panel = host.querySelector<HTMLElement>('[data-hb="panel"]')!
     expect(panel.getAttribute('lang')).toBe('en')
-    expect(textOf(host.querySelector('[data-hb="title"]'))).toBe('T3 Task Bridge')
+    expect(textOf(host.querySelector('[data-hb="title"]'))).toBe('Task Bridge')
     expect(textOf(host.querySelector('[data-hb="lang-toggle"]'))).toBe('中文')
     expect(textWithoutLangToggle(panel)).toContain('Enable bridge')
     expect(textWithoutLangToggle(panel)).toContain('Session alias')
@@ -359,8 +363,8 @@ describe('Harness Bridge 中英双语切换（BridgePanel / TraceView / Settings
       pending: { id: 'pair-en-1', code: '482913' },
       jobs: [],
     }))
-    expect(textWithoutLangToggle(panel)).toContain('T3 pairing request')
-    expect(textWithoutLangToggle(panel)).toContain('Allow T3 to send and cancel tasks')
+    expect(textWithoutLangToggle(panel)).toContain('Tool pairing request')
+    expect(textWithoutLangToggle(panel)).toContain('Allow this tool to send and cancel tasks')
     expect(textWithoutLangToggle(panel)).toContain('Keep connected for 12 hours')
     expect(textWithoutLangToggle(panel)).toContain('Confirm pairing')
     expect(textWithoutLangToggle(panel)).not.toMatch(/[\u4e00-\u9fff]/)
@@ -382,9 +386,10 @@ describe('Harness Bridge 中英双语切换（BridgePanel / TraceView / Settings
         ],
       }} />,
     ))
-    expect(textOf(traceHost)).toContain('Timeline')
+    expect(textOf(traceHost)).toBe('Queued 1sRan 4sDetails')
+    act(() => traceHost.querySelector<HTMLButtonElement>('.hb-trace-toggle')!.click())
     expect(textOf(traceHost)).toContain('Completed')
-    expect(textOf(traceHost)).toContain('Expand')
+    expect(traceHost.querySelector('[role="region"]')?.getAttribute('aria-label')).toBe('Task standalone-en-1 timeline details')
     expect(textOf(traceHost)).not.toMatch(/[\u4e00-\u9fff]/)
   })
 })

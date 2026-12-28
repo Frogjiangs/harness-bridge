@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { BridgePanel, type BridgeView } from '../src/client/BridgePanel.tsx'
-import { enabledLiveView, T0, textOf } from './r6/first-run/harness.tsx'
+import { enabledLiveView, T0, textOf } from './suites/first-run/harness.tsx'
 
 function headerLoad(view: BridgeView) {
   const host = document.createElement('div')

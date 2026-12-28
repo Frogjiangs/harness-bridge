@@ -21,7 +21,7 @@ type Receipt = {
   result?: string; error?: string; updatedAt: number; simulation: boolean
 }
 type Connection = { target: string; alias?: string; code?: string; paired: boolean; pending: boolean; allowSend: boolean }
-type Wait = { job: Receipt; cursor: number }
+type Wait = { job: Receipt; cursor: number; events: JobEvent[] }
 
 function body(result: CallToolResult): unknown {
   expect(result.content).toHaveLength(1)
@@ -176,7 +176,7 @@ describe.skipIf(process.env.HB_CHECK_BUNDLE !== '1')('built Harness Bridge acros
     const [doneA, doneB] = await Promise.all([complete(cli, a.id), complete(cli, b.id)])
     expect(doneA.sessionId).not.toBe(doneB.sessionId)
     const starts = await Promise.all([doneA, doneB].map(async ({ id }) => {
-      const events = await cli.ask<JobEvent[]>('bridge_events', { id })
+      const { events } = await cli.ask<Wait>('bridge_wait', { id, after: 0, timeoutMs: 0 })
       const start = events.find(event => event.type === 'status' && (event.data as { status?: string }).status === 'running')
       if (!start) throw new Error(`job ${id} did not enter running`)
       return start.at
@@ -200,7 +200,7 @@ describe.skipIf(process.env.HB_CHECK_BUNDLE !== '1')('built Harness Bridge acros
     const switched = { requestId: 'switch', text: '验证 Ollama 模拟线路。' }
     const changed = await complete(restarted, (await submit(restarted, switched)).id)
     expect(changed.result).toContain('Ollama')
-    expect(await restarted.ask('bridge_events', { id: changed.id })).toContainEqual(expect.objectContaining({
+    expect((await restarted.ask<Wait>('bridge_wait', { id: changed.id, after: 0, timeoutMs: 0 })).events).toContainEqual(expect.objectContaining({
       type: 'status.route', data: expect.objectContaining({ active: 'ollama', simulated: true }),
     }))
     await restarted.close()

@@ -20,7 +20,9 @@
  * probe writes, polls, imports a plugin or calls a service method.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { HostCapability } from './live-service.ts'
+
+/** One reported host capability. `version` is a validated semantic version, only when known. */
+export type HostCapability = { id: string; available: boolean; version?: string }
 
 type ServiceProbe = { readonly id: string; readonly service: string }
 type PluginProbe = { readonly id: string; readonly plugin: string }
@@ -42,10 +44,13 @@ export const NATIVE_PROBES: readonly NativeProbe[] = [
   { id: 'dsh.remote', service: 'typertGateway' },
   { id: 'dsh.connection', service: 'connection' },
   { id: 'dsh.plugin-packages', service: 'pluginPackages' },
+  { id: 'dsh.computer-use', service: 'computerUse' },
+  { id: 'dsh.working-directory', service: 'workingDirectory' },
 ]
 
 /** Every native capability id, in report order. */
 export const NATIVE_CAPABILITY_IDS: readonly string[] = NATIVE_PROBES.map(probe => probe.id)
+const NATIVE_PLUGINS = NATIVE_PROBES.flatMap(probe => 'plugin' in probe ? [probe.plugin] : [])
 
 /** A plain semantic version, at most 64 characters. Anything else is not reported. */
 const SEMVER = /^(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
@@ -117,14 +122,17 @@ function entryVersion(ctx: Context, entry: unknown): string | undefined {
   }
 }
 
-/** Loader entries whose module is exactly `plugin`, active ones first. */
-function entriesOf(ctx: Context, plugin: string): EntryLike[] {
-  const found: EntryLike[] = []
+/** One bounded walk for the requested package names, active entries first within each package. */
+function entriesOf(ctx: Context, plugins: readonly string[]): Map<string, EntryLike[]> {
+  const found = new Map<string, EntryLike[]>(plugins.map(name => [name, []]))
   const seen = new Set<unknown>()
   const consider = (entry: unknown) => {
-    if (seen.has(entry) || moduleOf(entry) !== plugin) return
+    if (seen.has(entry)) return
+    const name = moduleOf(entry)
+    const matches = name === undefined ? undefined : found.get(name)
+    if (!matches) return
     seen.add(entry)
-    found.push(entry as EntryLike)
+    matches.push(entry as EntryLike)
   }
   let loader: unknown
   try {
@@ -153,7 +161,8 @@ function entriesOf(ctx: Context, plugin: string): EntryLike[] {
   } catch {
     // A damaged entry tree reports what was read so far.
   }
-  return found.sort((a, b) => Number(activeEntry(b)) - Number(activeEntry(a)))
+  for (const matches of found.values()) matches.sort((a, b) => Number(activeEntry(b)) - Number(activeEntry(a)))
+  return found
 }
 
 /**
@@ -163,15 +172,14 @@ function entriesOf(ctx: Context, plugin: string): EntryLike[] {
  * @returns the version, or `undefined` when the package is not configured or the metadata is unavailable.
  */
 export function pluginVersion(ctx: Context, plugin: string): string | undefined {
-  for (const entry of entriesOf(ctx, plugin)) {
+  for (const entry of entriesOf(ctx, [plugin]).get(plugin) ?? []) {
     const version = entryVersion(ctx, entry)
     if (version !== undefined) return version
   }
   return undefined
 }
 
-function pluginState(ctx: Context, plugin: string): Omit<HostCapability, 'id'> {
-  const entries = entriesOf(ctx, plugin)
+function pluginState(ctx: Context, entries: EntryLike[]): Omit<HostCapability, 'id'> {
   const available = entries.some(activeEntry)
   for (const entry of entries) {
     const version = entryVersion(ctx, entry)
@@ -208,6 +216,26 @@ function serviceState(ctx: Context, service: string): Omit<HostCapability, 'id'>
   return version === undefined ? { available: true } : { available: true, version }
 }
 
+/** Create once per synchronous report. Service-only queries never walk the Loader. */
+export function createNativeReader(ctx: Context) {
+  let plugins: Map<string, EntryLike[]> | undefined
+  return (probe: NativeProbe): HostCapability => {
+    let state: Omit<HostCapability, 'id'>
+    try {
+      if ('service' in probe) state = serviceState(ctx, probe.service)
+      else {
+        plugins ??= entriesOf(ctx, NATIVE_PLUGINS)
+        state = pluginState(ctx, plugins.get(probe.plugin) ?? [])
+      }
+    } catch {
+      state = { available: false }
+    }
+    return state.version === undefined
+      ? { id: probe.id, available: state.available }
+      : { id: probe.id, available: state.available, version: state.version }
+  }
+}
+
 /**
  * Read the allowlisted native capabilities now. Never throws; an unreadable
  * source reports `available: false` without a version.
@@ -216,18 +244,6 @@ function serviceState(ctx: Context, service: string): Omit<HostCapability, 'id'>
  * @returns one capability per known id, in allowlist order.
  */
 export function inspectNative(ctx: Context, ids: readonly string[] = NATIVE_CAPABILITY_IDS): HostCapability[] {
-  const out: HostCapability[] = []
-  for (const probe of NATIVE_PROBES) {
-    if (!ids.includes(probe.id)) continue
-    let state: Omit<HostCapability, 'id'>
-    try {
-      state = 'service' in probe ? serviceState(ctx, probe.service) : pluginState(ctx, probe.plugin)
-    } catch {
-      state = { available: false }
-    }
-    out.push(state.version === undefined
-      ? { id: probe.id, available: state.available }
-      : { id: probe.id, available: state.available, version: state.version })
-  }
-  return out
+  const probes = ids === NATIVE_CAPABILITY_IDS ? NATIVE_PROBES : NATIVE_PROBES.filter(probe => ids.includes(probe.id))
+  return probes.map(createNativeReader(ctx))
 }

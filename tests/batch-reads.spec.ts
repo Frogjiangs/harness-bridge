@@ -41,7 +41,7 @@ async function confirmBatch(age: number) {
     llm: { listProviders: () => [{ id: LIVE_PROVIDER, name: 'Smart Flash' }] },
     smartFlashSubscriptions: {
       apiVersion: 1, owns: () => false, pick() {},
-      project: () => ({ pick: 'auto', lines: 4, subscriptionRoutes: ['go'], meters: {} }),
+      project: () => ({ pick: 'auto', lines: 4, subscriptionRoutes: ['go'], meters: {}, officialBalanceServesT3: false }),
     },
     agents: {
       get: (id: string) => ({ session: sessions.get(id), status: 'idle', inbox: { nextTurn: [], nextStep: [] },

@@ -14,8 +14,8 @@ import {
   isHostDiagnostics, isLiveModel, isSessionName, isSimulated, jobMeta, jobReason, jobWaitLine, linkKey,
   maySend, normalizeCode, parallelChoices, parallelLabel, parallelNow, parallelOf, parallelUpTo, placeOf,
   projectJobs, pruneBatchReview, rememberGrantKey, rememberIneligibleText, reviewBlocked, reviewLifted,
-  sameReasonAbove, startedHere, startedText, stillAllowedActions, stopConfirmed, taskEndpoint, taskLoad,
-  urgency, waiting, waitingForRoute, workerAccess,
+  repeatedReasonIds, startedHere, startedText, stillAllowedActions, stopConfirmed, taskEndpoint, taskLoad,
+  urgency, waitingForRoute, workerAccess,
   type BatchReview, type BatchReviewTarget, type BridgeJob, type BridgeView, type HostDiagnostics,
 } from '../src/client/panel-jobs.ts'
 
@@ -61,12 +61,12 @@ function makeJob(over: Partial<BridgeJob> = {}): BridgeJob {
 }
 
 describe('轻度剪线架构边界：src/client/panel-jobs.ts 独立无 DSH/React/DOM/样式依赖', () => {
-  it('panel-jobs.ts 存在且运行时导入只包含 ./panel-errors.ts 与 ./panel-meters.ts', () => {
+  it('panel-jobs.ts 存在且运行时导入只包含 ./panel-errors.ts、./panel-meters.ts 与 ../protocol.ts', () => {
     const file = fileURLToPath(new URL('../src/client/panel-jobs.ts', import.meta.url))
     expect(existsSync(file)).toBe(true)
     const src = readFileSync(file, 'utf8')
     const runtimeImports = [...src.matchAll(/^import\s(?!type\s)[^'"]*['"]([^'"]+)['"]/gm)].map(m => m[1])
-    expect(runtimeImports).toEqual(['./panel-errors.ts', './panel-meters.ts'])
+    expect(runtimeImports).toEqual(['./panel-errors.ts', './panel-meters.ts', '../protocol.ts'])
     expect(src).not.toMatch(/from\s+['"]@deepseek-ai\//)
     expect(src).not.toMatch(/from\s+['"]react(?:-dom)?['"]/)
     expect(src).not.toMatch(/\.css['"]/)
@@ -253,7 +253,7 @@ describe('bridgeStatusSummary / connectionChip / maySend / workerAccess', () => 
     expect(bridgeStatusSummary(makeView({
       jobs: [makeJob({ id: 'j1', state: 'running' })],
       parallel: { enabled: false, max: 4, running: 0, queued: 0 },
-    }), T0)).toEqual({ label: '已连接 T3 · 忙碌中', tone: 'warn' })
+    }), T0)).toEqual({ label: '已连接 · 忙碌中', tone: 'warn' })
 
     expect(bridgeStatusSummary(makeView({
       connected: false, remembered: true, allowSend: true,
@@ -316,12 +316,12 @@ describe('taskLoad / jobMeta / jobReason / placeOf / projectJobs', () => {
     expect(jobMeta(makeJob({ state: 'weird' }))).toBeUndefined()
   })
 
-  it('placeOf / startedHere / taskEndpoint / sameReasonAbove / jobWaitLine 边界准确', () => {
+  it('placeOf / startedHere / taskEndpoint / repeatedReasonIds / jobWaitLine 边界准确', () => {
     const view = makeView({
       workers: [{ sessionId: 'w-1', title: '子会话一', state: 'running' }],
     })
-    const workerJob = makeJob({ id: 'jw', worker: true, sessionId: 'w-1', trace: { id: 'jw', state: 'running', steps: [], endpoint: 'go/flash' } })
-    const mismatchedTrace = makeJob({ id: 'jm', trace: { id: 'other', state: 'running', steps: [], endpoint: 'go/flash' } })
+    const workerJob = makeJob({ id: 'jw', worker: true, sessionId: 'w-1', trace: { id: 'jw', state: 'running', steps: [], endpoint: 'go-1' } })
+    const mismatchedTrace = makeJob({ id: 'jm', trace: { id: 'other', state: 'running', steps: [], endpoint: 'go-1' } })
     const neverSent = makeJob({ id: 'jns', state: 'failed', error: 'QUEUE_FULL' })
     const ownerDone = makeJob({ id: 'jo', state: 'completed' })
 
@@ -333,22 +333,20 @@ describe('taskLoad / jobMeta / jobReason / placeOf / projectJobs', () => {
     expect(placeOf(ownerDone, view, false)).toBeUndefined()
     expect(startedHere(neverSent)).toBe(false)
     expect(placeOf(neverSent, view, true)).toBeUndefined()
-    expect(taskEndpoint(workerJob)).toBe('go/flash')
+    expect(taskEndpoint(workerJob)).toBe('go-1')
     expect(taskEndpoint(mismatchedTrace)).toBe('')
     expect(startedText(workerJob)).toMatch(/提交$/)
     expect(startedText(makeJob({ startedAt: undefined }))).toBe('')
 
     const dup1 = makeJob({ id: 'd1', state: 'failed', error: 'QUEUE_FULL' })
     const dup2 = makeJob({ id: 'd2', state: 'failed', error: 'QUEUE_FULL' })
-    expect(sameReasonAbove([dup1, dup2], dup2, () => false)).toBe(true)
-    expect(sameReasonAbove([dup1, dup2], dup2, id => id === 'd1')).toBe(false)
+    expect([...repeatedReasonIds([dup1, dup2], () => false)]).toEqual(['d2'])
+    expect([...repeatedReasonIds([dup1, dup2], id => id === 'd1')]).toEqual([])
 
     expect(jobWaitLine(makeJob({ state: 'queued', position: 2 }), T0)).toBe('排第 2 位 · 并发已满，等空出工作会话')
     expect(urgency(makeJob({ state: 'uncertain', needsReview: true }))).toBe(0)
     expect(urgency(makeJob({ state: 'running' }))).toBe(1)
     expect(urgency(makeJob({ state: 'completed' }))).toBe(2)
-    expect(waiting(makeJob({ state: 'queued' }))).toBe(1)
-    expect(waiting(makeJob({ state: 'running' }))).toBe(0)
   })
 
   it('projectJobs 按紧急度排序、折叠多笔排队并保留搜索命中和聚焦行', () => {

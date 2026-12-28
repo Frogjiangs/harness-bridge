@@ -1,28 +1,25 @@
 #!/usr/bin/env node
 import { realpathSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { localizeCliText, normalizeCliLocale, resolveCliLocale } from '../src/cli-i18n.ts'
-import { diagnosticReport } from '../src/diagnostics.ts'
-import { NEXT, UPGRADE_CONNECTOR, UPGRADE_PLUGIN } from '../src/health-report.ts'
-import { aliasPattern, BridgeIssue, checkNodeVersion, DesktopProbe, idPattern, realJob, terminalPairCode } from './desktop-session.mjs'
-
-const help = `用法：node doctor.mjs [--remembered | DSH完整连接名] [--status 原任务号] [--json] [--export 新文件]
-      node doctor.mjs [--remembered | DSH完整连接名] --status 原任务号 --result
-      node doctor.mjs DSH完整连接名 --hold
-
-不带参数：只检查 MCP、工具、健康和连接，不发单（需用 DSH 自带 Node 24，按需设置 DSH_HOME）。
---remembered：使用本人已记住的主会话，不输入连接名或配对码；只查状态，不重发。
---status：查询原任务的状态和时间线。--result：单独在终端查看有权读取的结果。
---export：写入不含正文的诊断 JSON。短检查结束即断开。
---hold：stdin/stdout 用于只读 MCP，stderr 接终端核对配对码；关闭输入即断开。`
+import { DOCTOR_HELP_ZH, localizeCliText, normalizeCliLocale, resolveCliLocale } from '../src/cli-i18n.ts'
+import { extraArgument, unknownClient } from '../src/cli-display.ts'
+import { resolveClientId } from '../src/client-catalog.ts'
+import { clientReport, formatClientReport, initCommand } from '../src/doctor-clients.ts'
+import { diagnosticExportJson, diagnosticReport } from '../src/diagnostics.ts'
+import { detectedClients, doctorReport, formatDoctorReport, saveDoctorReport, shownVersion } from '../src/doctor-report.ts'
+import { defaultDshHome } from '../src/dsh-home.ts'
+import { NEXT, supportsNewWork, UPGRADE_CONNECTOR, UPGRADE_PLUGIN } from '../src/health-report.ts'
+import { checkNodeVersion } from '../src/node-version.ts'
+import { englishNotes } from '../src/result-notes.ts'
+import { aliasPattern, BridgeIssue, DesktopProbe, idPattern, realJob, terminalPairCode } from './doctor-probe.mjs'
 
 const copyAlias = '从 DSH「桥接」面板复制完整连接名。'
 const checkJob = '在 DSH 核对原任务的回执，不要重发。'
 const probeAgain = '稍后按原任务号查询。'
 const recheck = '确认使用同一版本的完整 Bridge 工具包。'
+const reportOptions = ['out', 'dsh-home', 'include-profile-names']
 const stateView = (state, stage, summary, next) => ({ state, stage, summary, next })
 
 const phases = new Map([
@@ -34,7 +31,6 @@ const phases = new Map([
 const hostAdvice = new Map([
   [NEXT.hostExited, ['host_unreachable', 'DSH Desktop 的载入进程已退出。', '打开 DSH Desktop。']],
   [NEXT.bridgeClosed, ['host_not_loaded', 'Harness Bridge 已在 DSH 停用。', '在 DSH 启用 Harness Bridge。']],
-  [NEXT.flashClosed, ['host_not_loaded', '旧版 Bridge 随 Smart Flash 停止。', '在 DSH 启用 Smart Flash 与 Harness Bridge。']],
   [NEXT.unreachable, ['host_unreachable', '连接名对应的 DSH Host 不可达。', '在 DSH「桥接」面板核对连接名。']],
   [NEXT.noRecord, ['host_unconfirmed', '当前 DSH_HOME 没有 Bridge 载入记录。', '打开 DSH Desktop 并确认 Harness Bridge 已启用。']],
   [NEXT.unconfirmed, ['host_unconfirmed', '无法确认 DSH 是否载入了 Bridge。', '在 DSH 确认 Harness Bridge 已启用。']],
@@ -47,23 +43,60 @@ const hostAdvice = new Map([
   [NEXT.wrongPeer, ['wrong_mode', '所连对象不是日用 DSH 的实时 Bridge。', NEXT.wrongPeer]],
 ])
 
-function parse(argv) {
+function parse(argv, locale) {
+  if (argv.some(arg => arg === '--export' || arg.startsWith('--export='))) {
+    throw new BridgeIssue('usage', 'arguments', '--export 已停用。', '请改用 --report --json --out 新文件，查连接时加 --remembered 或完整连接名。')
+  }
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
     help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' }, status: { type: 'string' },
-    export: { type: 'string' }, result: { type: 'boolean' }, hold: { type: 'boolean' },
+    result: { type: 'boolean' }, hold: { type: 'boolean' },
     remembered: { type: 'boolean' }, lang: { type: 'string' },
+    clients: { type: 'boolean' }, client: { type: 'string', multiple: true }, detected: { type: 'boolean' },
+    report: { type: 'boolean' }, out: { type: 'string' }, 'dsh-home': { type: 'string' }, 'include-profile-names': { type: 'boolean' },
   } })
   if (values.lang !== undefined && !normalizeCliLocale(values.lang)) {
     throw new BridgeIssue('usage', 'arguments', '连接名或参数组合不符。', '运行 node doctor.mjs --help 查看用法。')
   }
   if (values.help) return values
+  const acceptsAlias = values.report || !(values.clients || values.out || values.client || values.detected)
+  // In a report command, a stray word is far more likely the rest of an unquoted --out path than a connection name.
+  if (positionals.length > (acceptsAlias ? 1 : 0) || values.report && positionals.some(value => !aliasPattern.test(value))) {
+    throw new BridgeIssue('usage', 'arguments', extraArgument(locale === 'en'), '运行 node doctor.mjs --help 查看用法。')
+  }
+  const ids = values.client?.flatMap(value => value.split(',')).map(raw => {
+    const id = resolveClientId(raw)
+    if (!id) {
+      const list = initCommand(locale, ' --list --lang ' + locale)
+      throw new BridgeIssue('usage', 'arguments', unknownClient(raw, locale === 'en'),
+        locale === 'en' ? 'List client IDs and aliases · ' + list : '查看客户端 ID 和别名 · ' + list)
+    }
+    return id
+  })
   const [alias] = positionals
-  if (positionals.length > 1 || alias !== undefined && !aliasPattern.test(alias)
+  if (alias !== undefined && !aliasPattern.test(alias)
     || values.remembered && (alias || values.hold)
     || values.status !== undefined && !idPattern.test(values.status)
-    || values.export === '' || values.result && (!values.status || values.json || values.export)
-    || values.hold && (!alias || values.status || values.result || values.json || values.export)) {
+    || values.result && (!values.status || values.json)
+    || values.hold && (!alias || values.status || values.result || values.json)) {
     throw new BridgeIssue('usage', 'arguments', '连接名或参数组合不符。', '运行 node doctor.mjs --help 查看用法。')
+  }
+  if (values.report || reportOptions.some(key => values[key] !== undefined)) {
+    if (values.status && !alias && !values.remembered) {
+      throw new BridgeIssue('usage', 'arguments', '在报告中查任务时，请同时指定连接名或 --remembered。', '运行 node doctor.mjs --help 查看用法。')
+    }
+    if (!values.report || [values.out, values['dsh-home']].some(value => value?.trim() === '') ||
+        Object.keys(values).some(key => !['report', 'client', 'json', 'lang', 'remembered', 'status', ...reportOptions].includes(key))) {
+      throw new BridgeIssue('usage', 'arguments', '连接名或参数组合不符。', '运行 node doctor.mjs --help 查看用法。')
+    }
+    return { ...values, alias, ids, home: defaultDshHome(values['dsh-home'] === undefined ? process.env : { DSH_HOME: values['dsh-home'] }) }
+  }
+  if (values.clients || values.client || values.detected) {
+    // --client and --detected are about settings files, so they need no --clients to say so.
+    if (positionals.length ||
+        Object.keys(values).some(key => !['clients', 'client', 'detected', 'json', 'lang'].includes(key))) {
+      throw new BridgeIssue('usage', 'arguments', '--clients 只能搭配 --client、--detected、--lang 和 --json。', '运行 node doctor.mjs --help 查看用法。')
+    }
+    return { ...values, clients: true, ids }
   }
   return { ...values, alias }
 }
@@ -107,31 +140,21 @@ function parallelSummary(health, paired) {
 
 function healthView({ connection, health, remembered }) {
   const stage = 'bridge_health'
+  if (health.diagnostics?.state === 'incompatible') {
+    return stateView('host_incompatible', stage, '当前 DeepSeek Harness 版本的接口已变化。为免影响 DSH，桥接器已安全暂停。', '请更新 Harness Bridge。')
+  }
   if (connection.pending) return stateView('pair_pending', 'bridge_connection', '正等待本人确认配对。', '在 DSH「桥接」面板核对本次配对。')
   const evidence = health.diagnostics
   // Only show the connector's known advice strings. In particular, never
   // direct a remembered-device client to pair through the same entry.
-  // A version mismatch or enabled official balance appends known suffixes to `next`:
-  // strip both (in either order for older connectors), match the base advice, and keep them on the returned step.
+  // A version mismatch appends a known suffix to `next`: strip it, match the base advice, and keep it on the returned step.
   const rawNext = typeof evidence?.next === 'string' ? evidence.next : undefined
-  let baseNext = rawNext
-  let versionNote = [UPGRADE_PLUGIN, UPGRADE_CONNECTOR].find(hint => baseNext?.endsWith(hint))
-  if (versionNote) baseNext = baseNext.slice(0, -versionNote.length)
-  const officialNote = baseNext?.endsWith(NEXT.officialBalance) ? NEXT.officialBalance : undefined
-  if (officialNote) baseNext = baseNext.slice(0, -officialNote.length)
-  if (!versionNote) {
-    versionNote = [UPGRADE_PLUGIN, UPGRADE_CONNECTOR].find(hint => baseNext?.endsWith(hint))
-    if (versionNote) baseNext = baseNext.slice(0, -versionNote.length)
-  }
+  const versionNote = [UPGRADE_PLUGIN, UPGRADE_CONNECTOR].find(hint => rawNext?.endsWith(hint))
+  const baseNext = versionNote ? rawNext.slice(0, -versionNote.length) : rawNext
   const suggested = Object.values(NEXT).includes(baseNext) ? baseNext : undefined
-  const showOfficial = Boolean(officialNote || (connection.paired && health.officialBalance === true))
   const withUpgrade = text => versionNote && !text.includes(versionNote) ? `${text}${versionNote}` : text
-  const withNotes = text => withUpgrade(showOfficial && !text.includes(NEXT.officialBalance) ? `${text}${NEXT.officialBalance}` : text)
   if (!connection.paired && suggested === NEXT.flashOnly) {
     return stateView('host_unconfirmed', stage, 'Smart Flash 已载入，未确认 Harness Bridge 是否已载入。', withUpgrade(NEXT.flashOnly))
-  }
-  if (!connection.paired && suggested === NEXT.loadedLegacy) {
-    return stateView('host_unconfirmed', stage, '旧版 Smart Flash 已载入，尚未单独确认 Bridge。', withUpgrade(NEXT.loadedLegacy))
   }
   if (!connection.paired && evidence?.flashAvailable === false && ['loaded','unpaired'].includes(evidence.state)) {
     return stateView('flash_unavailable', stage, 'Bridge 已载入，Smart Flash 执行能力未载入。', withUpgrade(NEXT.loadedWithoutFlash))
@@ -173,50 +196,95 @@ function healthView({ connection, health, remembered }) {
     const rawReview = health.parallel?.review
     const review = remembered && typeof rawReview === 'number' && Number.isSafeInteger(rawReview) && rawReview > 0 && rawReview <= 9999 ? rawReview : 0
     const reviewSuffix = review > 0 ? `另有 ${review} 个工作会话待核实，接着问旧会话前先请用户核实。` : ''
+    // Submitting opens it, so the connector reports it as able to take a task.
+    if (write && remembered && health.sessionState === 'session-not-live') {
+      return stateView('session_inactive', stage, '已连接 · 会话未打开。', withUpgrade(`${NEXT.coldSession}${reviewSuffix}`))
+    }
     if (write && health.canSendNow === false) {
-      // health-report decides whether independent work can use a new session; match only its exact trusted strings.
+      // Derive parallel new-session capability from structured fields rather than brittle Chinese full-sentence equality.
+      const parallel = Boolean(
+        remembered
+        && evidence?.flashAvailable === true
+        && (typeof health.parallel?.canOpenNew === 'boolean'
+          ? health.parallel.canOpenNew
+          : supportsNewWork(health.parallel)),
+      )
       if (health.sessionState === 'busy') {
+        const waiting = ['approval', 'question', 'other'].includes(health.waitingForUser) ? health.waitingForUser : undefined
+        const noClient = waiting !== undefined && health.waitingNoClient === true
+        if (waiting !== undefined) {
+          const lead = noClient
+            ? (waiting === 'approval' ? '主会话等待确认（当前无前端窗口）：DSH 桌面正在等用户在弹窗里批准或拒绝工具调用，请用户先打开 DSH 窗口'
+              : waiting === 'question' ? '主会话等待确认（当前无前端窗口）：DSH 桌面正在等用户在弹窗里回答问题，请用户先打开 DSH 窗口'
+              : '主会话等待确认（当前无前端窗口）：DSH 桌面有待用户确认的弹窗，请用户先打开 DSH 窗口')
+            : (waiting === 'approval' ? '主会话正等用户审批：DSH 桌面正在等用户在弹窗里批准或拒绝工具调用'
+              : waiting === 'question' ? '主会话正等用户回答：DSH 桌面正在等用户在弹窗里回答问题'
+              : '主会话正等用户确认：DSH 桌面有待用户确认的弹窗')
+          const waitingParallelText = review > 0
+            ? `${lead}；另有 ${review} 个工作会话待核实，接着问旧会话前先请用户核实，不要换 requestId 重发。新任务可用 sessionId:"new" 另开。`
+            : `${lead}。已有任务按原任务号查，不要换 requestId 重发。独立的新任务可用 sessionId:"new" 另开工作会话。`
+          const waitingBase = noClient
+            ? (waiting === 'approval' ? NEXT.sessionWaitingApprovalNoClient
+              : waiting === 'question' ? NEXT.sessionWaitingQuestionNoClient
+              : NEXT.sessionWaitingOtherNoClient)
+            : (waiting === 'approval' ? NEXT.sessionWaitingApproval
+              : waiting === 'question' ? NEXT.sessionWaitingQuestion
+              : NEXT.sessionWaitingOther)
+          const label = noClient ? '等待确认（当前无前端窗口）'
+            : waiting === 'approval' ? '等用户审批'
+            : waiting === 'question' ? '等用户回答'
+            : '等用户确认'
+          return stateView('session_busy', stage, parallel ? `已连接 · 主会话${label}。` : `已连接 · 会话${label}。`,
+            withUpgrade(parallel ? waitingParallelText : `${waitingBase}${reviewSuffix}`))
+        }
         const busyReviewParallel = review > 0
           ? `主会话正忙，请等当前回合结束；另有 ${review} 个工作会话待核实，接着问旧会话前先请用户核实，不要换 requestId 重发。新任务可用 sessionId:"new" 另开。`
           : undefined
-        const parallel = remembered && (suggested === NEXT.mainBusyParallel || (busyReviewParallel !== undefined && baseNext === busyReviewParallel))
         return stateView('session_busy', stage, parallel ? '已连接 · 主会话忙碌。' : '已连接 · 会话忙碌。',
-          withNotes(parallel ? (busyReviewParallel ?? NEXT.mainBusyParallel) : `${NEXT.sessionBusy}${reviewSuffix}`))
+          withUpgrade(parallel ? (busyReviewParallel ?? NEXT.mainBusyParallel) : `${NEXT.sessionBusy}${reviewSuffix}`))
       }
       if (health.sessionState === 'review-required') {
         const reviewParallelText = review > 0
           ? `主会话和 ${review} 个工作会话待核实：请用户在 DSH 主会话点「桥接」，按原任务号核对并本人确认已停再解除，不要换 requestId 重发。独立新任务可用 sessionId:"new" 另开，接着问旧会话前先核实。`
           : NEXT.mainReviewParallel
         const reviewOnlyText = review > 0
-          ? `主会话和 ${review} 个工作会话待核实：请在 DSH 按原任务号核对并本人确认已停止，再解除会话暂停，不要重发。`
+          ? `主会话和 ${review} 个工作会话待核实：请用户在 DSH 按原任务号核对，确认已停止后再解除暂停，不要重发。`
           : NEXT.sessionReview
-        const parallel = remembered && baseNext === reviewParallelText
         const busy = reviewBusy({ connection, health })
         const summary = busy === undefined ? (parallel ? '已连接 · 主会话已暂停。' : '已连接 · 会话已暂停。')
           : `已连接 · 主会话${busy ? '正忙或有消息排队' : '这一轮空闲'}，旧任务仍待核实。主会话暂停接单。`
         return stateView('review_required', stage, summary,
-          withNotes(parallel ? reviewParallelText : reviewOnlyText))
+          withUpgrade(parallel ? reviewParallelText : reviewOnlyText))
       }
       if (health.sessionState === 'subscription-exhausted') {
-        return stateView('quota_exhausted', stage, '已连接 · 订阅额度已用完。', withNotes(`${NEXT.quotaUsedUp}${reviewSuffix}`))
+        return stateView('quota_exhausted', stage, '已连接 · 订阅额度已用完。', withUpgrade(`${NEXT.quotaUsedUp}${reviewSuffix}`))
+      }
+      if (health.sessionState === 'work-routes-restricted') {
+        return stateView('work_routes_restricted', stage, '已连接 · 工作线路受限。', withUpgrade(`${NEXT.workRoutesRestricted}${reviewSuffix}`))
+      }
+      if (health.sessionState === 'smart-flash-outdated') {
+        return stateView('smart_flash_outdated', stage, '已连接 · Smart Flash 需要升级。', withUpgrade(`${NEXT.flashOutdated}${reviewSuffix}`))
+      }
+      if (health.sessionState === 'bridge-outdated') {
+        return stateView('bridge_outdated', stage, '已连接 · DSH 里的 Bridge 需要升级。', withUpgrade(`${NEXT.bridgeOutdated}${reviewSuffix}`))
       }
       if (health.sessionState === 'subscription-not-configured') {
-        return stateView('subscription_not_configured', stage, '已连接 · 还没接入订阅账号。', withNotes(`${NEXT.noSubscription}${reviewSuffix}`))
+        return stateView('subscription_not_configured', stage, '已连接 · 还没接入订阅账号。', withUpgrade(`${NEXT.noSubscription}${reviewSuffix}`))
       }
       if (health.sessionState === 'region-unavailable') {
-        return stateView('region_unavailable', stage, '已连接 · 当前地区或网络不可用。', withNotes(`${NEXT.regionUnavailable}${reviewSuffix}`))
+        return stateView('region_unavailable', stage, '已连接 · 当前地区或网络不可用。', withUpgrade(`${NEXT.regionUnavailable}${reviewSuffix}`))
       }
       if (health.sessionState === 'permission-bypass') {
-        return stateView('permission_bypass', stage, '已连接 · 会话权限是「完全权限」。', withNotes(`${NEXT.permissionBypass}${reviewSuffix}`))
+        return stateView('permission_bypass', stage, '已连接 · 会话权限是「完全权限」。', withUpgrade(`${NEXT.permissionBypass}${reviewSuffix}`))
       }
-      if (remembered && health.sessionState === 'session-not-live') {
-        return stateView('session_inactive', stage, '已连接 · 会话未打开。', withNotes(`${NEXT.coldSession}${reviewSuffix}`))
-      }
-      return stateView('session_unavailable', stage, '已连接 · 暂不能发单。', withNotes(`${NEXT.sessionUnavailable}${reviewSuffix}`))
+      return stateView('session_unavailable', stage, '已连接 · 暂不能发单。', withUpgrade(`${NEXT.sessionUnavailable}${reviewSuffix}`))
+    }
+    if (write && health.availableLines === 0) {
+      return stateView('ready', stage, '已连接 · 等待线路恢复。', withUpgrade(`${NEXT.waitingForLines}${reviewSuffix}`))
     }
     const readyBase = remembered ? '用 doctor.mjs --remembered --status 原任务号查询。' : '用同一连接名加 --status 原任务号查询。'
     return stateView(write ? 'ready' : 'read_only', stage, '本次配对通过 · ' + (write ? '有发送许可' : '只读许可'),
-      (write ? withNotes : withUpgrade)(`${readyBase}${write ? reviewSuffix : ''}`))
+      withUpgrade(`${readyBase}${write ? reviewSuffix : ''}`))
   }
   if (evidence?.state === 'loaded' || evidence?.state === 'unpaired') {
     return stateView('unpaired', 'bridge_connection', 'Bridge 已在 DSH 载入，未配对。', withUpgrade(suggested ?? copyAlias))
@@ -234,6 +302,15 @@ function jobView(job) {
     case 'uncertain':
       if (job.reviewed === true) return stateView(job.state, stage, '本人已确认停止，原任务结果仍不明。', '不要重发原任务。')
       return stateView(job.state, stage, '原任务结果待核对。', checkJob)
+  }
+  if (job.state === 'running' && ['approval', 'question', 'other'].includes(job.waitingForUser)) {
+    if (job.waitingNoClient === true) {
+      return stateView('waiting', stage, '原任务等待确认（当前无前端窗口）。', '请先打开 DSH 窗口处理待确认弹窗，不要重发。')
+    }
+    const label = job.waitingForUser === 'approval' ? '等用户审批'
+      : job.waitingForUser === 'question' ? '等用户回答'
+      : '等用户确认'
+    return stateView('waiting', stage, `原任务正${label}。`, '请在 DSH 弹窗处理后按原任务号查询，不要重发。')
   }
   switch (job.activity?.kind) {
     case 'overdue': return stateView('overdue', stage, '原任务已超过截止时间。', checkJob)
@@ -266,7 +343,10 @@ function pairCodePrinter(locale) {
 }
 
 function print(report, json, answer, locale = 'zh') {
-  if (json) return console.log(JSON.stringify(report))
+  console.log(json ? JSON.stringify(report) : diagnosisText(report, answer, locale))
+}
+
+function diagnosisText(report, answer, locale) {
   const t = text => localizeCliText(text, locale)
   const lines = []
   if (report.mcp.loaded) lines.push(t('MCP 已载入 · ' + report.mcp.toolCount + ' 个工具'
@@ -276,9 +356,6 @@ function print(report, json, answer, locale = 'zh') {
     lines.push(t('DSH 忙碌：当前有对话或桥接任务在运行/排队，升级或关闭 DSH 前请先等结束。'))
   } else if (report.dshBusy === false) {
     lines.push(t('DSH 状态：当前没有对话或桥接任务在运行/排队（后台命令不在统计内，关闭或升级 DSH 前请自行确认）。'))
-  }
-  if (report.officialBalance === true) {
-    lines.push(t('官方余额：已开启（订阅满额或不可用时任务会按量扣费）。'))
   }
   if (report.parallel?.review > 0) {
     lines.push(t(report.connection?.write
@@ -303,10 +380,41 @@ function print(report, json, answer, locale = 'zh') {
   const error = trace?.error ?? report.diagnostics?.job?.error
   if (error) lines.push((locale === 'en' ? 'Error code: ' : '错误码：') + error)
   if (report.diagnostics?.route?.lastEndpoint) lines.push((locale === 'en' ? 'Session last endpoint: ' : '会话上次使用端点：') + report.diagnostics.route.lastEndpoint)
-  if (report.exported) lines.push(t('已写入诊断文件。'))
-  if (answer !== undefined) lines.push((locale === 'en' ? 'Result body:\n' : '结果正文：\n') + answer)
+  if (answer !== undefined) lines.push(locale === 'en' ? 'Result body:\n' + englishNotes(answer) : '结果正文：\n' + answer)
   lines.push((locale === 'en' ? 'Next: ' : '下一步：') + report.next)
-  console.log(lines.join('\n'))
+  return lines.join('\n')
+}
+
+async function shareReport(opts, locale, live, exit = 0) {
+  const { home } = opts
+  const report = doctorReport({ home, ids: opts.ids, detected: await detectedClients(home, opts.ids), profileNames: opts['include-profile-names'], locale,
+    live: live && { connected: live.connection?.paired === true },
+    view: (diagnostics, remembered) => localizeView(healthView({ connection: { paired: false, remembered }, health: { diagnostics }, remembered }), locale) })
+  let text
+  if (live) {
+    // Apply the original 64 KiB limit to the redacted live section in either format.
+    let section
+    try { section = diagnosticExportJson(live) } catch {
+      const error = stateView('report_refused', 'report', '诊断内容超过 64 KiB，没有写入文件。', '去掉连接参数，生成离线报告。')
+      print({ ...localizeView(error, locale), mcp: live.mcp }, opts.json, undefined, locale)
+      return 1
+    }
+    text = opts.json ? JSON.stringify({ ...report, live }, null, 2)
+      : [formatDoctorReport(report, locale), '', locale === 'en' ? '## Connection and job diagnostics' : '## 连接和任务诊断',
+        '', diagnosisText(live, undefined, locale).replaceAll('\n', '  \n'), '',
+        locale === 'en' ? '<details><summary>Diagnostic JSON</summary>' : '<details><summary>诊断 JSON</summary>',
+        '', '~~~json', section + '~~~', '', '</details>'].join('\n')
+  } else {
+    text = opts.json ? JSON.stringify(report, null, 2) : formatDoctorReport(report, locale)
+  }
+  if (opts.out === undefined) {
+    console.log(text)
+    return exit
+  }
+  const { saved, ...result } = saveDoctorReport(opts.out, text + '\n', home, locale)
+  if (saved && exit) result.next = live.summary + ' ' + live.next
+  print({ ...result, mcp: live?.mcp ?? { loaded: false } }, opts.json, undefined, locale)
+  return saved ? exit : 1
 }
 
 async function main(argv) {
@@ -314,9 +422,9 @@ async function main(argv) {
   const locale = resolveCliLocale(argv, process.env)
   let opts
   try {
-    opts = parse(argv)
+    opts = parse(argv, locale)
     if (opts.help) {
-      console.log(localizeCliText(help, locale))
+      console.log(localizeCliText(DOCTOR_HELP_ZH, locale))
       return 0
     }
     if (opts.result && !process.stdout.isTTY) {
@@ -329,10 +437,29 @@ async function main(argv) {
     return 2
   }
 
-  const bridge = new DesktopProbe(undefined, opts.remembered)
+  if (opts.clients) {
+    const report = clientReport(locale, opts.ids, opts.detected ? { detectedOnly: true } : undefined)
+    console.log(json ? JSON.stringify(report) : formatClientReport(report))
+    return 0
+  }
+
+  if (opts.report && !opts.alias && !opts.remembered) return shareReport(opts, locale)
+
+  const refused = opts.report && opts.out !== undefined && saveDoctorReport(opts.out, undefined, opts.home, locale)
+  if (refused) {
+    const { saved: _, ...result } = refused
+    print({ ...result, mcp: { loaded: false } }, json, undefined, locale)
+    return 1
+  }
+
+  const bridge = new DesktopProbe(undefined, opts.remembered, opts.home, opts.hold ? locale : 'zh')
   let view, job, trace, route, routeAvailable, answer, exit = 0
   try {
     await bridge.open()
+    if (bridge.health?.diagnostics?.state === 'incompatible' && opts.alias) {
+      const paused = healthView(bridge)
+      throw new BridgeIssue(paused.state, paused.stage, paused.summary, paused.next)
+    }
     if (opts.hold) {
       await bridge.hold(opts.alias, pairCodePrinter(locale))
       return 0
@@ -380,14 +507,14 @@ async function main(argv) {
     }
     view = issue.state === 'probe_failed' && bridge.connection && bridge.health
       ? healthView(bridge) : issueView(issue)
+    if (opts.report && issue.reportMessage) view.summary = issue.reportMessage
     exit = 1
   } finally {
     await bridge.close()
   }
 
-  const version = bridge.version
   const mcp = { loaded: bridge.mcpLoaded === true, toolCount: bridge.toolCount,
-    version: typeof version === 'string' && /^\d{1,3}\.\d{1,3}\.\d{1,3}(?:[-+][a-z\d.-]{1,32})?$/i.test(version) ? version : undefined }
+    version: shownVersion(bridge.version) ?? undefined }
   const sessionBusy = view.state === 'pair_expired' ? undefined : reviewBusy(bridge)
   const connection = bridge.connection && {
     paired: view.state !== 'pair_expired' && bridge.connection.paired,
@@ -407,7 +534,9 @@ async function main(argv) {
     view.next = advice.text
   }
   const dshBusy = connection?.paired && typeof bridge.health?.dshBusy === 'boolean' ? bridge.health.dshBusy : undefined
-  const officialBalance = connection?.paired && bridge.health?.officialBalance === true ? true : undefined
+  const waitingForUser = connection?.paired && ['approval', 'question', 'other'].includes(bridge.health?.waitingForUser)
+    ? bridge.health.waitingForUser : undefined
+  const waitingNoClient = waitingForUser !== undefined && bridge.health?.waitingNoClient === true ? true : undefined
   const parallel = parallelSummary(bridge.health, connection?.paired === true)
   const report = {
     ...localizeView(view, locale),
@@ -415,20 +544,13 @@ async function main(argv) {
     connection,
     flashAvailable: typeof flash === 'boolean' ? flash : undefined,
     ...(dshBusy === undefined ? {} : { dshBusy }),
-    ...(officialBalance === undefined ? {} : { officialBalance }),
+    ...(waitingForUser === undefined ? {} : { waitingForUser }),
+    ...(waitingNoClient ? { waitingNoClient } : {}),
     ...(parallel === undefined ? {} : { parallel }),
     routeAvailable,
     diagnostics,
   }
-  if (opts.export) {
-    try {
-      await writeFile(opts.export, JSON.stringify(report, null, 2) + '\n', { flag: 'wx' })
-      report.exported = true
-    } catch {
-      Object.assign(report, localizeView(issueView(new BridgeIssue('export_failed', 'export', '未能写入诊断文件。', '指定可写目录中的新文件名。')), locale))
-      exit = 1
-    }
-  }
+  if (opts.report) return shareReport(opts, locale, report, exit)
   print(report, json, answer, locale)
   return exit
 }

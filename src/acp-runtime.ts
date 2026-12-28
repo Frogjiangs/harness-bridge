@@ -407,7 +407,7 @@ export async function startAcpRuntime(options: AcpRuntimeOptions): Promise<AcpRu
         return { kind: 'reject' }
       }
       return next()
-    })
+    }, { prepend: true })
     await options.install?.(ctx)
     await mountAgentLoopTestHarness(ctx)
 

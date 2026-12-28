@@ -3,7 +3,7 @@ import { act } from 'react'
 import { expect, it, onTestFinished } from 'vitest'
 import {
   enabledLiveView, mountRealDock, press, settleMicrotasks, textOf, type RemoteResponder,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 type Reply = Awaited<ReturnType<RemoteResponder>>
 const A = 'settings-main-a'

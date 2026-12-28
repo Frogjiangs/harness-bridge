@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, onTestFinished } from 'vitest'
 import type { BridgeView } from '../src/client/BridgePanel.tsx'
-import { enabledLiveView, mountRealDock, T0, textOf } from './r6/first-run/harness.tsx'
+import { enabledLiveView, mountRealDock, T0, textOf } from './suites/first-run/harness.tsx'
 
 const main = 'main-session'
 // 出队即占工作名额。acquire 返回前，账本仍是 queued，尚无会话号和队列位置。

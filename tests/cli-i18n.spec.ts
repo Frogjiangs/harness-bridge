@@ -2,12 +2,12 @@
  * Bilingual CLI unit tests for `src/cli-i18n.ts`, `scripts/doctor.mjs`, and `scripts/owner-device.mjs`.
  *
  * Covers:
- * 1. Default Chinese output stays 100% compatible with existing behavior.
+ * 1. Chinese output stays 100% compatible with existing behavior. What a system without a choice gets is in v0546-cli-language-164.
  * 2. `--lang en|zh` and `HB_LANG=en|zh` resolution & precedence (`--lang` overrides `HB_LANG`).
  * 3. `doctor.mjs --help --lang en`, `HB_LANG=en`, human-readable & JSON status outputs (field names unchanged,
  *    text fields natural English, zero leaked CJK characters).
  * 4. `owner-device.mjs --help --lang en`, `HB_LANG=en`, localized errors, unreadable status hint, and cross-platform wording.
- * 5. `localizeCliText` core state translations, composed suffixes (review count, officialBalance, version upgrade),
+ * 5. `localizeCliText` core state translations, composed suffixes (review count, version upgrade),
  *    and complete coverage of `NEXT` and `DIAGNOSTIC_TEXTS`.
  */
 import { spawn } from 'node:child_process'
@@ -19,9 +19,13 @@ import { build } from 'esbuild'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { localizeCliText, normalizeCliLocale, resolveCliLocale } from '../src/cli-i18n.ts'
 import { DIAGNOSTIC_TEXTS } from '../src/diagnostics.ts'
-import { BRIDGE_ACTIVATION, NEXT, UPGRADE_CONNECTOR, UPGRADE_PLUGIN } from '../src/health-report.ts'
+import { BRIDGE_ACTIVATION, diagnose, NEXT, UPGRADE_CONNECTOR, UPGRADE_PLUGIN } from '../src/health-report.ts'
 import { listenLocal } from '../src/local-link.ts'
 import { devicePipe, deviceRecordPath, enrollDevice } from '../src/remembered-device.ts'
+import { appendMaxTokensNotice } from '../src/safe-event.ts'
+
+// 命令行默认跟随系统语言。下面核对的是中文，所以在这里写明，不看机器碰巧用什么语言。
+process.env.HB_LANG = 'zh'
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
 const OWNER_SCRIPT = join(ROOT, 'scripts', 'owner-device.mjs')
@@ -31,6 +35,8 @@ const CJK_RE = /[\u4e00-\u9fff]/
 const SESSION_ID = 'i18n-cli-session'
 const JOB_ID = 'i18n-cli-job-001'
 const T0 = Date.UTC(2026, 11, 27, 6, 0, 0)
+/** An answer after two rounds, cut off by the length limit. */
+const RESULT = appendMaxTokensNotice('答：做完了。\n\n---\n[desktop-agent] 这一笔在 DSH 里跑了 2 轮：第 1 轮是收到任务的那一轮，它派出的子智能体做完后，DSH 叫醒会话接着跑了 1 轮；上面是第 2 轮的回答。前面各轮：\n第 1 轮：先派一个。')
 
 let bundleDir = ''
 let bundledDoctor = ''
@@ -72,7 +78,7 @@ afterAll(() => {
 
 function childEnv(home: string, extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
   const base = Object.fromEntries(
-    ['PATH', 'Path', 'SystemRoot', 'WINDIR', 'ComSpec', 'PATHEXT', 'XDG_RUNTIME_DIR', 'NODE_OPTIONS']
+    ['PATH', 'Path', 'SystemRoot', 'WINDIR', 'ComSpec', 'PATHEXT', 'XDG_RUNTIME_DIR', 'NODE_OPTIONS', 'HB_LANG']
       .filter(key => process.env[key])
       .map(key => [key, process.env[key]!]),
   )
@@ -138,17 +144,41 @@ function makeHome() {
 }
 
 describe('1. cli-i18n.ts locale resolution and core translations', () => {
-  it('resolves default zh, --lang en|zh, --lang=en|zh, and HB_LANG with CLI precedence', () => {
-    expect(resolveCliLocale([], {})).toBe('zh')
-    expect(resolveCliLocale(['--help'], {})).toBe('zh')
+  it('resolves --lang en|zh, --lang=en|zh, and HB_LANG with CLI precedence, then the system', () => {
+    expect(resolveCliLocale([], { LANG: 'zh_CN.UTF-8' })).toBe('zh')
+    expect(resolveCliLocale(['--help'], { LANG: 'en_US.UTF-8' })).toBe('en')
     expect(resolveCliLocale(['--help', '--lang', 'en'], {})).toBe('en')
     expect(resolveCliLocale(['--lang=en-US', '--help'], {})).toBe('en')
     expect(resolveCliLocale(['--help'], { HB_LANG: 'en' })).toBe('en')
     expect(resolveCliLocale(['--help'], { HB_LANG: 'EN_US' })).toBe('en')
     expect(resolveCliLocale(['--help', '--lang', 'zh'], { HB_LANG: 'en' })).toBe('zh')
     expect(resolveCliLocale(['--lang=zh-CN'], { HB_LANG: 'en' })).toBe('zh')
-    expect(resolveCliLocale(['--', '--lang', 'en'], {})).toBe('zh')
+    expect(resolveCliLocale(['--', '--lang', 'en'], { HB_LANG: 'zh' })).toBe('zh')
     expect(normalizeCliLocale('fr')).toBeUndefined()
+  })
+
+  it('explains each waiting prompt in English without losing the original job or parallel review guidance', () => {
+    for (const [waitingForUser, expected] of [
+      ['approval', 'waiting for the user to approve or deny'], ['question', 'waiting for the user to answer'], ['other', 'waiting for the user to respond'],
+    ]) {
+      for (const review of [0, 2]) {
+        const { next } = diagnose({
+          host: { status: 'loaded', version: '0.4.104', flashAvailable: true },
+          rememberedMode: true, connectorVersion: '0.4.104',
+          probe: { ok: true, reply: {
+            simulation: false, subscriptionOnly: true, mode: 'subscription', target: 'desktop', ready: true, write: true,
+            flashAvailable: true, canSendNow: false, sessionState: 'busy', waitingForUser,
+            parallel: { enabled: true, max: 4, running: 0, queued: 0, review },
+          } },
+        })
+        const en = localizeCliText(next, 'en')
+        expect(en).not.toMatch(CJK_RE)
+        expect(en).toContain(expected)
+        expect(en).toContain('Do not resubmit with a new requestId')
+        expect(en).toContain('sessionId:"new"')
+        expect(en).toContain(review ? '2 work sessions await review' : 'original job ID')
+      }
+    }
   })
 
   it('keeps zh text byte-for-byte unchanged and translates core status + composed suffixes to English', () => {
@@ -156,14 +186,14 @@ describe('1. cli-i18n.ts locale resolution and core translations', () => {
     expect(localizeCliText(sampleZh, 'zh')).toBe(sampleZh)
     expect(localizeCliText(sampleZh, 'en')).toBe('Pairing verified · Send permission granted')
 
-    const composed = `${NEXT.regionUnavailable}另有 2 个工作会话待核实，接着问旧会话前先请用户核实。${NEXT.officialBalance}${UPGRADE_CONNECTOR}`
+    const composed = `${NEXT.regionUnavailable}另有 2 个工作会话待核实，接着问旧会话前先请用户核实。${UPGRADE_CONNECTOR}`
     expect(localizeCliText(composed, 'zh')).toBe(composed)
     const composedEn = localizeCliText(composed, 'en')
     expect(composedEn).not.toMatch(CJK_RE)
     expect(composedEn).toContain('region or network is unavailable')
     expect(composedEn).toContain('2 work sessions also await review')
-    expect(composedEn).toContain('Official balance is enabled')
-    expect(composedEn).toContain('reopen this T3 conversation')
+    expect(composedEn).toContain('The user should reopen this conversation')
+    expect(composedEn).toContain('Connect another coding tool')
 
     // Every NEXT entry and DIAGNOSTIC_TEXTS entry translates cleanly without CJK leftovers
     for (const [key, value] of Object.entries(NEXT)) {
@@ -180,7 +210,7 @@ describe('1. cli-i18n.ts locale resolution and core translations', () => {
 })
 
 describe('2. doctor.mjs bilingual CLI (--lang en|zh & HB_LANG)', () => {
-  it('keeps default Chinese help unchanged and prints full English help for --lang en and HB_LANG=en', async () => {
+  it('keeps Chinese help unchanged and prints full English help for --lang en and HB_LANG=en', async () => {
     const { home } = makeHome()
 
     const zhHelp = await runScript(DOCTOR_SCRIPT, home, ['--help'])
@@ -221,9 +251,9 @@ describe('2. doctor.mjs bilingual CLI (--lang en|zh & HB_LANG)', () => {
         const cmd = body as Record<string, unknown>
         if (cmd.kind === 'health') {
           return {
-            simulation: false, target: 'desktop', mode: 'subscription', ready: true, write: true,
+            simulation: false, target: 'desktop', subscriptionOnly: true, mode: 'subscription', ready: true, write: true,
             flashAvailable: true, bridgeVersion: '0.4.100', canSendNow: true,
-            dshBusy: true, officialBalance: true,
+            dshBusy: true,
             parallel: { enabled: true, max: 4, running: 1, queued: 2, review: 1 },
           }
         }
@@ -231,6 +261,7 @@ describe('2. doctor.mjs bilingual CLI (--lang en|zh & HB_LANG)', () => {
           return {
             simulation: false, id: JOB_ID, requestId: 'i18n-req', state: 'completed',
             startedAt: T0, updatedAt: T0 + 400, activity: { kind: 'terminal', action: 'none' },
+            result: RESULT,
             trace: {
               id: JOB_ID, state: 'completed', endpoint: 'go-1',
               steps: [
@@ -260,10 +291,9 @@ describe('2. doctor.mjs bilingual CLI (--lang en|zh & HB_LANG)', () => {
     // English human-readable output via --lang en
     const enText = await runScript(bundledDoctor, home, ['--remembered', '--lang', 'en'])
     expect(enText.code, enText.stderr).toBe(0)
-    expect(enText.stdout).toContain('MCP loaded · 11 tools')
+    expect(enText.stdout).toContain('MCP loaded · 10 tools')
     expect(enText.stdout).toContain('Pairing verified · Send permission granted')
     expect(enText.stdout).toContain('DSH busy:')
-    expect(enText.stdout).toContain('Official balance: enabled')
     expect(enText.stdout).toContain('Work sessions awaiting review: 1')
     expect(enText.stdout).toContain('Parallel jobs: 1 running, 2 queued (limit 4).')
     expect(enText.stdout).toContain('Next: ')
@@ -292,11 +322,20 @@ describe('2. doctor.mjs bilingual CLI (--lang en|zh & HB_LANG)', () => {
     expect(enJob.stdout).toContain('Session last endpoint: go-1')
     expect(enJob.stdout).toContain('Next: View the original job result in DSH.')
     expect(enJob.stdout).not.toMatch(CJK_RE)
+
+    // --result: the answer and the words of every round as they came, only what the plugin added after them in English.
+    // Doctor prints an answer in a terminal only.
+    const terminal = { NODE_OPTIONS: '--import data:text/javascript,process.stdout.isTTY=true' }
+    const answer = await runScript(bundledDoctor, home, ['--remembered', '--status', JOB_ID, '--result', '--lang', 'en'], terminal)
+    expect(answer.stdout).toContain('Result body:\n答：做完了。\n\n---\n[desktop-agent] This job took 2 rounds in DSH.')
+    expect(answer.stdout).toMatch(/Earlier rounds:\nRound 1: 先派一个。\n\n… \(Output truncated: [^\u4e00-\u9fff]+\)\nNext: /)
+    const same = await runScript(bundledDoctor, home, ['--remembered', '--status', JOB_ID, '--result', '--lang', 'zh'], terminal)
+    expect(same.stdout).toContain('结果正文：\n' + RESULT + '\n下一步：')
   })
 })
 
 describe('3. owner-device.mjs bilingual CLI (--lang en|zh & HB_LANG)', () => {
-  it('keeps default Chinese unchanged and translates help, errors, and unreadable status hint in English', async () => {
+  it('keeps Chinese unchanged and translates help, errors, and unreadable status hint in English', async () => {
     const { home, bridgeDir } = makeHome()
 
     // Default Chinese help

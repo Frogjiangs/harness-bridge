@@ -15,8 +15,15 @@
  */
 
 /* Four type sizes for the whole panel (V1): 12 numbers, times and units · 13 secondary notes · 14 body and
-   section titles · 16 the panel title. Two weights: 400 and 600. */
-.hb-panel, .hb-modal, .hb-frame, .hb-open, .hb-help { --hb-fs-12: 12px; --hb-fs-13: 13px; --hb-fs-14: 14px; --hb-fs-16: 16px; }
+   section titles · 16 the panel title. Respects DSH 0.4 --dsh-content-font-size with smooth 14px fallback.
+   Two weights: 400 and 600. */
+.hb-panel, .hb-modal, .hb-frame, .hb-open, .hb-help {
+  --hb-fs-base: clamp(12px, var(--dsh-content-font-size, 14px), 18px);
+  --hb-fs-12: calc(var(--hb-fs-base) - 2px);
+  --hb-fs-13: calc(var(--hb-fs-base) - 1px);
+  --hb-fs-14: var(--hb-fs-base);
+  --hb-fs-16: calc(var(--hb-fs-base) + 2px);
+}
 
 .hb-panel,
 .hb-modal,
@@ -34,7 +41,7 @@
   --hb-ok-text: color-mix(in srgb, var(--hb-ok) 48%, var(--hb-fg));
   --hb-info: var(--dsw-alias-state-business-primary, light-dark(#0550ae, #4493f8));
   --hb-warn: var(--dsw-alias-state-warn-primary, light-dark(#b45309, #e3a008));
-  --hb-warn-text: color-mix(in srgb, var(--hb-warn) 84%, var(--hb-fg));
+  --hb-warn-text: color-mix(in srgb, var(--hb-warn) 56%, var(--hb-fg));
   --hb-err: var(--dsw-alias-state-error-primary, light-dark(#b42318, #f85149));
   --hb-err-text: color-mix(in srgb, var(--hb-err) 86%, var(--hb-fg));
   --hb-sim: light-dark(var(--dsw-static-violet-600, #6639ba), var(--dsw-static-violet-400, #ab7df8));
@@ -45,8 +52,8 @@
   --hb-radius-sm: var(--dsw-radius-sm, 8px);
   --hb-radius: var(--dsw-radius-md, 12px);
   --hb-radius-lg: var(--dsw-radius-lg, 16px);
-  /* DSH names its code font --ds-font-family-code; no bare monospace, which drops CJK to SimSun. */
-  --hb-mono-font: var(--ds-font-family-code, "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei");
+  /* DSH names its code font --dsh-font-family-code (0.4) / --ds-font-family-code (0.3); no bare monospace, which drops CJK to SimSun. */
+  --hb-mono-font: var(--dsh-font-family-code, var(--ds-font-family-code, "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei"));
 }
 
 /* .hb-frame is the controller's reading/failure frame: the panel's layout without a session. */
@@ -59,7 +66,7 @@
   min-block-size: 0;
   color: var(--hb-fg);
   background: var(--hb-bg);
-  font-family: var(--dsw-font-family, inherit);
+  font-family: var(--dsh-font-family-text, var(--dsw-font-family, inherit));
   font-size: var(--hb-fs-16);
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
@@ -137,7 +144,6 @@
 .hb-notice,
 .hb-error-text,
 .hb-code-status,
-.hb-wait-note,
 .hb-connection-name,
 .hb-job-error,
 .hb-job-next,
@@ -227,7 +233,6 @@
 }
 .hb-read-error strong { color: var(--hb-err-text); }
 .hb-usage-error { color: var(--hb-warn-text); font-weight: 600; }
-.hb-usage-retry { display: inline-block; max-inline-size: 100%; }
 .hb-read-note { color: var(--hb-sub); padding-block-start: 0.35em; }
 .hb-jump {
   display: inline-flex;
@@ -280,7 +285,6 @@
 }
 .hb-footer--open { grid-template-areas: "manage manage manage" "toggle usage close"; }
 .hb-manage-toggle { grid-area: toggle; justify-self: start; }
-.hb-usage-jump { grid-area: usage; align-self: stretch; padding-inline: 4px; font-size: var(--hb-fs-12); white-space: nowrap; }
 .hb-footer-close { grid-area: close; }
 .hb-manage {
   display: grid;
@@ -309,6 +313,12 @@
 }
 
 /* Sections and key/value rows */
+.hb-details,
+.hb-details-body,
+.hb-field { min-inline-size: 0; }
+/* Let long options shrink. The .hb-kv layout below still uses two columns. */
+.hb-details-body,
+.hb-field { grid-template-columns: minmax(0, 1fr); }
 .hb-section {
   display: grid;
   gap: 6px;
@@ -398,23 +408,6 @@
   border-inline-start-style: solid;
   background: color-mix(in srgb, var(--hb-sim) 12%, var(--hb-bg));
 }
-/* Real subscription: who may spend it is stated up front; louder once T3 may send. */
-.hb-banner--live {
-  --hb-tone: var(--hb-live);
-  background: color-mix(in srgb, var(--hb-live) 10%, var(--hb-bg));
-}
-.hb-banner--armed {
-  --hb-tone: var(--hb-warn);
-  background: color-mix(in srgb, var(--hb-warn) 12%, var(--hb-bg));
-}
-.hb-wait-note {
-  padding: 7px 10px;
-  border: 1px dashed var(--hb-line);
-  border-radius: var(--hb-radius);
-  background: var(--hb-soft);
-  color: var(--hb-sub);
-  font-size: var(--hb-fs-12);
-}
 
 .hb-code-status,
 .hb-job-feedback { color: var(--hb-tone, inherit); font-size: var(--hb-fs-12); }
@@ -432,7 +425,7 @@
 }
 .hb-job-next strong { color: var(--hb-warn); font-weight: 600; }
 /* Keep a short number together at high zoom; long IDs may still wrap within the card. */
-.hb-review-key, .hb-job .hb-hint code { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; vertical-align: top; }
+.hb-job .hb-hint code { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; vertical-align: top; }
 .hb-hint { color: var(--hb-muted); font-size: var(--hb-fs-12); }
 .hb-empty {
   padding: 8px 12px;
@@ -1028,9 +1021,6 @@
 @media (max-width: 18rem) {
   .hb-snapshot { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 17rem) {
-  .hb-usage-jump { display: none; }
-}
 /* Give the reading pane more room at high zoom. Keep control sizes and the
    one-line feedback slot fixed even during failure and retry. */
 @media (max-height: 420px) {
@@ -1064,6 +1054,7 @@
 /* Amber is a marker, not a text colour: on white it is near 2:1. */
 .hb-banner .hb-strong,
 .hb-usage-error { color: var(--hb-fg); }
+.hb-usage-error.hb-tone--muted { color: var(--hb-muted); font-weight: 400; }
 .hb-header--panel { gap: 2px 8px; padding: 16px 24px 8px; border-block-end: 0; }
 .hb-title { font-size: var(--hb-fs-16); font-weight: 600; line-height: 24px; }
 .hb-header-actions { gap: 4px; }
@@ -1112,7 +1103,7 @@
 }
 /* A long badge wraps inside the name column instead of running under the windows. */
 .hb-meter-head > .hb-chip { min-inline-size: 0; color: var(--hb-fg); font-size: var(--hb-fs-12); white-space: normal; word-break: keep-all; }
-.hb-status .hb-chip { white-space: normal; }
+.hb-status .hb-chip { min-inline-size: 0; max-inline-size: 100%; overflow-wrap: anywhere; white-space: normal; }
 @media (max-width: 26rem) {
   .hb-status-meta-warn { display: none; }
 }
@@ -1149,7 +1140,6 @@
   color: var(--hb-fg);
   font-size: var(--hb-fs-13);
 }
-.hb-attn { font-weight: 600; }
 .hb-flash--attn .hb-jump { margin-inline-start: auto; }
 .hb-jump { min-block-size: 24px; text-decoration: none; }
 .hb-jump:hover { text-decoration: underline; }
@@ -1164,6 +1154,8 @@
   min-inline-size: 0;
 }
 .hb-section-title { color: var(--hb-fg); font-size: var(--hb-fs-14); font-weight: 600; letter-spacing: 0; }
+/* The line beside a title gives way before the title breaks inside a word. */
+.hb-section-head > .hb-section-title { overflow-wrap: normal; word-break: keep-all; }
 .hb-route-line {
   min-inline-size: 0;
   overflow: hidden;
@@ -1199,6 +1191,11 @@
   gap: 0 12px;
   min-inline-size: 0;
 }
+/* English window labels + "Remaining 88%" need wider columns on desktop so labels never collide. */
+.hb-panel[lang="en"]:not([data-hb-narrow="true"]) .hb-meter-rows {
+  grid-template-columns: repeat(auto-fit, minmax(9.25rem, 1fr));
+  gap: 8px 12px;
+}
 .hb-meter-compact {
   grid-column: 1 / -1;
   appearance: none;
@@ -1227,6 +1224,19 @@
 }
 .hb-meter-compact--plain { cursor: default; }
 .hb-meter-compact--plain:hover { background: transparent; }
+/* Multi-account row on wide screens: one slim 4px progress bar right under the text, aligned with single-account bars. */
+.hb-meter-compact--bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "text caret" "bar bar";
+  align-items: center;
+  gap: 3px 6px;
+  padding-block: 4px;
+}
+.hb-meter-compact--bar > .hb-meter-compact-text { grid-area: text; }
+.hb-meter-compact--bar > .hb-meter-compact-caret { grid-area: caret; }
+.hb-meter-compact--bar > .hb-meter-bar--slim { grid-area: bar; inline-size: 100%; }
+.hb-meter-bar--slim { block-size: 4px; }
 .hb-meter-compact-text { min-inline-size: 0; flex: 1 1 auto; overflow-wrap: break-word; }
 .hb-meter-compact-name { font-weight: 600; color: var(--hb-fg); }
 .hb-meter-compact-val { font-weight: 600; color: var(--hb-fg); }
@@ -1262,25 +1272,27 @@
   border-inline-start: 1px solid var(--hb-line);
 }
 .hb-meter-row {
-  display: grid;
-  /* Drawn like Smart Flash: the window and what is left on one line, a full-width bar under it, so every window's
-     bar is as long as its column (they used to shrink by the width of their labels). */
-  grid-template-columns: max-content minmax(0, 1fr);
-  grid-template-areas: "label value" "bar bar" "note note";
-  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  /* Drawn like Smart Flash: the window and what is left share the top line and wrap cleanly before colliding,
+     with a full-width bar and reset note underneath. Explicit order preserves label + value above bar despite DOM order. */
+  align-items: baseline;
+  align-content: flex-start;
+  justify-content: space-between;
   gap: 3px 6px;
   min-inline-size: 0;
 }
-.hb-meter-row > .hb-meter-label { grid-area: label; color: var(--hb-sub); }
-.hb-meter-row > .hb-meter-value { grid-area: value; justify-self: end; color: var(--hb-fg); }
-.hb-meter-row > .hb-bar { grid-area: bar; }
-.hb-meter-row > .hb-meter-note { grid-area: note; color: var(--hb-muted); font-size: var(--hb-fs-12); }
+.hb-meter-row > .hb-meter-label { order: 1; color: var(--hb-sub); }
+.hb-meter-row > .hb-meter-value { order: 2; margin-inline-start: auto; color: var(--hb-fg); }
+.hb-meter-row > .hb-bar { order: 3; flex: 1 0 100%; }
+.hb-meter-row > .hb-meter-note { order: 4; flex: 1 0 100%; color: var(--hb-muted); font-size: var(--hb-fs-12); }
 .hb-meter-facts { grid-column: 2; color: var(--hb-muted); font-size: var(--hb-fs-12); }
 .hb-bar { block-size: 4px; background: color-mix(in srgb, var(--hb-fg) 10%, transparent); }
 /* Same scale as Smart Flash: ≥25% green, 10–25% amber, under 10% red, an old reading grey. */
 .hb-bar--ok .hb-bar-fill { background: var(--hb-ok); }
 .hb-bar--warn .hb-bar-fill { background: var(--hb-warn); }
 .hb-bar--err .hb-bar-fill { background: var(--hb-err); }
+.hb-bar--muted .hb-bar-fill { background: var(--hb-muted); }
 .hb-meter--stale .hb-bar .hb-bar-fill { background: var(--hb-muted); }
 .hb-meter-time { flex-basis: 100%; color: var(--hb-muted); font-size: var(--hb-fs-12); word-break: keep-all; }
 .hb-meter-row.hb-tone--warn > .hb-meter-value { color: var(--hb-warn-text); font-weight: 600; }
@@ -1324,7 +1336,6 @@
 .hb-job-next { color: var(--hb-fg); font-size: var(--hb-fs-13); }
 .hb-job-next strong { color: inherit; font-weight: 600; }
 .hb-job-next .hb-job-error { color: inherit; font-size: inherit; }
-.hb-review-key { display: inline; margin-inline-start: 4px; color: var(--hb-sub); }
 .hb-job-foot {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1402,6 +1413,14 @@
 .hb-open--err { border: 0; }
 .hb-open--err { color: var(--dsw-alias-state-error-primary, light-dark(#b42318, #f85149)); }
 .hb-open--live::before { background: var(--dsw-alias-state-success-primary, light-dark(#116329, #3fb950)); }
+.hb-open[data-hb-interaction]::after {
+  content: "";
+  flex: none;
+  inline-size: 0.5em;
+  block-size: 0.5em;
+  border-radius: 50%;
+  background: var(--dsw-alias-state-warning-primary, light-dark(#975200, #ffc66b));
+}
 .hb-open-icon { display: var(--dsh-composer-model-icon-display, none); flex: none; inline-size: 16px; block-size: 16px; font-size: var(--hb-fs-14); line-height: 16px; text-align: center; }
 .hb-open-icon::before { content: "⇄"; }
 @container style(--dsh-composer-model-text-display: none) {
@@ -1457,7 +1476,8 @@
   .hb-meters { gap: 4px; }
   .hb-meter { grid-template-columns: minmax(0, 1fr); }
   .hb-meter-facts { grid-column: 1; }
-  .hb-meter-rows { grid-template-columns: minmax(0, 1fr); }
+  .hb-meter-rows,
+  .hb-panel[lang="en"]:not([data-hb-narrow="true"]) .hb-meter-rows { grid-template-columns: minmax(0, 1fr); }
   /* State and time on the first line, the full task number on the second: never cut. */
   .hb-job-head {
     display: grid;
@@ -1493,7 +1513,6 @@
   .hb-chip,
   .hb-banner,
   .hb-notice,
-  .hb-wait-note,
   .hb-job,
   .hb-cap,
   .hb-connection,
@@ -1588,6 +1607,27 @@
   line-height: 20px;
 }
 .hb-btn--chip:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, var(--hb-hover)); }
+.hb-btn--chip[aria-pressed="true"] {
+  gap: 5px;
+  padding-inline: 8px;
+  background: color-mix(in srgb, var(--hb-accent) 14%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--hb-accent);
+  color: var(--hb-fg);
+  font-weight: 600;
+}
+.hb-btn--chip[aria-pressed="true"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--hb-accent) 20%, transparent);
+}
+.hb-btn--chip[aria-pressed="true"]::before {
+  content: "";
+  flex: none;
+  inline-size: 5px;
+  block-size: 9px;
+  margin-block-start: -2px;
+  border: solid var(--hb-accent);
+  border-width: 0 1.75px 1.75px 0;
+  transform: rotate(45deg);
+}
 /* A primary that cannot be pressed yet steps back to an outline instead of a grey slab, keeping ≥4.5:1 text contrast. */
 .hb-btn--primary:disabled,
 .hb-btn--primary[aria-disabled="true"] {
@@ -1621,8 +1661,9 @@
   background: var(--hb-bg);
   font-size: var(--hb-fs-12);
   white-space: pre-wrap;
-  word-break: break-all;
-  max-block-size: 12rem;
+    overflow-wrap: anywhere;
+    word-break: normal;
+  max-block-size: min(20rem, 45vh);
   overflow: auto;
 }
 
@@ -1732,6 +1773,7 @@
   line-height: 20px;
 }
 .hb-switch-label { display: inline-flex; align-items: center; gap: 8px; min-block-size: 24px; cursor: pointer; }
+.hb-parallel-limit { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .hb-parallel-max-label { display: inline-flex; align-items: center; min-block-size: 24px; cursor: pointer; }
 .hb-switch {
   appearance: none;
@@ -1766,6 +1808,8 @@
 .hb-switch:checked::before { transform: translateX(16px); }
 .hb-switch:disabled { cursor: default; opacity: .4; }
 .hb-select {
+  max-inline-size: 100%;
+  min-inline-size: 0;
   min-block-size: 28px;
   padding: 0 4px 0 8px;
   border: 0;
@@ -1777,7 +1821,42 @@
   font-size: var(--hb-fs-13);
   font-variant-numeric: tabular-nums;
 }
+.hb-field > .hb-select { inline-size: 100%; }
 .hb-select:disabled { color: var(--hb-muted); }
+/* Setup card: real radio buttons in a grid, two columns at 360px. */
+.hb-client-search { max-inline-size: none; }
+.hb-client-status { overflow-wrap: anywhere; }
+.hb-client-lists { display: grid; gap: 6px; }
+.hb-client-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr)); gap: 6px; }
+.hb-client-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  min-block-size: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--hb-line);
+  border-radius: var(--hb-radius-sm);
+  font-size: var(--hb-fs-13);
+  line-height: 1.35;
+  cursor: pointer;
+}
+.hb-client-pick > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.hb-client-pick > .hb-radio { flex: none; margin: 0; accent-color: var(--hb-accent); }
+.hb-client-rest { margin: 2px 0 0; }
+/* What is known of a tool on this computer. Without room for both it goes below the name, which breaks only between its words. */
+.hb-client-pick:has(> .hb-client-state) { flex-wrap: wrap; }
+.hb-client-pick:has(> .hb-client-state) > .hb-radio + span { flex: 1 1 0; min-inline-size: min-content; overflow-wrap: break-word; }
+.hb-client-state { position: relative; flex: none; color: var(--hb-muted); font-size: var(--hb-fs-12); font-weight: 400; white-space: nowrap; }
+.hb-client-state[data-hb-state="configured"] { color: var(--hb-ok-text); }
+.hb-client-state[data-hb-state="outdated"], .hb-client-state[data-hb-state="check"] { color: var(--hb-warn-text); }
+.hb-client-pick > .hb-client-state { margin-inline-start: auto; }
+.hb-btn--chip > .hb-client-state { margin-inline-start: 4px; }
+.hb-client-pick:hover { background: var(--hb-hover); }
+.hb-client-pick:has(:checked) { border-color: var(--hb-accent); }
+@media (pointer: coarse) {
+  .hb-client-pick { min-block-size: 2.5rem; }
+}
 @media (prefers-reduced-motion: reduce) {
   .hb-switch, .hb-switch::before { transition: none; }
 }
@@ -1786,6 +1865,7 @@
   .hb-status-load { grid-column: 1 / -1; grid-row: 2; padding-inline-start: 14px; }
   .hb-status-load::before { content: none; }
   .hb-job-head { grid-template-areas: "state place when" "id id copy" "sub sub sub"; }
+  .hb-job-head > .hb-chip { min-inline-size: 0; max-inline-size: 100%; white-space: normal; }
   .hb-job-head > .hb-job-place { grid-area: place; justify-self: start; max-inline-size: 100%; }
   .hb-job-head > .hb-job-when { grid-area: when; justify-self: end; margin-inline-start: 0; }
   .hb-job-head > .hb-job-subagents { grid-area: sub; padding-inline-start: 14px; }
@@ -1798,7 +1878,7 @@
   grid-template-areas: "state place when" "id id copy" "sub sub sub";
   gap: 2px 8px;
 }
-.hb-panel[data-hb-narrow="true"] .hb-job-head > .hb-chip { grid-area: state; min-inline-size: 0; }
+.hb-panel[data-hb-narrow="true"] .hb-job-head > .hb-chip { grid-area: state; min-inline-size: 0; max-inline-size: 100%; white-space: normal; }
 .hb-panel[data-hb-narrow="true"] .hb-job-head > .hb-job-id { grid-area: id; padding-inline-start: 14px; white-space: normal; overflow-wrap: anywhere; }
 .hb-panel[data-hb-narrow="true"] .hb-job-head > .hb-copy { grid-area: copy; }
 .hb-panel[data-hb-narrow="true"] .hb-job-head > .hb-job-place { grid-area: place; justify-self: start; max-inline-size: 100%; }
@@ -1924,13 +2004,78 @@
 .hb-other-session { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
 .hb-other-session-text { flex: 1 1 14em; min-inline-size: 0; }
 .hb-job-subagents { color: var(--hb-sub); font-size: var(--hb-fs-12); white-space: nowrap; }
+/* The tools with access, then the form for one more. Each row's setup takes the full width under it. */
+.hb-tools { display: grid; gap: 8px; min-inline-size: 0; }
+.hb-profile { flex-wrap: wrap; align-items: center; }
+.hb-profile > .hb-cap-main { flex: 1 1 0; min-inline-size: 0; overflow-wrap: anywhere; }
+.hb-profile > .hb-btn { flex: none; min-block-size: 36px; white-space: nowrap; }
+.hb-profile > .hb-tool-setup { flex: 1 0 100%; min-inline-size: 0; padding: 0; border: 0; }
+/* While no tool has access, the form is what the panel is for: its line reads as the title over it. */
+.hb-enroll--first { padding-block-start: 0; border-block-start: 0; }
+.hb-enroll--first > .hb-details-summary { padding-inline: 0; color: var(--hb-fg); font-size: var(--hb-fs-14); font-weight: 600; }
+.hb-enroll--first > .hb-details-body { margin-block-start: 4px; }
+/* Whether a remembered tool is connected. Not connected is the usual state, so it stays plain text with an empty dot. */
+.hb-link-state { color: var(--hb-muted); font-size: var(--hb-fs-12); }
+.hb-link-state::before {
+  content: "";
+  display: inline-block;
+  box-sizing: border-box;
+  inline-size: 8px;
+  block-size: 8px;
+  margin-inline-end: 5px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+.hb-link-state[data-hb-link="on"] { color: var(--hb-ok-text); }
+.hb-link-state[data-hb-link="on"]::before { background: currentColor; }
+.hb-cap-main > .hb-link-state { white-space: nowrap; }
+/* Every target here is at least 36px tall, and everything wraps at 360px. */
+.hb-enroll .hb-details-summary,
+.hb-enroll .hb-input,
+.hb-enroll .hb-btn,
+.hb-enroll .hb-check { min-block-size: 36px; }
+.hb-tool-setup .hb-details-summary,
+.hb-tool-setup .hb-btn,
+.hb-tool-setup .hb-copy { min-block-size: 36px; }
+.hb-manual-pairing > .hb-details-summary { min-block-size: 36px; }
+.hb-enroll .hb-check { align-items: center; }
+.hb-enroll .hb-input { max-inline-size: none; }
+.hb-tools .hb-text,
+.hb-tools .hb-hint { overflow-wrap: anywhere; }
+/* What stood in a box of its own is one quiet line until opened. */
+.hb-manual-pairing > .hb-details-body { gap: 16px; }
+/* One-click config writer: inherits panel typography and tokens, wraps cleanly at 360px. */
+.hb-config-writer { display: grid; gap: 8px; min-inline-size: 0; }
+.hb-config-box { display: grid; gap: 8px; min-inline-size: 0; }
+.hb-config-box .hb-kv { grid-template-columns: max-content minmax(0, 1fr); }
+.hb-config-cmd { padding-block-start: 6px; }
 .hb-unconfigured { display: grid; gap: 8px; }
 /* Narrow windows promote 管理连接 to an in-panel sub-page so the body never splits into two scrollbars. */
 .hb-manage-page-head { display: flex; align-items: center; gap: 8px; }
-.hb-manage--page { max-block-size: none; overflow: visible; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.hb-manage--page {
+  flex: 1 1 auto;
+  min-block-size: 4.5rem;
+  max-block-size: none;
+  overflow: auto;
+  align-content: start;
+  padding: 10px 24px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.hb-panel[data-hb-narrow="true"] .hb-manage--page { padding: 10px 12px 12px; }
+.hb-job .hb-copy--done { opacity: 1; }
 @media (forced-colors: active) {
   .hb-batch-confirm,
   .hb-manage-confirm { border: 1px solid CanvasText; }
+  .hb-btn--chip[aria-pressed="true"] {
+    border: 2px solid Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .hb-btn--chip[aria-pressed="true"]::before {
+    border-color: HighlightText;
+  }
 }
 
 /* Bilingual EN / 中文 toggle button in panel header and settings title bar. */
@@ -1963,6 +2108,7 @@
 }
 @media (pointer: coarse) {
   .hb-lang-btn { min-block-size: 2rem; }
+  .hb-select { min-block-size: 2rem; }
 }
 @media (forced-colors: active) {
   .hb-lang-btn { border: 1px solid ButtonText; }

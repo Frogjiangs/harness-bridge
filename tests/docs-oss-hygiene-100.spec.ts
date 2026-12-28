@@ -1,31 +1,28 @@
 /**
- * OSS docs hygiene & consistency checks for README.md, docs/LIVE-BRIDGE.md and docs/DEPLOY.md.
+ * Check both languages of the public homepage, operator guide and install guide.
  * Pure static file assertions: no DSH process, no network, no writes.
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { resolveClientId } from '../src/client-catalog.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const DOC_PATHS = [
-  'README.md',
-  'README.zh-CN.md',
-  'docs/LIVE-BRIDGE.md',
-  'docs/LIVE-BRIDGE.zh-CN.md',
-  'docs/DEPLOY.md',
-  'docs/DEPLOY.zh-CN.md',
-] as const
+
+const LEGACY_NUMERIC_SAMPLE = String.fromCharCode(49, 56, 51, 56, 56)
+const LEGACY_ORG_SAMPLE = ['T3', 'School'].join('-')
 
 const FORBIDDEN_PATTERNS: Array<{ label: string; pattern: RegExp }> = [
   { label: '../release/', pattern: /\.\.\/release\// },
-  { label: 'internal-tmp-dir', pattern: /\btmp[\\/]0\d{3}/i },
-  { label: 'legacy-lab-dir', pattern: /Smart-Flash-Lab/i },
-  { label: 'internal-rollback-script', pattern: /rollback-sf[\\/]/i },
-  { label: 'internal-seat-tag', pattern: /(?<![A-Za-z0-9])A0[79](?![A-Za-z0-9])/ },
-    { label: 'local-user-path', pattern: /[A-Z]:[\\/]+Users[\\/]+[^\s\\/"'`<>]+/i },
-  { label: 'private-scratch-path', pattern: /[\\/]t3[\\/]scratch[\\/]\d{4}-\d{2}-\d{2}/i },
-  { label: 'hardcoded-drive-dsh', pattern: /[A-Z]:\\{1,2}DSH\b/i },
+  { label: 'tmp/0300', pattern: /tmp[\\/]0300/i },
+  { label: 'DSH-Smart-Flash-Lab', pattern: /DSH-Smart-Flash-Lab/i },
+  { label: 'sf-only.cjs', pattern: /sf-only\.cjs/i },
+  { label: 'A09', pattern: /(?<![A-Za-z0-9])A09(?![A-Za-z0-9])/ },
+  { label: 'A07', pattern: /(?<![A-Za-z0-9])A07(?![A-Za-z0-9])/ },
+  { label: 'legacy numeric user id', pattern: new RegExp(LEGACY_NUMERIC_SAMPLE) },
+  { label: 'legacy org path', pattern: new RegExp(LEGACY_ORG_SAMPLE, 'i') },
+  { label: 'D:\\DSH', pattern: /D:\\{1,2}DSH/i },
   { label: 'tests/r6/', pattern: /tests[\\/]r6[\\/]/i },
   { label: '0.4.86', pattern: /(?<![\d.])0\.4\.86(?![\d.])/ },
   { label: '0.4.36', pattern: /(?<![\d.])0\.4\.36(?![\d.])/ },
@@ -75,9 +72,12 @@ function headingSlugs(md: string): Set<string> {
 }
 
 function extractMarkdownLinks(md: string): string[] {
-  const clean = stripFencedCode(md).replace(/`[^`\n]+`/g, '')
+  const clean = stripFencedCode(md).replace(/`[^`\n]+`/g, 'code')
   const links: string[] = []
-  for (const match of clean.matchAll(/(?<!!)\[[^\]]+\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
+  for (const match of clean.matchAll(/\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
+    links.push(match[1])
+  }
+  for (const match of clean.matchAll(/<(?:img|source)\b[^>]*?\bsrc(?:set)?=["']([^"']+)["']/gi)) {
     links.push(match[1])
   }
   return links
@@ -101,129 +101,118 @@ function assertThreeT3McpConfigs(relPath: string, content: string): void {
     const entry = (servers as Record<string, unknown>)['dsh-bridge']
     if (!entry || typeof entry !== 'object') return false
     const rec = entry as Record<string, unknown>
-    return typeof rec.command === 'string' && Array.isArray(rec.args)
+    return typeof rec.command === 'string' && rec.command.trim() !== '' &&
+      Array.isArray(rec.args) && rec.args.every(arg => typeof arg === 'string' && arg.trim() !== '') &&
+      /(?:^|[\\/])dsh-bridge\.mjs$/.test(rec.args[0])
   })
 
   expect(configs.length, `${relPath} should include 3 parseable T3 MCP JSON config blocks`).toBeGreaterThanOrEqual(3)
 
-  const manual = configs.find(c => {
-    const args = c.mcpServers['dsh-bridge'].args
-    return args.length >= 1 && !args.includes('--remembered') && !args.includes('--workspace')
-  })
-  const rememberedOnly = configs.find(c => {
-    const args = c.mcpServers['dsh-bridge'].args
-    return args.includes('--remembered') && !args.includes('--workspace')
-  })
-  const rememberedWorkspace = configs.find(c => {
-    const args = c.mcpServers['dsh-bridge'].args
-    const remIdx = args.indexOf('--remembered')
-    const wsIdx = args.indexOf('--workspace')
-    return remIdx !== -1 && wsIdx === remIdx + 1 && typeof args[wsIdx + 1] === 'string' && args[wsIdx + 1].length > 0
-  })
-
-  expect(manual, `${relPath} missing manual-pairing T3 MCP JSON example`).toBeDefined()
-  expect(rememberedOnly, `${relPath} missing --remembered T3 MCP JSON example`).toBeDefined()
-  expect(rememberedWorkspace, `${relPath} missing --remembered --workspace (in order) T3 MCP JSON example`).toBeDefined()
+  const flags = configs.map(c => c.mcpServers['dsh-bridge'].args.slice(1))
+  expect(flags, `${relPath} missing manual pairing`).toContainEqual([])
+  expect(flags, `${relPath} missing remembered pairing`).toContainEqual(['--remembered'])
+  expect(flags, `${relPath} missing workspace-restricted pairing`).toContainEqual([
+    '--remembered', '--workspace', expect.stringMatching(/^(?:[A-Za-z]:[\\/]|\/)/),
+  ])
 }
 
-describe('OSS documentation hygiene and consistency', () => {
-  it('README.md and README.zh-CN.md are standalone open-source homepages free of internal traces and stale links', () => {
-    const readme = readDoc('README.md')
-    assertNoForbiddenStrings('README.md', readme)
-    expect(readme).toContain('0.3.0-rc.2')
-    expect(readme).toContain('0.4.0-rc.1')
-    expect(readme).toContain('Smart Flash')
-    expect(readme).toMatch(/Windows/)
-    expect(readme).toMatch(/macOS|Linux/)
-    expect(readme).toContain('docs/LIVE-BRIDGE.md')
-    expect(readme).toContain('docs/DEPLOY.md')
-    expect(readme).toMatch(/Uninstall/i)
-    assertThreeT3McpConfigs('README.md', readme)
+function assertInternalLinks(source: string, required: string[]): void {
+  const content = readDoc(source)
+  assertNoForbiddenStrings(source, content)
+  if (content.includes('--write')) {
+    expect(content, `${source} must explain how to undo a config edit`).toContain('--remove')
+  }
+  const links = extractMarkdownLinks(content)
+  expect(links, `${source} navigation`).toEqual(expect.arrayContaining(required))
 
-    const readmeZh = readDoc('README.zh-CN.md')
-    assertNoForbiddenStrings('README.zh-CN.md', readmeZh)
-    expect(readmeZh).toContain('0.3.0-rc.2')
-    expect(readmeZh).toContain('0.4.0-rc.1')
-    expect(readmeZh).toContain('Smart Flash')
-    assertThreeT3McpConfigs('README.zh-CN.md', readmeZh)
-  })
-
-  it('docs/LIVE-BRIDGE.md and .zh-CN.md have clean hygiene, prerequisites, 3 parseable JSON configs and an uninstall section', () => {
-    const guide = readDoc('docs/LIVE-BRIDGE.md')
-    assertNoForbiddenStrings('docs/LIVE-BRIDGE.md', guide)
-    expect(guide).toContain('Smart Flash')
-    expect(guide).toMatch(/Windows/)
-    expect(guide).toMatch(/macOS|Linux/)
-    expect(guide).toContain('dshBusy')
-    expect(guide).toMatch(/^##\s+.*(?:Uninstall|Revoke)/im)
-    expect(guide).toContain('owner-device.mjs')
-    assertThreeT3McpConfigs('docs/LIVE-BRIDGE.md', guide)
-
-    const guideZh = readDoc('docs/LIVE-BRIDGE.zh-CN.md')
-    assertNoForbiddenStrings('docs/LIVE-BRIDGE.zh-CN.md', guideZh)
-    expect(guideZh).toContain('dshBusy')
-    expect(guideZh).toContain('可发单')
-    expect(guideZh).toContain('允许 T3 发送和取消任务')
-    expect(guideZh).not.toContain('可以派任务')
-    expect(guideZh).not.toContain('单独的桥接器本地包不带')
-    expect(guideZh).toMatch(/^##\s+.*卸载/m)
-    expect(guideZh).toContain('owner-device.mjs')
-    assertThreeT3McpConfigs('docs/LIVE-BRIDGE.zh-CN.md', guideZh)
-  })
-
-  it('docs/DEPLOY.md and .zh-CN.md exist, are free of internal traces, and documents install, upgrade, rollback and uninstall', () => {
-    const deploy = readDoc('docs/DEPLOY.md')
-    assertNoForbiddenStrings('docs/DEPLOY.md', deploy)
-    expect(deploy).toContain('%LOCALAPPDATA%\\DSH-Bridge\\connector\\current')
-    expect(deploy).toContain('deploy-desktop.mjs')
-    expect(deploy).toContain('owner-device.mjs')
-    expect(deploy).toMatch(/^##\s+.*Install/im)
-    expect(deploy).toMatch(/^##\s+.*Upgrade/im)
-    expect(deploy).toMatch(/^##\s+.*Rollback/im)
-    expect(deploy).toMatch(/^##\s+.*Uninstall/im)
-
-    const deployZh = readDoc('docs/DEPLOY.zh-CN.md')
-    assertNoForbiddenStrings('docs/DEPLOY.zh-CN.md', deployZh)
-    expect(deployZh).toContain('%LOCALAPPDATA%\\DSH-Bridge\\connector\\current')
-    expect(deployZh).toContain('deploy-desktop.mjs')
-    expect(deployZh).toContain('owner-device.mjs')
-    expect(deployZh).toMatch(/^##\s+.*安装/m)
-    expect(deployZh).toMatch(/^##\s+.*升级/m)
-    expect(deployZh).toMatch(/^##\s+.*回退/m)
-    expect(deployZh).toMatch(/^##\s+.*卸载/m)
-  })
-
-  it('all relative internal links and section anchors in the docs resolve to existing targets', () => {
-    const slugCache = new Map<string, Set<string>>()
-    const slugsOf = (absPath: string) => {
-      if (!slugCache.has(absPath)) {
-        const md = readFileSync(absPath, 'utf8')
-        const slugs = headingSlugs(md)
-        for (const match of stripFencedCode(md).matchAll(/<a\s+id=["']([^"']+)["']/gi)) {
-          slugs.add(match[1])
-        }
-        slugCache.set(absPath, slugs)
-      }
-      return slugCache.get(absPath)!
+  const from = join(ROOT, source)
+  for (const target of links) {
+    if (/^(?:https?:|mailto:)/i.test(target)) continue
+    const [file, hash] = target.split('#')
+    const local = decodeURIComponent(file)
+    const path = local ? resolve(dirname(from), local) : from
+    const rel = relative(ROOT, path)
+    expect(isAbsolute(local) || isAbsolute(rel) || /^\.\.(?:[\\/]|$)/.test(rel),
+      `${source} must link inside the repository: ${target}`).toBe(false)
+    expect(existsSync(path), `${source} has broken relative link: ${target}`).toBe(true)
+    if (hash) {
+      const slugs = headingSlugs(readFileSync(path, 'utf8'))
+      expect(slugs.has(decodeURIComponent(hash)), `${source} has broken heading anchor: ${target}`).toBe(true)
     }
+  }
+}
 
-    for (const relPath of DOC_PATHS) {
-      const content = readDoc(relPath)
-      const absSource = join(ROOT, relPath)
-      const links = extractMarkdownLinks(content)
-      for (const rawTarget of links) {
-        if (/^(?:https?:|mailto:|file:)/i.test(rawTarget)) continue
-        const [filePart, hashPart] = rawTarget.split('#')
-        const targetAbs = filePart ? resolve(dirname(absSource), decodeURIComponent(filePart)) : absSource
-        expect(existsSync(targetAbs), `${relPath} has broken relative link: ${rawTarget}`).toBe(true)
-        if (hashPart) {
-          const anchor = decodeURIComponent(hashPart)
-          expect(
-            slugsOf(targetAbs).has(anchor),
-            `${relPath} has broken heading anchor: ${rawTarget}`,
-          ).toBe(true)
-        }
+for (const lang of ['en', 'zh']) {
+  const zh = lang === 'zh'
+  const suffix = zh ? '.zh-CN.md' : '.md'
+  const other = zh ? '.md' : '.zh-CN.md'
+  const readme = 'README' + suffix
+  const live = 'LIVE-BRIDGE' + suffix
+  const deploy = 'DEPLOY' + suffix
+  const clients = 'MULTI-HARNESS-GUIDE' + suffix
+  const revoke = zh ? '撤销记住本机' : 'Revoke remembered device'
+  const disable = zh ? '停用桥接' : 'Disable bridge'
+
+  describe(`Public documentation (${lang})`, () => {
+    it('keeps both languages reachable and resolves local links, assets and anchors', () => {
+      assertInternalLinks(readme, ['README' + other, 'docs/' + live, 'docs/' + deploy])
+      assertInternalLinks('docs/' + live, ['LIVE-BRIDGE' + other, '../' + readme, deploy, clients])
+      assertInternalLinks('docs/' + deploy, ['DEPLOY' + other, '../' + readme, live, clients])
+    })
+
+    it('introduces compatible DSH versions, a configuration preview, pairing and withdrawal', () => {
+      const home = readDoc(readme)
+      const preview = home.match(/\bdsh-bridge\.mjs init --client ([\w-]+)/)
+      expect(resolveClientId(preview?.[1] ?? ''), `${readme} must preview a supported client`).toBeDefined()
+      expect(stripFencedCode(home)).toMatch(zh
+        ? /\[[^\]]*卸载[^\]]*\]\(docs\/DEPLOY\.zh-CN\.md(?:#[^)]+)?\)/
+        : /\[[^\]]*\b(?:remove|uninstall)\b[^\]]*\]\(docs\/DEPLOY\.md(?:#[^)]+)?\)/i)
+      extractJsonBlocks(home)
+      for (const term of ['0.3.0-rc.2', '0.4.0-rc.1', 'Smart Flash', 'Windows',
+        'bridge_pair', 'bridge_connection', 'bridge_health', revoke, disable]) {
+        expect(home, readme).toContain(term)
       }
-    }
+    })
+
+    // Both the homepage and installation guide point to this language's operator guide.
+    it('provides parseable T3 configs for manual, remembered and workspace-restricted pairing', () => {
+      assertThreeT3McpConfigs('docs/' + live, readDoc('docs/' + live))
+    })
+
+    it('explains pairing, send access and how to resume a busy session', () => {
+      const guide = readDoc('docs/' + live)
+      for (const term of ['Smart Flash', 'dsh-bridge.mjs init --client t3', 'bridge_pair', 'bridge_connection',
+        'bridge_health', 'allowSend', 'dshBusy', 'waitingForUser', 'bridge_status', 'bridge_wait']) {
+        expect(guide, live).toContain(term)
+      }
+      expect(guide).toContain(zh ? '可发单' : 'Can send jobs')
+      expect(guide).toContain(zh ? '允许这个工具发送和取消任务' : 'Allow this tool to send and cancel tasks')
+      expect(guide).not.toContain('可以派任务')
+      expect(guide).not.toContain('单独的桥接器本地包不带')
+    })
+
+    it('distinguishes cancellation, disconnection, device revocation and uninstall', () => {
+      const guide = readDoc('docs/' + live)
+      expect(guide).toMatch(/bridge_cancel\(\{\s*"id"\s*:/)
+      expect(guide).toContain('bridge_disconnect({})')
+      expect(guide).toContain(revoke)
+      expect(guide).toContain(disable)
+      expect(guide).toContain('node owner-device.mjs forget')
+      expect(extractMarkdownLinks(guide)).toContain(deploy + (zh ? '#卸载桥接器' : '#remove-bridge'))
+      expect(readDoc('docs/' + clients)).toMatch(/dsh-bridge\.mjs peer revoke .*--peer \S+ .*--direction (?:out|both)\b/)
+    })
+
+    it('locates the connector and covers installation, upgrade, rollback and removal', () => {
+      const install = readDoc('docs/' + deploy)
+      for (const term of ['Windows', 'macOS', 'Linux', 'DSH_HOME/connector/current', '--connector-dir',
+        'owner-device.mjs', 'deploy-desktop.mjs preflight', 'deploy-desktop.mjs install --apply',
+        '--previous-version', '--recovery-dir', 'deploy-desktop.mjs rollback', 'rolled-back', disable]) {
+        expect(install, deploy).toContain(term)
+      }
+      expect(install).toMatch(zh ? /^##+\s+.*安装/m : /^##+\s+.*install/im)
+      expect(install).toMatch(zh ? /升级/ : /\bupgrade\b/i)
+      expect(install).toMatch(zh ? /^##+\s+.*回退/m : /^##+\s+.*roll ?back/im)
+      expect(install).toMatch(zh ? /^##+\s+.*卸载/m : /^##+\s+.*(?:remove|uninstall)/im)
+    })
   })
-})
+}

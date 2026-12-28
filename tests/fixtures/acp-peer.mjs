@@ -8,6 +8,7 @@
 //         --init-delay <ms> --new-delay <ms> --protocol <n> --page-size <n>
 //         --no-resume --no-list --no-close --hang-close --linger --exit-on-init
 //         --spawn-log <file>  append one line per process start
+//         --prompt-log <file> append one line once session/prompt is registered
 // Prompt text selects behaviour: see runPrompt().
 
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -27,6 +28,7 @@ const newDelay = Number(option('--new-delay', '0'))
 const protocolVersion = Number(option('--protocol', '1'))
 const pageSize = Number(option('--page-size', '100'))
 const spawnLog = option('--spawn-log', undefined)
+const promptLog = option('--prompt-log', undefined)
 if (spawnLog !== undefined) appendFileSync(spawnLog, `${process.pid}\n`)
 
 const active = new Map() // sessionId -> { cwd, pending: { id, mode } | undefined }
@@ -181,6 +183,7 @@ async function handle(message) {
       if (session.pending !== undefined) return fail(-32602, 'a prompt is already in flight')
       const text = (params.prompt ?? []).filter((block) => block.type === 'text').map((block) => block.text).join('')
       await runPrompt(id, params.sessionId, session, text, reply, fail)
+      if (promptLog !== undefined) appendFileSync(promptLog, `${params.sessionId}\n`)
       return
     }
     default:

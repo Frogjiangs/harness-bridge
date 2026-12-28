@@ -13,11 +13,11 @@
  *    state `ready` or `read-only`; its failure makes it `disconnected` or
  *    `unknown`, never `ready`.
  * 2. Not paired: the client's own state (a pending pairing, the last pairing or
- *    link error) and the activation records under the DSH home, newest format
- *    first: the bridge's own `state/harness-bridge/activation.json` (A01), else
- *    Smart Flash 0.2.1's `state/smart-flash-subscriptions/activation.json`. A
- *    record can at most say `loaded`. One whose process is gone, that predates
- *    this boot or whose process cannot be checked never does.
+ *    link error) and the activation records under the DSH home: the bridge's own
+ *    `state/harness-bridge/activation.json` (A01) can at most say `loaded`, and
+ *    Smart Flash's `state/smart-flash-subscriptions/activation.json` only that
+ *    Smart Flash runs. One whose process is gone, that predates this boot or
+ *    whose process cannot be checked says neither.
  *
  * A health call reads the activation records and makes at most one health RPC.
  * The remembered client may open an already authorized link on demand. The
@@ -30,22 +30,23 @@ import { readFileSync, statSync } from 'node:fs'
 import { uptime } from 'node:os'
 import { join } from 'node:path'
 import { defaultDshHome } from './dsh-home.ts'
-import { PARALLEL_MAX, WORKER_QUEUE, type Command } from './protocol.ts'
+import { parseMismatch } from './host-compat.ts'
+import { BRIDGE_OUTDATED, FLASH_OUTDATED, PARALLEL_MAX, quotaOnly, WORKER_QUEUE, type Command } from './protocol.ts'
 
 declare const __HB_VERSION__: string | undefined
 /** This connector's version (the release define, or `dev` for an unreleased build). */
 export const CONNECTOR_VERSION = typeof __HB_VERSION__ === 'string' && __HB_VERSION__.length > 0 ? __HB_VERSION__ : 'dev'
 /** Appended to `next` when the DSH plugin's reported version is lower than this connector's. */
-export const UPGRADE_PLUGIN = 'DSH 里的桥比当前连接器旧，请升级 DSH 里的桥；如果是特意退回旧版，重开 T3 对话就行。'
+export const UPGRADE_PLUGIN = 'DSH 里的桥比当前连接器旧，请用户升级 DSH 里的桥；如果是特意退回旧版，可以忽略这条提醒。'
 /** Appended to `next` when this connector's version is lower than the DSH plugin's. */
-export const UPGRADE_CONNECTOR = 'DSH 的桥已经更新，重开这个 T3 对话就能用上新版。'
+export const UPGRADE_CONNECTOR = 'DSH 的桥已经更新，请用户重开这个对话来用上新版。如果仍提示旧版，请用户在 DSH 面板的「连接其他编程工具」里重新添加一次。'
 
 // ---------------------------------------------------------------------------
 // Contract
 // ---------------------------------------------------------------------------
 
 /** Every value `diagnostics.state` takes. */
-export const DIAGNOSTIC_STATES = ['unavailable', 'unknown', 'loaded', 'unpaired', 'read-only', 'ready', 'disconnected'] as const
+export const DIAGNOSTIC_STATES = ['unavailable', 'unknown', 'loaded', 'unpaired', 'read-only', 'ready', 'disconnected', 'incompatible'] as const
 export type DiagnosticState = (typeof DIAGNOSTIC_STATES)[number]
 
 /** One host capability, as the bridge reports it. */
@@ -64,7 +65,7 @@ export type Diagnostics = {
   capabilities?: Capability[]
 }
 
-export const MANUAL_PAIR = '需临时连接时，启动不带 --remembered 的 dsh-bridge.mjs；在 DSH 桥接面板启用连接，复制完整连接名，调用 bridge_pair 由本人确认。'
+export const MANUAL_PAIR = '需临时连接时，启动不带 --remembered 的 dsh-bridge.mjs；请用户在 DSH 桥接面板启用连接，复制完整连接名，再用它调用 bridge_pair，由本人确认。'
 
 /** The grant is still there: once DSH is open, or done starting, the link comes back by itself. */
 const COMES_BACK = '连不上 DSH，多半是没打开或还在启动。请用户打开 DSH Desktop，已记住的授权会自动接上，不用重新配对。DSH 已经开着的话，请在原会话的「桥接」里确认桥接没有停用。'
@@ -73,56 +74,63 @@ const PEERS_FULL = 'DSH 端的连接位已满，这个 T3 对话连不上。请�
 
 /** The `next` texts: one per cause, each a single recovery or usage step. */
 export const NEXT = {
+  incompatible: '当前 DeepSeek Harness 版本的接口已变化。为免影响 DSH，桥接器已安全暂停。请用户更新 Harness Bridge。',
   ready: '已连接且可发单：用 bridge_submit 发单，结果按原任务编号用 bridge_status 或 bridge_wait 查询。',
   sessionBusy: '会话忙：请等当前回合结束；已提交的任务按原任务号查状态，不要重发。',
-  sessionReview: '会话有待核实任务：请在 DSH 按原任务号核对并确认已停止，再解除会话暂停。不要重发。',
+  sessionWaitingApproval: '会话正等用户审批：DSH 桌面正在等用户在弹窗里批准或拒绝工具调用；已提交的任务按原任务号查状态，不要重发。',
+  sessionWaitingQuestion: '会话正等用户回答：DSH 桌面正在等用户在弹窗里回答问题；已提交的任务按原任务号查状态，不要重发。',
+  sessionWaitingOther: '会话正等用户确认：DSH 桌面有待用户确认的弹窗；已提交的任务按原任务号查状态，不要重发。',
+  sessionWaitingApprovalNoClient: '会话等待确认（当前无前端窗口）：DSH 桌面正在等用户在弹窗里批准或拒绝工具调用，请用户先打开 DSH 窗口；已提交的任务按原任务号查状态，不要重发。',
+  sessionWaitingQuestionNoClient: '会话等待确认（当前无前端窗口）：DSH 桌面正在等用户在弹窗里回答问题，请用户先打开 DSH 窗口；已提交的任务按原任务号查状态，不要重发。',
+  sessionWaitingOtherNoClient: '会话等待确认（当前无前端窗口）：DSH 桌面有待用户确认的弹窗，请用户先打开 DSH 窗口；已提交的任务按原任务号查状态，不要重发。',
+  sessionReview: '会话有待核实任务：请用户在 DSH 按原任务号核对，确认已停止后再解除暂停。不要重发。',
   mainBusyParallel: '主会话正忙，请等当前回合结束。已有任务按原任务号查，不要换 requestId 重发。独立的新任务可用 sessionId:"new" 另开工作会话。',
   mainReviewParallel: '主会话有旧任务待核实。请用户在 DSH 主会话点「桥接」，按原任务号核对，本人确认已停再解除暂停。原号用 bridge_list 查，不要换 requestId 重发。独立的新任务可用 sessionId:"new" 另开工作会话。',
-  sessionUnavailable: '已连接，但会话当前不能接收新任务：请在 DSH 桥接面板查看原因；已有任务按原任务号查询。',
+  sessionUnavailable: '已连接，但会话当前不能接收新任务：请用户在 DSH 桥接面板查看原因；已有任务按原任务号查询。',
   quotaUsedUp: '订阅额度用完了，现在发单会被拒：请用户等额度恢复，或在 DSH 换用其他订阅。已有任务按原任务号查询。',
   noSubscription: '还没接入订阅账号，现在发单会被拒：请用户到 DSH「设置 → 模型」添加。',
+  workRoutesRestricted: '当前工作线路过滤未放行任何订阅线路，请用户在 DSH 检查工作线路设置。放行后再发单。',
+  waitingForLines: '线路暂时都不可用，任务将排队等待线路恢复。已有任务按原任务号查询，不要重发。',
   regionUnavailable: '当前地区或网络不可用，现在发单会被拒：请用户检查网络或代理地区设置，或改用其他可用线路。已有任务按原任务号查询。',
-  permissionBypass: '会话当前是完全权限，不能收任务：请用户在 DSH 改为「只能查看」或「工作区内修改」。已有任务按原任务号查询。',
-  coldSession: '已授权的会话尚未打开：查旧任务直接用原任务号，发新任务时会按需打开会话。',
-  /** Said after any other advice while the owner has the official balance on. */
-  officialBalance: '官方余额开着：订阅满了或用不了时，任务会走官方余额，按量扣费。',
-  readyWithoutFlash: '已连接且有发送许可，但 Smart Flash 当前不可用，发单会被拒绝：先在 DSH 启用 Smart Flash，再查 bridge_health。',
+  permissionBypass: '会话当前是完全权限，不能收任务：请用户在 DSH 改为「仅可查看」或「工作区内修改」。已有任务按原任务号查询。',
+  coldSession: '已授权的会话尚未打开：可以直接发新任务，DSH 会先打开会话，核对模型和权限后再执行。查旧任务用原任务号。',
+  flashOutdated: FLASH_OUTDATED,
+  bridgeOutdated: BRIDGE_OUTDATED,
+  readyWithoutFlash: '已连接且有发送许可，但 Smart Flash 当前不可用，发单会被拒绝：请用户在 DSH 启用 Smart Flash，再查 bridge_health。',
   readOnly: '此连接只能查看：需要发单时先 bridge_disconnect，再由本人在 DSH 重新配对并勾选允许发送。',
-  readOnlyWithoutFlash: '此连接只能查看，Smart Flash 也不可用：如需发单，先在 DSH 启用 Smart Flash。',
-  loaded: 'Bridge 已在 DSH 载入：在要用的会话打开桥接面板启用连接，复制完整连接名后调用 bridge_pair。',
-  loadedWithoutFlash: 'Bridge 已载入，Smart Flash 当前不可用：只读诊断仍可用；要启用手工连接，先在 DSH 启用 Smart Flash。',
-  loadedLegacy: 'DSH 已载入 Smart Flash：在会话的桥接面板启用连接，复制完整连接名后调用 bridge_pair（看不到桥接面板时先在 DSH 启用 Harness Bridge）。',
-  flashOnly: '只确认了 Smart Flash：请在 DSH 确认已启用 Harness Bridge，再查 bridge_health。',
-  confirmCode: '配对等待本人确认：请用户在 DSH 桥接面板输入这六位码，要让 T3 发任务就同时勾选「允许 T3 发送和取消任务」，再确认；等用户回复后再调用一次 bridge_connection 查看结果，不要循环查询。',
+  readOnlyWithoutFlash: '此连接只能查看，Smart Flash 也不可用：如需发单，请用户先在 DSH 启用 Smart Flash。',
+  loaded: 'Bridge 已在 DSH 载入：请用户在要用的会话打开桥接面板启用连接，复制完整连接名，再用它调用 bridge_pair。',
+  loadedWithoutFlash: 'Bridge 已载入，Smart Flash 当前不可用：只读诊断仍可用；要启用手工连接，请用户先在 DSH 启用 Smart Flash。',
+  flashOnly: '只确认了 Smart Flash：请用户在 DSH 确认已启用 Harness Bridge，再查 bridge_health。',
+  confirmCode: '配对等待本人确认：请用户在 DSH 桥接面板输入这六位码，要让这个工具发任务就同时勾选「允许这个工具发送和取消任务」，再确认；等用户回复后再调用一次 bridge_connection 查看结果，不要循环查询。',
   pairRefused: '配对未获确认（被拒绝或超时）：如仍需连接，重新 bridge_pair，并请本人在 DSH 及时核对确认。',
-  noListener: '这个连接名当前没有会话在监听：在 DSH 会话的桥接面板重新启用连接，复制新的完整连接名后再 bridge_pair。',
+  noListener: '这个连接名当前没有会话在监听：请用户在 DSH 会话的桥接面板重新启用连接，复制新的完整连接名，再用它 bridge_pair。',
   hostFull: 'DSH 端的连接位已满，或另一个配对正在等本人确认：请用户在 DSH 的桥接面板处理掉那个配对请求，或断开不再使用的 T3 连接，再重新 bridge_pair。',
   handshake: '握手失败：确认 T3 连接器与 DSH 中的 Bridge 为同一版本后，重新 bridge_pair。',
-  unverifiedPeer: '对方未通过 DSH 实时 Bridge 校验：只使用日用 DSH 桥接面板显示的完整连接名重新 bridge_pair。',
-  pairClosed: '配对过程中连接被关闭：确认该会话仍打开且已启用桥接，再重新 bridge_pair。',
-  badAlias: '连接名无效：从 DSH 桥接面板复制完整连接名后重新 bridge_pair。',
-  pairFailed: '上次配对未完成：从 DSH 桥接面板复制完整连接名后重新 bridge_pair。',
+  unverifiedPeer: '对方未通过 DSH 实时 Bridge 校验：请用户从日用 DSH 的桥接面板复制完整连接名，只用它重新 bridge_pair。',
+  pairClosed: '配对过程中连接被关闭：请用户确认该会话仍打开且已启用桥接，再重新 bridge_pair。',
+  badAlias: '连接名无效：请用户从 DSH 桥接面板复制完整连接名，再用它重新 bridge_pair。',
+  pairFailed: '上次配对未完成：请用户从 DSH 桥接面板复制完整连接名，再用它重新 bridge_pair。',
   deviceKey: '本机与 DSH 记录的设备密钥不一致，旧授权不能沿用：请本人在 DSH 核对后重新 bridge_pair。',
   closedHere: '本端已断开连接：需要继续时用桥接面板上的完整连接名重新 bridge_pair，并由本人在 DSH 确认。',
   linkLost: '连接已断开：请本人在 DSH 重新配对；之后先按原任务编号查询，不要换 requestId 重发。',
   grantUnreachable: COMES_BACK + '已有任务按原编号查询，不要重发。',
-  rememberedRequired: '本机授权没有了（撤销过、停用过桥接，或还没记住过）：请用户在 DSH 原会话点「桥接」→「管理连接」→「记住这台电脑」，之后会自动接上。没有这个按钮就先按 bridge_pair 的说明配对一次。先按原任务编号查询，不要重发。',
+  rememberedRequired: '本机授权没有了（撤销过、停用过桥接或没记住过）：请用户在 DSH 原会话点「桥接」→「管理连接」→「记住这台电脑」，带 --profile 的在「桥接」里重新授权。没有按钮就先不带 --remembered 配对，完成一笔任务。先按原任务编号查询，不要重发。',
   rememberedReadOnly: '本机授权只能查看：需要发单时，请用户在原会话点「桥接」→「管理连接」→「改权限」，选「可发单」。',
   rememberedDetached: '这个对话主动断开过，本机授权还在：重开 T3 对话就会自动连上，不用重新配对。',
   rememberedHostFull: PEERS_FULL,
-  rememberedProbeFailed: '已记住的连接未通过健康检查：在 DSH 核对本机授权及两端版本后再查 bridge_health。',
+  rememberedProbeFailed: '已记住的连接未通过健康检查：请用户在 DSH 核对本机授权及两端版本，再查 bridge_health。',
   revokedByOwner: '授权已被本人在 DSH 撤回：如需继续，请本人重新配对；之后先按原任务编号查询，不要换 requestId 重发。',
   expired: '授权已到期：请本人在 DSH 重新配对；之后先按原任务编号查询，不要换 requestId 重发。',
   authLost: '授权已失效（被撤回或已到期）：请本人在 DSH 重新配对；之后先按原任务编号查询，不要换 requestId 重发。',
-  hostClosedLink: 'DSH 端已关闭这条连接（会话停用了桥接或已关闭）：在会话的桥接面板重新启用连接，用新的完整连接名重新 bridge_pair。',
+  hostClosedLink: 'DSH 端已关闭这条连接（会话停用了桥接或已关闭）：请用户在会话的桥接面板重新启用连接，再用新的完整连接名重新 bridge_pair。',
   hostExited: 'DSH Desktop 没在运行：请用户打开它，再查 bridge_health。记住过本机的会自动接上，不用重新配对。',
-  bridgeClosed: 'Harness Bridge 已在 DSH 停用：在 DSH 重新启用 Harness Bridge 后再查 bridge_health。',
-  flashClosed: 'Smart Flash 已在 DSH 停用，旧版 Bridge 随之停止：在 DSH 启用 Smart Flash 与 Harness Bridge 后再查 bridge_health。',
-  unreachable: '连接名对应的 DSH 会话不可达：打开 DSH Desktop 并在会话的桥接面板启用连接后，用新的完整连接名重新 bridge_pair。',
-  wrongPeer: '所连对象不是日用 DSH 的实时 Bridge：先 bridge_disconnect，再用日用 DSH 桥接面板的完整连接名重新配对。',
+  bridgeClosed: 'Harness Bridge 已在 DSH 停用：请用户在 DSH 重新启用 Harness Bridge，再查 bridge_health。',
+  unreachable: '连接名对应的 DSH 会话不可达：请用户打开 DSH Desktop 并在会话的桥接面板启用连接，再用新的完整连接名重新 bridge_pair。',
+  wrongPeer: '所连对象不是日用 DSH 的实时 Bridge：先 bridge_disconnect，再请用户从日用 DSH 的桥接面板复制完整连接名，用它重新配对。',
   hostNotReady: 'DSH 报告 Bridge 暂未就绪：稍后再查 bridge_health，期间不要发单。',
-  noRecord: '当前 DSH_HOME 下没有 Bridge 载入记录：打开 DSH Desktop 并启用 Harness Bridge 后再查 bridge_health。',
-  unconfirmed: '无法确认 Bridge 是否已在 DSH 载入：在 DSH Desktop 确认 Harness Bridge 已启用后再查 bridge_health。',
+  noRecord: '当前 DSH_HOME 下没有 Bridge 载入记录：请用户打开 DSH Desktop 并启用 Harness Bridge，再查 bridge_health。',
+  unconfirmed: '无法确认 Bridge 是否已在 DSH 载入：请用户在 DSH Desktop 确认 Harness Bridge 已启用，再查 bridge_health。',
   journalBusy: '任务记录暂时被占用：稍后按原任务号查询，不要重发任务。',
   probeTimeout: 'DSH 未按时回复健康查询：稍后再查 bridge_health；在途任务按原编号查询，不要重发。',
   probeBusy: '本连接的请求位已满（多为长等待占用）：先结束多余的 bridge_wait 或等进行中的请求返回，再查 bridge_health；不要重发任务。',
@@ -143,8 +151,8 @@ export const REMEMBERED_TIPS = {
 
 /** The bridge's own record (A01), relative to the DSH home. */
 export const BRIDGE_ACTIVATION = ['state', 'harness-bridge', 'activation.json'] as const
-/** Smart Flash 0.2.1's record, the only one an older install writes. */
-export const LEGACY_ACTIVATION = ['state', 'smart-flash-subscriptions', 'activation.json'] as const
+/** Smart Flash's own record. */
+export const FLASH_ACTIVATION = ['state', 'smart-flash-subscriptions', 'activation.json'] as const
 /** A record written longer than this before the current boot is from an earlier boot (clock slack). */
 export const BOOT_SLACK_MS = 10 * 60_000
 const MAX_RECORD_BYTES = 64 * 1024
@@ -164,11 +172,16 @@ function processAlive(pid: number): boolean | undefined {
   if (pid === process.pid) return false
   try {
     process.kill(pid, 0)
-    return true
   } catch (error) {
     // EPERM: a process holds the pid but cannot be checked (another user, elevated).
     return (error as { code?: unknown } | null)?.code === 'EPERM' ? undefined : false
   }
+  if (process.platform === 'linux') try {
+    // A crashed process answers until its parent collects it. Its state follows the name, which may hold spaces and brackets.
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    return !/^ [ZX]/.test(stat.slice(stat.lastIndexOf(')') + 1))
+  } catch { /* Nothing more to go by. */ }
+  return true
 }
 
 function readRecord(path: string): string | undefined {
@@ -199,11 +212,9 @@ export const defaultProbes: HostProbes = {
  * - `flash-only`: the only current record belongs to the independent Flash plugin.
  * Facts are present only for a live record (`loaded`, or `closed` for what it says).
  */
-export type HostStatus = 'loaded' | 'closed' | 'exited' | 'unverified' | 'unreadable' | 'absent' | 'flash-only'
+export type HostStatus = 'loaded' | 'closed' | 'incompatible' | 'exited' | 'unverified' | 'unreadable' | 'absent' | 'flash-only'
 export type HostEvidence = {
   status: HostStatus
-  /** `bridge`: A01's record. `legacy`: the activation file owned by Smart Flash. */
-  source?: 'bridge' | 'legacy'
   version?: string
   flashAvailable?: boolean
   capabilities?: Capability[]
@@ -292,74 +303,70 @@ function bridgeRecord(value: Fields, probes: HostProbes, home: string): HostEvid
   const phase = own(value, 'phase')
   const version = versionOf(own(value, 'bridgeVersion'))
   const flash = own(value, 'flashAvailable')
-  if (!validPid(pid) || !isTime(at) || (phase !== 'ready' && phase !== 'closed') || version === undefined || typeof flash !== 'boolean') {
-    return { status: 'unreadable', source: 'bridge' }
+  if (!validPid(pid) || !isTime(at) || (phase !== 'ready' && phase !== 'closed' && phase !== 'incompatible') || version === undefined || typeof flash !== 'boolean') {
+    return { status: 'unreadable' }
   }
   const live = liveness(pid, at, probes)
-  if (live !== 'alive') return { status: live, source: 'bridge' }
+  if (live !== 'alive') return { status: live }
+  if (phase === 'incompatible') {
+    const list = own(value, 'capabilities')
+    if (flash || !Array.isArray(list) || list.length || !parseMismatch(own(value, 'hostVersion'), own(value, 'missingCapabilities'))) {
+      return { status: 'unreadable' }
+    }
+    return { status: 'incompatible', version }
+  }
   if (phase === 'closed') {
     // Bridge's old capability snapshot has ended. Only a separate, live
     // record from this same Host can tell us whether Flash is still active.
-    const result: HostEvidence = { status: 'closed', source: 'bridge', version }
-    const flashRecord = load(join(home, ...LEGACY_ACTIVATION), probes)
-    if (flashRecord.kind === 'record' && own(flashRecord.value, 'pid') === pid) {
-      const current = legacyRecord(flashRecord.value, probes)
+    const result: HostEvidence = { status: 'closed', version }
+    const other = load(join(home, ...FLASH_ACTIVATION), probes)
+    if (other.kind === 'record' && own(other.value, 'pid') === pid) {
+      const current = flashRecord(other.value, probes)
       if (current.status === 'flash-only') result.flashAvailable = current.flashAvailable
     }
     return result
   }
   const capabilities = capabilitiesOf(own(value, 'capabilities'))
-  return { status: 'loaded', source: 'bridge', version, flashAvailable: flash, ...(capabilities === undefined ? {} : { capabilities }) }
+  return { status: 'loaded', version, flashAvailable: flash, ...(capabilities === undefined ? {} : { capabilities }) }
 }
 
-const LEGACY_LIVE = new Set(['ready', 'panel', 'request'])
+const FLASH_LIVE = new Set(['ready', 'panel', 'request'])
 
-/** Smart Flash 0.2.1: `{version, pid, at, mode:'subscription', phase, registered, panel, admitted}`. */
-function legacyRecord(value: Fields, probes: HostProbes): HostEvidence {
+/** Smart Flash: `{version, pid, at, mode:'subscription', phase, registered, panel, admitted}`. It runs without the bridge too. */
+function flashRecord(value: Fields, probes: HostProbes): HostEvidence {
   const pid = own(value, 'pid')
   const phase = own(value, 'phase')
   const at = own(value, 'at')
-  if (own(value, 'mode') !== 'subscription' || !validPid(pid) || typeof phase !== 'string' || (phase !== 'closed' && !LEGACY_LIVE.has(phase))) {
-    return { status: 'unreadable', source: 'legacy' }
+  if (own(value, 'mode') !== 'subscription' || !validPid(pid) || typeof phase !== 'string' || (phase !== 'closed' && !FLASH_LIVE.has(phase))) {
+    return { status: 'unreadable' }
   }
   const live = liveness(pid, isTime(at) ? at : undefined, probes)
-  if (live !== 'alive') return { status: live, source: 'legacy' }
-  // Since 0.2.2 Flash can run without Bridge. Only the old bundled versions
-  // are a fallback for an absent Bridge record, including after rollback.
-  const version = versionOf(own(value, 'version'))
-  if (version !== '0.2.0' && version !== '0.2.1') {
-    return { status: 'flash-only', source: 'legacy', flashAvailable: phase !== 'closed' }
-  }
-  // Its version is Smart Flash's own, not the bridge's: it is not reported as `version`.
-  return phase === 'closed'
-    ? { status: 'closed', source: 'legacy', flashAvailable: false }
-    : { status: 'loaded', source: 'legacy', flashAvailable: true }
+  if (live !== 'alive') return { status: live }
+  return { status: 'flash-only', flashAvailable: phase !== 'closed' }
 }
 
-function evaluate(path: string, source: 'bridge' | 'legacy', read: (value: Fields, probes: HostProbes) => HostEvidence, probes: HostProbes): HostEvidence {
+function evaluate(path: string, read: (value: Fields, probes: HostProbes) => HostEvidence, probes: HostProbes): HostEvidence {
   const loaded = load(path, probes)
-  if (loaded.kind === 'absent') return { status: 'absent', source }
-  if (loaded.kind === 'invalid') return { status: 'unreadable', source }
+  if (loaded.kind === 'absent') return { status: 'absent' }
+  if (loaded.kind === 'invalid') return { status: 'unreadable' }
   return read(loaded.value, probes)
 }
 
 /**
  * The host as its activation records describe it. A01's record decides when its
- * process is alive (`loaded` or `closed`); otherwise a live 0.2.1 Smart Flash
- * record does, which covers an install rolled back to 0.2.1 that still has an
- * old A01 record. Failing both, the least conclusive finding is reported.
+ * process is alive (`loaded` or `closed`); otherwise a live Smart Flash record
+ * gives `flash-only`. Failing both, the least conclusive finding is reported.
  * @param home - the DSH home.
  * @param probes - process and file probes.
  */
 export function hostEvidence(home: string, probes: HostProbes = defaultProbes): HostEvidence {
   try {
-    const bridge = evaluate(join(home, ...BRIDGE_ACTIVATION), 'bridge', value => bridgeRecord(value, probes, home), probes)
-    if (bridge.status === 'loaded' || bridge.status === 'closed') return bridge
-    const legacy = evaluate(join(home, ...LEGACY_ACTIVATION), 'legacy', legacyRecord, probes)
-    if (legacy.status === 'loaded' || legacy.status === 'closed' || legacy.status === 'flash-only') return legacy
+    const bridge = evaluate(join(home, ...BRIDGE_ACTIVATION), value => bridgeRecord(value, probes, home), probes)
+    if (bridge.status === 'loaded' || bridge.status === 'closed' || bridge.status === 'incompatible') return bridge
+    const flash = evaluate(join(home, ...FLASH_ACTIVATION), flashRecord, probes)
+    if (flash.status === 'flash-only') return flash
     for (const status of ['unverified', 'unreadable', 'exited'] as const) {
-      if (bridge.status === status) return bridge
-      if (legacy.status === status) return legacy
+      if (bridge.status === status || flash.status === status) return { status }
     }
     return { status: 'absent' }
   } catch {
@@ -381,7 +388,7 @@ export type RouterHealth =
  */
 export function routerHealth(home: string, probes: HostProbes = defaultProbes): RouterHealth {
   try {
-    const text = probes.read(join(home, ...LEGACY_ACTIVATION))
+    const text = probes.read(join(home, ...FLASH_ACTIVATION))
     if (text === undefined) return { host: 'not-confirmed' }
     const record = JSON.parse(text)
     if (record.mode !== 'subscription' || !Number.isSafeInteger(record.pid) || record.pid <= 0 || record.phase === 'closed') return { host: 'inactive' }
@@ -486,7 +493,7 @@ function peerFacts(reply: Fields): Facts {
 /** When the host itself is down, starting it again comes before anything else. */
 function hostDown(host: HostEvidence): string | undefined {
   if (host.status === 'exited') return NEXT.hostExited
-  if (host.status === 'closed') return host.source === 'legacy' ? NEXT.flashClosed : NEXT.bridgeClosed
+  if (host.status === 'closed') return NEXT.bridgeClosed
   return undefined
 }
 
@@ -494,13 +501,19 @@ function hostDown(host: HostEvidence): string | undefined {
  * A remembered connection may queue independent work even when all slots are busy.
  * Older plugins omit parallel, and disabled hosts report no effective capacity.
  */
-function supportsNewWork(parallel: unknown): boolean {
+export function supportsNewWork(parallel: unknown): boolean {
   if (!isFields(parallel) || own(parallel, 'enabled') !== true) return false
   // Some older hosts only said whether the feature was enabled and the cap.
   // This advice describes queueing on a different session, not free slots.
   const max = own(parallel, 'max'), queued = own(parallel, 'queued')
   return typeof max === 'number' && Number.isSafeInteger(max) && max > 0 && max <= PARALLEL_MAX
     && (queued === undefined || (typeof queued === 'number' && Number.isSafeInteger(queued) && queued >= 0 && queued < WORKER_QUEUE))
+}
+
+export type WaitingForUserKind = 'approval' | 'question' | 'other'
+
+function waitingForUserOf(value: unknown): WaitingForUserKind | undefined {
+  return value === 'approval' || value === 'question' || value === 'other' ? value : undefined
 }
 
 function workerReviewCount(parallel: unknown): number {
@@ -510,23 +523,11 @@ function workerReviewCount(parallel: unknown): number {
 }
 
 function fromReply(reply: unknown, facts: Facts, rememberedMode: boolean, connectorVersion: string): Diagnostics {
-  const told = usable(reply, facts, rememberedMode, connectorVersion)
-  if (told.state !== 'ready' || !isFields(reply) || own(reply, 'officialBalance') !== true
-    || own(reply, 'officialBalanceServesT3') === false) return told
-  // Keep any version-mismatch reminder at the very end so callers (e.g. doctor.mjs) can strip it cleanly.
-  const hint = versionHint(told.version, connectorVersion)
-  const next = hint && told.next.endsWith(hint)
-    ? `${told.next.slice(0, -hint.length)}${NEXT.officialBalance}${hint}`
-    : `${told.next}${NEXT.officialBalance}`
-  return { ...told, next }
-}
-
-function usable(reply: unknown, facts: Facts, rememberedMode: boolean, connectorVersion: string): Diagnostics {
   // Never a simulation, another mode or an independent target: no fallback is offered.
   if (!isFields(reply) || own(reply, 'simulation') !== false || own(reply, 'mode') !== 'subscription' || own(reply, 'target') !== 'desktop') {
     return make('unavailable', rememberedMode ? NEXT.rememberedProbeFailed : NEXT.wrongPeer)
   }
-  const merged = { ...facts, ...peerFacts(reply) }
+  const merged: Facts = { ...facts, ...peerFacts(reply) }
   if (own(reply, 'ready') !== true) return make('unknown', NEXT.hostNotReady, merged, connectorVersion)
   if (own(reply, 'write') !== true) return make('read-only', merged.flashAvailable === false ? NEXT.readOnlyWithoutFlash
     : rememberedMode ? NEXT.rememberedReadOnly : NEXT.readOnly, merged, connectorVersion)
@@ -535,6 +536,8 @@ function usable(reply: unknown, facts: Facts, rememberedMode: boolean, connector
   if (merged.flashAvailable === false) return make('ready', NEXT.readyWithoutFlash, merged, connectorVersion)
   const parallel = own(reply, 'parallel')
   const review = rememberedMode ? workerReviewCount(parallel) : 0
+  // The connector sends such a plugin nothing, whatever its session is at, and not to a new work session either.
+  if (!quotaOnly(reply)) return make('ready', NEXT.bridgeOutdated + (review > 0 ? `另有 ${review} 个工作会话待核实，接着问旧会话前先请用户核实。` : ''), merged)
   if (own(reply, 'canSendNow') === false) {
     const session = own(reply, 'sessionState')
     // Only the main session is paused: independent work may still go to a new work session.
@@ -543,23 +546,56 @@ function usable(reply: unknown, facts: Facts, rememberedMode: boolean, connector
       const next = review > 0
         ? (side
           ? `主会话和 ${review} 个工作会话待核实：请用户在 DSH 主会话点「桥接」，按原任务号核对并本人确认已停再解除，不要换 requestId 重发。独立新任务可用 sessionId:"new" 另开，接着问旧会话前先核实。`
-          : `主会话和 ${review} 个工作会话待核实：请在 DSH 按原任务号核对并本人确认已停止，再解除会话暂停，不要重发。`)
+          : `主会话和 ${review} 个工作会话待核实：请用户在 DSH 按原任务号核对，确认已停止后再解除暂停，不要重发。`)
         : (side ? NEXT.mainReviewParallel : NEXT.sessionReview)
       return make('ready', next, merged, connectorVersion)
     }
     const suffix = review > 0 ? `另有 ${review} 个工作会话待核实，接着问旧会话前先请用户核实。` : ''
-    if (session === 'busy' && side) {
-      return make('ready', review > 0
-        ? `主会话正忙，请等当前回合结束；另有 ${review} 个工作会话待核实，接着问旧会话前先请用户核实，不要换 requestId 重发。新任务可用 sessionId:"new" 另开。`
-        : NEXT.mainBusyParallel, merged, connectorVersion)
+    if (session === 'busy') {
+      const waiting = waitingForUserOf(own(reply, 'waitingForUser'))
+      const noClient = waiting !== undefined && own(reply, 'waitingNoClient') === true
+      if (side) {
+        if (waiting !== undefined) {
+          const lead = noClient
+            ? (waiting === 'approval' ? '主会话等待确认（当前无前端窗口）：DSH 桌面正在等用户在弹窗里批准或拒绝工具调用，请用户先打开 DSH 窗口'
+              : waiting === 'question' ? '主会话等待确认（当前无前端窗口）：DSH 桌面正在等用户在弹窗里回答问题，请用户先打开 DSH 窗口'
+              : '主会话等待确认（当前无前端窗口）：DSH 桌面有待用户确认的弹窗，请用户先打开 DSH 窗口')
+            : (waiting === 'approval' ? '主会话正等用户审批：DSH 桌面正在等用户在弹窗里批准或拒绝工具调用'
+              : waiting === 'question' ? '主会话正等用户回答：DSH 桌面正在等用户在弹窗里回答问题'
+              : '主会话正等用户确认：DSH 桌面有待用户确认的弹窗')
+          return make('ready', review > 0
+            ? `${lead}；另有 ${review} 个工作会话待核实，接着问旧会话前先请用户核实，不要换 requestId 重发。新任务可用 sessionId:"new" 另开。`
+            : `${lead}。已有任务按原任务号查，不要换 requestId 重发。独立的新任务可用 sessionId:"new" 另开工作会话。`, merged, connectorVersion)
+        }
+        return make('ready', review > 0
+          ? `主会话正忙，请等当前回合结束；另有 ${review} 个工作会话待核实，接着问旧会话前先请用户核实，不要换 requestId 重发。新任务可用 sessionId:"new" 另开。`
+          : NEXT.mainBusyParallel, merged, connectorVersion)
+      }
+      const base = noClient
+        ? (waiting === 'approval' ? NEXT.sessionWaitingApprovalNoClient
+          : waiting === 'question' ? NEXT.sessionWaitingQuestionNoClient
+          : NEXT.sessionWaitingOtherNoClient)
+        : (waiting === 'approval' ? NEXT.sessionWaitingApproval
+          : waiting === 'question' ? NEXT.sessionWaitingQuestion
+          : waiting === 'other' ? NEXT.sessionWaitingOther
+          : NEXT.sessionBusy)
+      return make('ready', `${base}${suffix}`, merged, connectorVersion)
     }
-    const base = session === 'busy' ? NEXT.sessionBusy
-      : session === 'subscription-exhausted' ? NEXT.quotaUsedUp
+    const base = session === 'subscription-exhausted' ? NEXT.quotaUsedUp
+      : session === 'work-routes-restricted' ? NEXT.workRoutesRestricted
+      : session === 'smart-flash-outdated' ? NEXT.flashOutdated
       : session === 'subscription-not-configured' ? NEXT.noSubscription
       : session === 'region-unavailable' ? NEXT.regionUnavailable
       : session === 'permission-bypass' ? NEXT.permissionBypass
       : rememberedMode && session === 'session-not-live' ? NEXT.coldSession : NEXT.sessionUnavailable
     return make('ready', `${base}${suffix}`, merged, connectorVersion)
+  }
+  if (own(reply, 'availableLines') === 0) {
+    const suffix = review > 0 ? `另有 ${review} 个工作会话待核实，接着问旧会话前先请用户核实。` : ''
+    return make('ready', NEXT.waitingForLines + suffix, merged, connectorVersion)
+  }
+  if (rememberedMode && own(reply, 'sessionState') === 'session-not-live') {
+    return make('ready', NEXT.coldSession + (review > 0 ? `另有 ${review} 个工作会话待核实，接着问旧会话前先请用户核实。` : ''), merged, connectorVersion)
   }
   return make('ready', review > 0
     ? `已连接且可发单：新任务照常可以派，用 bridge_submit 发单；另有 ${review} 个工作会话待核实，接着问旧会话前先请用户在 DSH 核实，不要重发。`
@@ -673,6 +709,7 @@ function pairingNext(error: string): string {
  *   and anything else `unknown`.
  */
 export function diagnose({ host, client, probe, rememberedMode = false, connectorVersion = CONNECTOR_VERSION }: DiagnoseInput): Diagnostics {
+  if (host.status === 'incompatible') return make('incompatible', NEXT.incompatible, { version: host.version })
   const facts = hostFacts(host)
   const out = (state: DiagnosticState, next: string) => make(state, next, facts, connectorVersion)
   if (probe !== undefined) return probe.ok ? fromReply(probe.reply, facts, rememberedMode, connectorVersion)
@@ -697,8 +734,7 @@ export function diagnose({ host, client, probe, rememberedMode = false, connecto
     if (error === 'E_LINK_UNAVAILABLE' && host.status !== 'loaded') return out('unavailable', NEXT.unreachable)
     return out('unpaired', pairNext(pairingNext(error)))
   }
-  if (host.status === 'loaded') return out('loaded', pairNext(rememberedMode ? NEXT.rememberedRequired
-    : host.source === 'legacy' ? NEXT.loadedLegacy : NEXT.loaded))
+  if (host.status === 'loaded') return out('loaded', pairNext(rememberedMode ? NEXT.rememberedRequired : NEXT.loaded))
   return out('unknown', host.status === 'absent' ? NEXT.noRecord : NEXT.unconfirmed)
 }
 
@@ -774,6 +810,8 @@ function parallelView(value: unknown) {
   return { enabled: own(value, 'enabled') === true,
     // An unknown occupancy cannot make every slot look free.
     max: running === undefined ? 0 : count('max') ?? 0,
+    // Older hosts report the queue capability without reporting slot occupancy.
+    ...(own(value, 'running') === undefined && supportsNewWork(value) ? { canOpenNew: true } : {}),
     running: running ?? 0, queued: count('queued', WORKER_QUEUE) ?? 0,
     ...(consistent && waiting ? { waiting } : {}),
     ...(consistent && stopping ? { stopping } : {}),
@@ -793,27 +831,20 @@ export class HealthProbeError extends Error {
 }
 
 /**
- * The `bridge_health` handler of the desktop connector. Each call sends exactly
- * one `{kind:'health'}` through `client`, which answers from its own state
- * while it holds no link, then reads the activation records. The reply is the
+ * Read the activation record before either probe can reconnect a remembered
+ * device. An incompatible host cannot answer. Otherwise pass connection
+ * through unchanged and send one health request per health call. The reply is the
  * old one (`client`'s answer and `router`) plus `diagnostics`. A probe exception
  * is still a tool error, with the original cause and a redacted diagnosis.
  * @param client - DesktopClient('subscription'), or a wrapper that passes `health` through unchanged.
  * @param options - home and probes.
  */
-export function createDesktopHealth(client: HealthClient, options: HealthOptions = {}): () => Promise<Record<string, unknown>> {
+export function createDesktopHealth(client: HealthClient, options: HealthOptions = {}) {
   const probes = options.probes ?? defaultProbes
   const homeOf = options.home ?? defaultDshHome
   const rememberedMode = options.rememberedMode ?? false
   const connectorVersion = options.connectorVersion ?? CONNECTOR_VERSION
-  return async function health() {
-    let reply: unknown
-    let failure: { cause: unknown } | undefined
-    try {
-      reply = await client.handle({ kind: 'health' })
-    } catch (cause) {
-      failure = { cause }
-    }
+  return async function health(kind: 'health' | 'connection' = 'health'): Promise<Record<string, unknown>> {
     let home: string | undefined
     try {
       home = homeOf()
@@ -821,6 +852,18 @@ export function createDesktopHealth(client: HealthClient, options: HealthOptions
       home = undefined
     }
     const host = home === undefined ? { status: 'unreadable' as const } : hostEvidence(home, probes)
+    if (host.status === 'incompatible') {
+      return { target: 'desktop', mode: 'subscription', simulation: false, paired: false, pending: false,
+        ready: false, write: false, allowSend: false, canSendNow: false, diagnostics: diagnose({ host }) }
+    }
+    if (kind === 'connection') return client.handle({ kind }) as Promise<Record<string, unknown>>
+    let reply: unknown
+    let failure: { cause: unknown } | undefined
+    try {
+      reply = await client.handle({ kind: 'health' })
+    } catch (cause) {
+      failure = { cause }
+    }
     if (failure !== undefined) {
       const diagnostics = diagnose({ host, probe: failureOf(failure.cause), rememberedMode, connectorVersion })
       throw new HealthProbeError(diagnostics, failure.cause)
@@ -830,8 +873,14 @@ export function createDesktopHealth(client: HealthClient, options: HealthOptions
     const diagnostics = diagnose(state === undefined ? { host, rememberedMode, connectorVersion, probe: { ok: true, reply } }
       : { host, rememberedMode, connectorVersion, client: clientView(state) })
     // diagnostics.capabilities is the validated copy (diagnostics.ts reads it first); do not send the list twice.
-    const fields: Fields = isFields(reply) ? reply : {}
-    const { capabilities: _raw, parallel, sessionBusy, ...rest } = fields
+    // An older plugin says what its session could take; the connector sends it nothing.
+    const refused = isFields(reply) && diagnostics.state === 'ready' && !quotaOnly(reply)
+    const fields: Fields = !isFields(reply) ? {} : !refused ? reply
+      : { ...reply, canSendNow: false, ...(own(reply, 'flashAvailable') === false ? {} : { sessionState: 'bridge-outdated' }) }
+    const { capabilities: _raw, parallel, sessionBusy, waitingForUser: rawWaiting, waitingNoClient: rawNoClient, ...rest } = fields
+    const waitingForUser = state === undefined && (diagnostics.state === 'ready' || diagnostics.state === 'read-only')
+      ? waitingForUserOf(rawWaiting) : undefined
+    const waitingNoClient = waitingForUser !== undefined && rawNoClient === true ? true : undefined
     // The optional activity flag describes a paired session with a review hold.
     const showBusy = diagnostics.state === 'ready' && Object.hasOwn(fields, 'sessionBusy') && typeof sessionBusy === 'boolean'
       && own(fields, 'paired') === true && own(fields, 'pending') !== true
@@ -839,6 +888,8 @@ export function createDesktopHealth(client: HealthClient, options: HealthOptions
       && own(fields, 'sessionState') === 'review-required' && own(fields, 'canSendNow') === false
     return { ...(diagnostics.capabilities === undefined && _raw !== undefined ? { capabilities: _raw } : {}), ...rest,
       ...(showBusy ? { sessionBusy } : {}),
-      ...(state === undefined ? { parallel: parallelView(parallel) } : {}), router, diagnostics }
+      ...(waitingForUser === undefined ? {} : { waitingForUser }),
+      ...(waitingNoClient ? { waitingNoClient } : {}),
+      ...(state === undefined ? { parallel: refused ? { ...parallelView(parallel), canOpenNew: false } : parallelView(parallel) } : {}), router, diagnostics }
   }
 }

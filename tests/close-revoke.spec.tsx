@@ -3,13 +3,13 @@ import { act } from 'react'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import {
   T0, buttonNamed, enabledLiveView, liveView, mountRealDock, openManage, press, settleMicrotasks, textOf,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 afterEach(() => { vi.useRealTimers() })
 
 it.each([
   ['撤销记住本机', '确认撤销', 'forgetDevice'],
-  ['停用桥接', '确认停用', 'disable'],
+  ['停用并撤销全部授权', '确认停用', 'disable'],
 ])('「%s」等待回执时关闭面板，成功后入口不再显示已记住本机，旧刷新不覆盖、操作不重发', async (name, confirm, kind) => {
   vi.useFakeTimers()
   const sessionId = 'close-revoke-080'

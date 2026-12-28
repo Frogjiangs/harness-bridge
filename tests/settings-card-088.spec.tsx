@@ -13,7 +13,7 @@ import type { BridgeView, PanelAction } from '../src/client/BridgePanel.tsx'
 import {
   T0, buttonNamed, enabledLiveView, mountRealDock, press, settleMicrotasks, textOf,
   type RemoteResponder,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 type Reply = Awaited<ReturnType<RemoteResponder>>
 

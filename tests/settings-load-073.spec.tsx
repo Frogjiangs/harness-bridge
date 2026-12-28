@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { expect, it } from 'vitest'
 import type { ParallelView } from '../src/client/remote.ts'
-import { enabledLiveView, mountRealDock, textOf } from './r6/first-run/harness.tsx'
+import { enabledLiveView, mountRealDock, textOf } from './suites/first-run/harness.tsx'
 
 async function settingsLoad(parallel: ParallelView & { waiting?: number }) {
   const view = enabledLiveView({ connected: true, remembered: true, allowSend: true, parallel })

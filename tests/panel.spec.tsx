@@ -107,7 +107,7 @@ describe('默认与空白状态', () => {
     expect(text).toContain('未连接')
     expect(text).not.toContain('还没有任务')
     expect(host.querySelector('.hb-jobs-section')).toBeNull()
-    expect(text).toContain('方便你在 T3 里认出它')
+    expect(text).toContain('方便在 T3、Cursor 等工具里认出它')
     expect(hasButton(host, '确认配对')).toBe(false)
     expect(buttonNamed(host, '启用桥接').disabled).toBe(true)
     expect([...host.querySelectorAll('label')].map(l => l.textContent)).toEqual(['会话别名'])
@@ -185,7 +185,7 @@ describe('启用、停用与断开', () => {
     await openManage(host)
     await press(buttonNamed(host, '断开连接'))
     expect(send).toHaveBeenLastCalledWith({ kind: 'disconnect' })
-    expect(textOf(host)).toContain('已断开 T3 连接。')
+    expect(textOf(host)).toContain('已断开连接。')
     // The region closes after the action, so nothing shifts under a second click.
     expect(hasButton(host, '停用桥接')).toBe(false)
 
@@ -205,7 +205,7 @@ describe('启用、停用与断开', () => {
     await press(buttonNamed(host, '断开连接'))
     render(enabled({ connected: false }))
     await pending.resolve()
-    expect(textOf(host)).toContain('已断开 T3 连接。')
+    expect(textOf(host)).toContain('已断开连接。')
     expect(textOf(host)).not.toContain('结果未确认')
   })
 
@@ -231,7 +231,7 @@ describe('配对校验', () => {
     const { host, send } = mount(enabled({ pending }))
     expect(textOf(host)).not.toContain('482913')
     const confirm = () => buttonNamed(host, '确认配对')
-    const code = fieldLabelled(host, 'T3 显示的校验码')
+    const code = fieldLabelled(host, '工具显示的校验码')
     expect(confirm().disabled).toBe(true)
 
     typeInto(code, '4829')
@@ -244,18 +244,18 @@ describe('配对校验', () => {
     expect(textOf(host)).toContain('校验码一致')
     expect(confirm().disabled).toBe(false)
 
-    expect(fieldLabelled(host, '允许 T3 发送和取消任务').checked).toBe(false)
+    expect(fieldLabelled(host, '允许这个工具发送和取消任务').checked).toBe(false)
     await press(confirm())
     expect(send).toHaveBeenCalledWith({ kind: 'pair', id: 'mock-req-1', accept: true, allowSend: false })
   })
 
   it('发送任务需手动勾选；全角数字也能核对', async () => {
     const { host, send } = mount(enabled({ pending }), async () => enabled({ connected: true, allowSend: true }))
-    typeInto(fieldLabelled(host, 'T3 显示的校验码'), '４８２９１３')
-    await press(fieldLabelled(host, '允许 T3 发送和取消任务'))
+    typeInto(fieldLabelled(host, '工具显示的校验码'), '４８２９１３')
+    await press(fieldLabelled(host, '允许这个工具发送和取消任务'))
     await press(buttonNamed(host, '确认配对'))
     expect(send).toHaveBeenCalledWith({ kind: 'pair', id: 'mock-req-1', accept: true, allowSend: true })
-    expect(textOf(host)).toContain('已确认配对：T3 可以查看和取消任务')
+    expect(textOf(host)).toContain('已确认配对：这个工具可以查看和取消任务')
   })
 
   it.each([
@@ -263,7 +263,7 @@ describe('配对校验', () => {
     enabled({ connected: true, allowSend: true }),
   ])('配对请求消失仍须确认实际连接和权限', async reply => {
     const { host, render } = mount(enabled({ pending }), async () => reply)
-    typeInto(fieldLabelled(host, 'T3 显示的校验码'), '482913')
+    typeInto(fieldLabelled(host, '工具显示的校验码'), '482913')
     await press(buttonNamed(host, '确认配对'))
     expect(textOf(host)).toContain('确认配对：结果未确认，请刷新核对。')
     render(enabled({ connected: true }))
@@ -272,11 +272,11 @@ describe('配对校验', () => {
 
   it('请求被替换后重置，不替旧请求代签', () => {
     const { host, send, render } = mount(enabled({ pending }))
-    typeInto(fieldLabelled(host, 'T3 显示的校验码'), '482913')
+    typeInto(fieldLabelled(host, '工具显示的校验码'), '482913')
     expect(buttonNamed(host, '确认配对').disabled).toBe(false)
 
     render(enabled({ pending: { id: 'mock-req-2', code: '771204' } }))
-    const code = fieldLabelled(host, 'T3 显示的校验码')
+    const code = fieldLabelled(host, '工具显示的校验码')
     expect(code.value).toBe('')
     expect(buttonNamed(host, '确认配对').disabled).toBe(true)
     typeInto(code, '482913')
@@ -286,7 +286,7 @@ describe('配对校验', () => {
 
   it('拒绝随时可用；忙碌、不可用或已停用时不能确认', async () => {
     const { host, send, render } = mount(enabled({ pending, busy: true }), async () => enabled())
-    typeInto(fieldLabelled(host, 'T3 显示的校验码'), '482913')
+    typeInto(fieldLabelled(host, '工具显示的校验码'), '482913')
     expect(textOf(host)).toContain('会话忙碌')
     expect(buttonNamed(host, '确认配对').disabled).toBe(true)
     render(enabled({ pending, available: false, reason: '模拟原因：模型不是 smart-flash' }))
@@ -310,12 +310,12 @@ describe('配对校验', () => {
     const { host, render } = mount(enabled({ pending }), async () => {
       throw new Error('模拟失败')
     })
-    typeInto(fieldLabelled(host, 'T3 显示的校验码'), '482913')
+    typeInto(fieldLabelled(host, '工具显示的校验码'), '482913')
     await press(buttonNamed(host, '刷新状态'))
     expect(textOf(host)).toContain('刷新失败：模拟失败')
 
     render(enabled({ sessionId: 'mock-session-b', pending }))
-    expect(fieldLabelled(host, 'T3 显示的校验码').value).toBe('')
+    expect(fieldLabelled(host, '工具显示的校验码').value).toBe('')
     expect(textOf(host)).not.toContain('刷新失败')
     expect(buttonNamed(host, '确认配对').disabled).toBe(true)
   })
@@ -323,7 +323,7 @@ describe('配对校验', () => {
   it('格式异常的校验码只能拒绝', () => {
     const { host } = mount(enabled({ pending: { id: 'mock-req-3', code: '1' } }))
     expect(textOf(host)).toContain('校验码格式异常')
-    expect(fieldLabelled(host, 'T3 显示的校验码').disabled).toBe(true)
+    expect(fieldLabelled(host, '工具显示的校验码').disabled).toBe(true)
     expect(buttonNamed(host, '确认配对').disabled).toBe(true)
     expect(buttonNamed(host, '拒绝').disabled).toBe(false)
   })
@@ -332,7 +332,7 @@ describe('配对校验', () => {
 describe('任务与取消', () => {
   it('空列表说明仅查状态的连接不能提交任务', () => {
     const { host } = mount(enabled({ connected: true }))
-    expect(textOf(host)).toContain('还没有任务。当前连接只能查看，T3 不能发单。')
+    expect(textOf(host)).toContain('还没有任务。当前连接只能查看，这个工具不能发单。')
     expect(textOf(host)).toContain('只能查看')
   })
 
@@ -443,8 +443,8 @@ describe('状态横幅与只读信息', () => {
 
   it('已启用但未连接时使用主控返回的完整连接名配对，剪贴板不可用时可选中复制', async () => {
     const { host } = mount(enabled())
-    expect(textOf(host)).toContain('点「复制连接名」，粘到 T3 里')
-    expect(textOf(host)).toContain('T3 给出的 6 位数字')
+    expect(textOf(host)).toContain('点「复制连接名」，粘到 T3、Cursor 等工具的对话里，说“连上这个 DSH 会话”')
+    expect(textOf(host)).toContain('工具会给出 6 位数字，由你本人在这里输入')
     await press(buttonNamed(host, '复制连接名'))
     expect(window.getSelection()?.toString()).toBe(LINK)
     expect(textOf(host)).toContain('请按 Ctrl+C 复制')

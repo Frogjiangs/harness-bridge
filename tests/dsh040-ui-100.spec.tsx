@@ -14,8 +14,8 @@ import { act, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
-  T0, enabledLiveView, loadClientEntry, loadMergedClientCss, mountRealDock, settleMicrotasks,
-} from './r6/first-run/harness.tsx'
+  T0, enabledLiveView, loadClientEntry, loadMergedClientCss, mountRealDock, press, settleMicrotasks,
+} from './suites/first-run/harness.tsx'
 
 /** DSH 0.4.0 `dsh-client-ui-primitives` & `dsh-client-shortcuts` 用于判定模态层的精确选择器。 */
 const DSH_040_MODAL_SELECTOR = '[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]'
@@ -213,5 +213,100 @@ describe('DSH 0.4.0 前端 M2 · 弹窗动态 role/aria-modal 与 Esc 防冒泡�
     expect(dlg.getAttribute('role')).toBeNull()
     expect(dlg.getAttribute('aria-modal')).toBeNull()
     expect(document.querySelectorAll(DSH_040_MODAL_SELECTOR)).toHaveLength(0)
+  })
+})
+
+describe('v0.5.20 面板手动刷新透传 refresh: true（真实 SessionDock + 无 route 命名授权场景）', () => {
+  it('无 route 仅含命名工具能力时，点击刷新透传 { kind: "read", refresh: true } 且不被在途普通轮询吞掉', async () => {
+    const sid = 'dsh040-refresh-130'
+    const base = {
+      ...enabledLiveView({ sessionId: sid, connected: true, allowSend: true }),
+      route: undefined,
+      canEnrollProfile: true,
+      rememberedProfiles: [{
+        profile: 'hermes',
+        version: 'ver1_23456789012345678',
+        sessionId: sid,
+        write: true,
+      }],
+    }
+    const recovered = {
+      ...base,
+      jobs: [{
+        id: 'job-recovered-130',
+        state: 'uncertain',
+        updatedAt: T0,
+        needsReview: true,
+      }],
+    }
+    let resolveSlowPoll: ((value: { ok: true; value: typeof base }) => void) | undefined
+    let plainReads = 0
+    const dock = await mountRealDock({
+      sessionId: sid,
+      async respond(_sessionId, action) {
+        if (action.kind === 'read' && action.refresh === true) return { ok: true, value: recovered }
+        if (action.kind === 'read') {
+          plainReads += 1
+          if (plainReads === 2) {
+            return await new Promise<{ ok: true; value: typeof base }>(resolve => { resolveSlowPoll = resolve })
+          }
+          return { ok: true, value: base }
+        }
+        return { ok: true, value: base }
+      },
+    })
+    onTestFinished(() => dock.dispose())
+
+    await dock.openModal()
+    expect(dock.calls.map(c => c.action)).toEqual([{ kind: 'read' }])
+
+    // 触发一次普通轮询并让它停在在途状态
+    await act(async () => {
+      vi.advanceTimersByTime(2_500)
+      await settleMicrotasks()
+    })
+    expect(plainReads).toBe(2)
+    expect(resolveSlowPoll).toBeTypeOf('function')
+
+    // 在途普通轮询尚未返回时，点击面板 ↻ 手动刷新，必须取消旧轮询并发送 { kind: 'read', refresh: true }
+    const refreshBtn = dock.dialog().querySelector<HTMLButtonElement>('[data-hb="refresh"]')
+    expect(refreshBtn).not.toBeNull()
+    await press(refreshBtn!)
+    expect(dock.calls.map(c => c.action)).toEqual([
+      { kind: 'read' },
+      { kind: 'read' },
+      { kind: 'read', refresh: true },
+    ])
+
+    // 迟到的旧普通轮询结果绝不能覆盖手动刷新恢复出来的待核实视图
+    await act(async () => {
+      resolveSlowPoll?.({ ok: true, value: base })
+      await settleMicrotasks()
+    })
+    expect(dock.dialog().textContent).toContain('核')
+
+    // 默认桥接未启用（enabled: false）且无 route、仅保留命名工具授权时，手动刷新也透传 refresh: true
+    const offSid = 'dsh040-refresh-off-130'
+    const offBase = {
+      ...base,
+      sessionId: offSid,
+      enabled: false,
+      connected: false,
+      allowSend: false,
+      rememberedProfiles: [{ profile: 'hermes', version: 'ver2_23456789012345678', sessionId: offSid, write: true }],
+    }
+    const offDock = await mountRealDock({
+      sessionId: offSid,
+      async respond() { return { ok: true, value: offBase } },
+    })
+    onTestFinished(() => offDock.dispose())
+    await offDock.openModal()
+    const offRefresh = offDock.dialog().querySelector<HTMLButtonElement>('[data-hb="refresh"]')
+    expect(offRefresh).not.toBeNull()
+    await press(offRefresh!)
+    expect(offDock.calls.map(c => c.action)).toEqual([
+      { kind: 'read' },
+      { kind: 'read', refresh: true },
+    ])
   })
 })

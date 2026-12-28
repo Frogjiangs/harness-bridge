@@ -4,7 +4,7 @@
  * 纯函数：无 I/O、不读系统时钟、不修改入参。时间一律为 UTC epoch 毫秒，`now` 由调用方注入。
  * 时间戳 ≤ 0 或非有限数视为“缺失”；晚于 now 的时间戳（时钟偏差）按“刚刚”处理，不产生负时长。
  *
- * 判定优先级（自上而下，先命中先返回；同 KIND_PRECEDENCE）：
+ * 判定优先级（自上而下，先命中先返回）：
  *  1. terminal     state 为 completed / failed / cancelled 或本人已确认停止的 uncertain → none
  *                  尊重终态：忽略截止时间、心跳、等待、进展等一切活性信号。
  *  2. overdue      有 deadlineAt 且 now > deadlineAt（恰好等于不算）→ reconcile
@@ -56,18 +56,7 @@ export interface Activity {
   action: ActivityAction;
 }
 
-/** 判定顺序（先命中先返回）。 */
-export const KIND_PRECEDENCE: readonly ActivityKind[] = [
-  'terminal',
-  'overdue',
-  'disconnected',
-  'waiting',
-  'stalled',
-  'running',
-  'quiet',
-];
-
-const TERMINAL = new Map<string, string>([
+export const TERMINAL = new Map<string, string>([
   ['completed', '任务已完成（终态），无需操作。'],
   ['failed', '任务已失败（终态）。如需再次执行，请先确认失败原因再人工重新发起，切勿自动重发。'],
   ['cancelled', '任务已停下（终态）。停下之前做过的部分不会撤回，要重做，先请用户到 DSH 核对。'],

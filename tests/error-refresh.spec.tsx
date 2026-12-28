@@ -4,7 +4,7 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import {
   T0, buttonNamed, enabledLiveView, hasButton, kvValue, liveView, mountRealDock, openManage, press,
   settleMicrotasks, textOf,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 afterEach(() => { vi.useRealTimers() })
 

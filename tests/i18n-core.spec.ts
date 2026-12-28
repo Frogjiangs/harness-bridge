@@ -11,11 +11,12 @@ import {
   batchOutcomeNotice, cleanupText, disconnectGuidanceModel, jobMeta, parallelNow,
   type BridgeJob,
 } from '../src/client/panel-jobs.ts'
-import { formatRecovery, meterModel, summarizeFolded, waitText } from '../src/client/panel-meters.ts'
+import { formatRecovery, meterModel, summarizeFolded, summarizeMoreAccounts, waitText } from '../src/client/panel-meters.ts'
 import { buildTraceModel, classifyError, ERROR_CATALOG, formatDuration, traceErrorLabel } from '../src/client/trace-model.ts'
 
 const now = Date.UTC(2026, 11, 27, 12)
-const english = (value: unknown) => expect(JSON.stringify(value)).not.toMatch(/[\u4e00-\u9fff]/u)
+/** DSH 的模型菜单在英文界面也写「智能订阅」，叫人去选时要照它的真名写。 */
+const english = (value: unknown) => expect(JSON.stringify(value).replaceAll('Flash 1214 · 智能订阅', '')).not.toMatch(/[\u4e00-\u9fff]/u)
 
 afterEach(() => {
   resetUiLocaleForTest()
@@ -96,6 +97,11 @@ describe('English panel models', () => {
     ['另 2 个账号', '2 more accounts'],
     ['都可用 · 最少剩 7%', 'All available · min 7% left'],
     ['1/3 已用完 · 2 个待更新', '1/3 exhausted · 2 stale'],
+    ['暂不可用 · 待更新', 'Unavailable · Stale'],
+    ['1/5 额度用完 · 1 个额度用完、1 个没读到用量、2 个暂不可用、1 个未更新、1 个找不到模型、1 个密钥无效',
+      '1/5 exhausted · 1 exhausted, 1 unread, 2 unavailable, 1 stale, 1 with missing models, 1 with invalid keys'],
+    ['任务里不能带 DSH 会话引用，本次未提交。请删除引用，保留原会话设置再提交。',
+      'Jobs can’t include DSH session references, so nothing was submitted. Remove the reference, keep the original session settings, and submit again.'],
     ['排队 1 分 2 秒 · 执行 2.5 秒', 'Queued 1m 2s · Ran 2.5s'],
     ['12/25 12:34:56 提交。已完成', 'Submitted 12/25 12:34:56. Completed'],
     ['确认 12/25 12:34:56 提交的这笔（x-2）已停止？只解除暂停，不会重发原任务。', 'Confirm job (x-2) submitted 12/25 12:34:56 has stopped? Only lifts the pause — never resends.'],
@@ -121,6 +127,13 @@ describe('English panel models', () => {
     expect(formatRecovery(now + 60_000, now)).toMatch(/^resets ~/)
     const unread = meterModel('go', { readFailed: true }, true, now)
     expect(summarizeFolded([unread, unread])?.text).toBe('2 unread')
+    expect(summarizeMoreAccounts([meter])?.text).toBe('All available · min 79% left')
+    expect(summarizeMoreAccounts([
+      { ...meter, usable: false },
+      { ...meter, stale: true, usable: true },
+      { ...meter, usable: false, status: { text: 'Quota exhausted', tone: 'warn' } },
+      { ...unread, usable: false },
+    ])).toEqual({ text: '1 exhausted, 1 unavailable, 1 unread, 1 stale', tone: 'warn' })
     for (const reason of ['capacity', 'quota_check', 'session_busy', 'worker_slot', 'quota_reset', 'rate_limited']) {
       english(waitText({ reason, since: now - 1500, route: 'go' }, now, 2))
     }
@@ -153,7 +166,7 @@ describe('English panel models', () => {
       }
     }
     setUiLocale('zh')
-    expect(traceErrorLabel('HTTP_401')).toBe('密钥失效')
+    expect(traceErrorLabel('HTTP_401')).toBe('密钥无效')
     expect(jobMeta({ state: 'completed' } as BridgeJob)?.label).toBe('已完成')
   })
 })

@@ -7,7 +7,7 @@ import type { DesktopPort } from '../src/desktop.ts'
 import type { ListenLocalOptions } from '../src/local-link.ts'
 import { devicePipe, deviceRecordPath, loadDevice, stillEnrolled, type Device } from '../src/remembered-device.ts'
 import type { JobStore } from '../src/store.ts'
-import { closeAll, journal } from './r6/tasks/kit.ts'
+import { closeAll, journal } from './suites/tasks/kit.ts'
 
 const held = vi.hoisted(() => ({ path: undefined as string | undefined, hits: 0 }))
 vi.mock('node:fs', async original => {

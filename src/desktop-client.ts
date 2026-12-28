@@ -1,13 +1,13 @@
-import {connectLocal,defaultLocalLinkLane,LocalLinkError,type LocalConnection} from './local-link.ts'
-import type {Command} from './protocol.ts'
+import {connectLocal,defaultLocalLinkControlPriority,defaultLocalLinkLane,LocalLinkError,type LocalConnection,type LocalLinkControlPriority} from './local-link.ts'
+import {quotaOnly,type Command} from './protocol.ts'
 import {assertCommand} from './commands.ts'
 import {isShareableRequestId} from './diagnostics.ts'
 import {challenge,verifyIdentity} from './identity.ts'
 
 /** Subscription edition: how long a pairing waits for the owner's code check. Requests keep their own deadlines. */
 export const SUBSCRIPTION_PAIR_TIMEOUT_MS=600_000
-/** A listener without lanes shares one pool of 16 per peer: waits may take at most half of it. */
-const LEGACY_POOL=16,LEGACY_WAITS=8
+/** Used when the listener announces no lanes. */
+const DEFAULT_LANES={control:8,wait:8}
 /** Control requests that may wait here for a free slot instead of drawing E_LINK_BUSY. */
 const QUEUE_MAX=64
 
@@ -25,7 +25,7 @@ const QUEUE_MAX=64
 export type LinkEnd='closed'|'revoked'|'expired'|'host-closed'|'link-lost'|'protocol'|'rejected'|'pair-timeout'
  |'cancelled'|'unreachable'|'busy'|'device-key'|'unverified'|'unexpected-peer'
 
-type Hello={write?:boolean;simulation?:boolean;mode?:string;target?:string;ready?:boolean;extended?:boolean}
+type Hello={write?:boolean;simulation?:boolean;mode?:string;target?:string;ready?:boolean;extended?:boolean;subscriptionOnly?:unknown}
 type Wait=Extract<Command,{kind:'wait'}>
 
 /** Errors after which a link can never carry another request. Busy, timeout and remote errors are not among them. */
@@ -55,20 +55,43 @@ function endOf(e:unknown):LinkEnd{
 }
 function tooManyWaits(){return new LocalLinkError('E_LINK_BUSY','TOO_MANY_WAITS',{reason:'wait-lane-full'})}
 
+type ControlEntry={priority:LocalLinkControlPriority;go:()=>void;stop:(e:unknown)=>void}
+
 /**
  * One link's request gate, mirroring the listener's lanes (local-link.ts). Identical waits share
  * one request; a wait past the wait lane is refused at once (TOO_MANY_WAITS) instead of queuing;
  * a burst of control requests queues here (bounded) instead of drawing E_LINK_BUSY. Parked
  * waits never take a control slot, so status, cancel and the connection check always get one.
+ * When control capacity > 1, slow control operations (`submit`) leave at least one slot reserved
+ * for urgent controls (`cancel`) and lightweight queries (`status`/`health`), and queued `cancel`
+ * always preempts queued lightweight queries and `submit`s.
  */
 export class Lanes{
  private active=0
+ private slowActive=0
  private parked=0
- private readonly queue:{go:()=>void;stop:(e:unknown)=>void}[]=[]
+ private closed=false
+ private closedError:unknown
+ private readonly urgentQueue:ControlEntry[]=[]
+ private readonly normalQueue:ControlEntry[]=[]
+ private readonly slowQueue:ControlEntry[]=[]
  private readonly waits=new Map<string,Promise<unknown>>()
- constructor(private readonly link:LocalConnection){}
- private controlSlots(){return this.link.lanes?.control??Math.max(1,LEGACY_POOL-this.parked)}
- private waitSlots(){return this.link.lanes?.wait??LEGACY_WAITS}
+ constructor(private readonly link:LocalConnection){
+   void this.link.closed?.then(e=>this.abort(e))
+ }
+ private controlSlots(){return (this.link.lanes??DEFAULT_LANES).control}
+ private slowSlots(){return Math.max(1,this.controlSlots()-1)}
+ private waitSlots(){return (this.link.lanes??DEFAULT_LANES).wait}
+ private queueSize(){return this.urgentQueue.length+this.normalQueue.length+this.slowQueue.length}
+ private queueFor(priority:LocalLinkControlPriority){
+   return priority==='urgent'?this.urgentQueue:priority==='normal'?this.normalQueue:this.slowQueue
+ }
+ private canStartNow(priority:LocalLinkControlPriority){
+   if(this.active>=this.controlSlots())return false
+   if(priority==='urgent')return this.urgentQueue.length===0
+   if(priority==='normal')return this.urgentQueue.length===0&&this.normalQueue.length===0
+   return this.slowActive<this.slowSlots()&&this.urgentQueue.length===0&&this.normalQueue.length===0&&this.slowQueue.length===0
+ }
  send(body:Command,deadlineMs:number):Promise<unknown>{
    return defaultLocalLinkLane('',body)==='wait'?this.wait(body as Wait,deadlineMs):this.control(body,deadlineMs)
  }
@@ -85,30 +108,66 @@ export class Lanes{
    return reply
  }
  private async control(body:unknown,deadlineMs:number):Promise<unknown>{
+   if(this.closed)throw this.closedError
+   const priority=defaultLocalLinkControlPriority(body)
+   const isSlow=priority==='slow'
    const started=Date.now()
-   if(this.queue.length===0&&this.active<this.controlSlots())this.active++
-   else{
-     if(this.queue.length>=QUEUE_MAX)throw new LocalLinkError('E_LINK_BUSY','too many requests wait for a slot',{reason:'control-lane-full'})
-     // pump() counts a released request in `active` before it resumes.
+   if(this.canStartNow(priority)){
+     this.active++
+     if(isSlow)this.slowActive++
+   }else{
+     const full=priority==='urgent'?this.urgentQueue.length>=QUEUE_MAX:this.queueSize()>=QUEUE_MAX
+     if(full)throw new LocalLinkError('E_LINK_BUSY','too many requests wait for a slot',{reason:'control-lane-full'})
+     const target=this.queueFor(priority)
+     // pump() counts a released request in `active` (and `slowActive` for slow ops) before it resumes.
      await new Promise<void>((resolve,reject)=>{
-       const entry={go:()=>{clearTimeout(timer);resolve()},stop:(e:unknown)=>{clearTimeout(timer);reject(e)}}
+       const entry:ControlEntry={
+         priority,
+         go:()=>{clearTimeout(timer);resolve()},
+         stop:(e:unknown)=>{clearTimeout(timer);reject(e)},
+       }
        const timer=setTimeout(()=>{
-         const at=this.queue.indexOf(entry)
-         if(at>=0)this.queue.splice(at,1)
+         const at=target.indexOf(entry)
+         if(at>=0)target.splice(at,1)
          reject(new LocalLinkError('E_LINK_TIMEOUT',`no response within ${deadlineMs} ms`))
+         this.pump()
        },deadlineMs)
        timer.unref()
-       this.queue.push(entry)
+       target.push(entry)
      })
    }
-   try{return await this.link.request(body,Math.max(1,deadlineMs-(Date.now()-started)))}
-   finally{this.active--;this.pump()}
+   try{
+     if(this.closed)throw this.closedError
+     return await this.link.request(body,Math.max(1,deadlineMs-(Date.now()-started)))
+   }finally{
+     this.active--
+     if(isSlow)this.slowActive--
+     this.pump()
+   }
+ }
+ private nextQueued():ControlEntry|undefined{
+   if(this.urgentQueue.length>0)return this.urgentQueue.shift()
+   if(this.normalQueue.length>0)return this.normalQueue.shift()
+   if(this.slowQueue.length>0&&this.slowActive<this.slowSlots())return this.slowQueue.shift()
+   return undefined
  }
  private pump(){
-   while(this.queue.length>0&&this.active<this.controlSlots()){this.active++;this.queue.shift()!.go()}
+   if(this.closed)return
+   while(this.active<this.controlSlots()){
+     const entry=this.nextQueued()
+     if(!entry)break
+     this.active++
+     if(entry.priority==='slow')this.slowActive++
+     entry.go()
+   }
  }
  /** The link ended: queued requests fail now, not at their deadlines. */
- abort(e:unknown){for(const entry of this.queue.splice(0))entry.stop(e)}
+ abort(e:unknown){
+   if(!this.closed){this.closed=true;this.closedError=e}
+   for(const queue of [this.urgentQueue,this.normalQueue,this.slowQueue]){
+     for(const entry of queue.splice(0))entry.stop(e)
+   }
+ }
 }
 
 function isFields(value:unknown):value is Record<string,unknown>{
@@ -141,6 +200,17 @@ export function maskReadOnly(c:Command,reply:unknown):unknown{
  return reply
 }
 
+/** Before each submit. A plugin that did not say, as this link opened, that it keeps tasks on subscription quota
+ * is asked for its `health`: only one that says official balance never serves T3 gets the task. */
+export async function assertQuotaOnly(hello:{subscriptionOnly?:unknown},health:()=>Promise<unknown>){
+ if(hello.subscriptionOnly===true)return
+ let told:unknown
+ try{told=await health()}catch(e){if(fatal(e))throw e}
+ if(!isFields(told))throw Error('QUOTA_CHECK_FAILED')
+ // Without Smart Flash there is nobody to say it: that is the thing to put right first.
+ if(!quotaOnly(told))throw Error(told.flashAvailable===false?'SUBSCRIPTION_UNAVAILABLE':'BRIDGE_OUTDATED')
+}
+
 /** Connect only by a local logical name. Each new connection needs the owner's code check. A
  * valid link is reused for as long as it stays valid in this process; nothing is remembered
  * across processes. No silent fallback to the independent process, no automatic re-pairing and
@@ -150,6 +220,7 @@ export class DesktopClient {
  constructor(private readonly mode:'simulation'|'subscription'='simulation'){}
  private link?:LocalConnection
  private lanes?:Lanes
+ private hello:Hello={}
  private pairing?:AbortController
  private code?:string
  private alias?:string
@@ -170,7 +241,7 @@ export class DesktopClient {
     // Why there is no link now. Absent while paired or pairing.
     ...(!this.link&&!this.pairing&&this.ended?{ended:{...this.ended}}:{}),
     ...(!this.link&&!this.pairing&&this.ended?.reason==='busy'
-      ?{message:this.busyReason==='already-paired'?'这个会话已经连着另一个 T3，请先断开。':'另一个配对在等本人确认，请稍后再试。'}:{})}
+      ?{message:this.busyReason==='already-paired'?'这个会话已经连着另一个 T3，请用户先断开。':'另一个配对在等本人确认，请稍后再试。'}:{})}
  }
  private async pair(alias:string){
    // Revoke and expiry may close the pipe before this side next reads it: check the link first.
@@ -235,7 +306,7 @@ export class DesktopClient {
    return this.state()
  }
  private attach(link:LocalConnection,hello:Hello){
-   this.link=link;this.lanes=new Lanes(link);this.links++;this.busyReason=undefined
+   this.link=link;this.lanes=new Lanes(link);this.hello=hello;this.links++;this.busyReason=undefined
    this.canWrite=hello.write===true;this.extended=hello.extended===true
    // The listener may end the link at any time (revoked, expired, closing): record why at once.
    void link.closed.then(e=>this.lost(link,e))
@@ -263,6 +334,7 @@ export class DesktopClient {
       if(this.link===link)this.extended=hello?.extended===true
       return this.state()
     }
+    if(c.kind==='submit'&&this.mode==='subscription')await assertQuotaOnly(this.hello,()=>lanes.send({kind:'health'},5000))
     const reply=await lanes.send(c,c.kind==='wait'?(c.timeoutMs??15000)+3000:5000)
     return canWrite?reply:maskReadOnly(c,reply)
    }catch(e:any){

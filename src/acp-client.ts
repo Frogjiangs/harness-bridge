@@ -25,8 +25,8 @@
  *   caller. dispose() disconnects that channel together with closing stdin.
  *
  * Timeouts: `timeoutMs` (default 30 s) bounds control requests (initialize,
- * session/new, session/resume, session/list, session/close) and how long
- * `cancel()` waits for the cancelled prompt to settle. A prompt has no timeout
+ * session/new, session/resume, session/list, session/close). `cancelMs` can shorten
+ * the wait for the cancelled prompt to settle. A prompt has no timeout
  * of its own, because agent work can be long and silent. Bound it with
  * cancel(), close() or dispose().
  *
@@ -66,6 +66,8 @@ export interface AcpClientOptions {
   env: Record<string, string>
   /** Control-request timeout and cancel settle bound in milliseconds (default 30000). */
   timeoutMs?: number
+  /** Optional shorter bound for cancellation or closing an in-flight prompt. */
+  cancelMs?: number
   /** Ordered, sanitized `session/update` payloads. Thought chunks are never delivered. */
   onUpdate?: (sessionId: string, update: Record<string, unknown>) => void
   /** Fires once when an established connection ends without dispose(). */
@@ -189,6 +191,7 @@ export class AcpClient {
   readonly #cwd: string
   readonly #env: Record<string, string>
   readonly #timeoutMs: number
+  readonly #cancelMs: number
   readonly #onUpdate: ((sessionId: string, update: Record<string, unknown>) => void) | undefined
   readonly #onExit: ((error: Error) => void) | undefined
   readonly #onChild: ((child: ChildProcess) => void) | undefined
@@ -203,7 +206,6 @@ export class AcpClient {
   #disposing = false
   #terminalError: Error | undefined
   #capabilities: AcpSessionCapabilities = { list: false, resume: false, close: false }
-  #agentInfo: unknown
   #nextId = 1
   #buffer = ''
   #stderrTail = ''
@@ -215,7 +217,7 @@ export class AcpClient {
 
   constructor(options: AcpClientOptions) {
     if (typeof options !== 'object' || options === null) throw new TypeError('AcpClient options are required')
-    const { command, args, cwd, env, timeoutMs, onUpdate, onExit, onChild } = options
+    const { command, args, cwd, env, timeoutMs, cancelMs, onUpdate, onExit, onChild } = options
     if (typeof command !== 'string' || command.length === 0 || command.includes('\0')) {
       throw new TypeError('command must be a non-empty string')
     }
@@ -236,6 +238,9 @@ export class AcpClient {
     if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0)) {
       throw new TypeError('timeoutMs must be a positive number')
     }
+    if (cancelMs !== undefined && (!Number.isFinite(cancelMs) || cancelMs <= 0)) {
+      throw new TypeError('cancelMs must be a positive number')
+    }
     if (onUpdate !== undefined && typeof onUpdate !== 'function') throw new TypeError('onUpdate must be a function')
     if (onExit !== undefined && typeof onExit !== 'function') throw new TypeError('onExit must be a function')
     if (onChild !== undefined && typeof onChild !== 'function') throw new TypeError('onChild must be a function')
@@ -244,14 +249,10 @@ export class AcpClient {
     this.#cwd = cwd
     this.#env = ownEnv
     this.#timeoutMs = timeoutMs ?? DEFAULT_TIMEOUT_MS
+    this.#cancelMs = Math.min(this.#timeoutMs, cancelMs ?? this.#timeoutMs)
     this.#onUpdate = onUpdate
     this.#onExit = onExit
     this.#onChild = onChild
-  }
-
-  /** `agentInfo` from the initialize response, for diagnostics. */
-  get agentInfo(): unknown {
-    return this.#agentInfo
   }
 
   /** Session operations the agent advertised during initialize. */
@@ -389,7 +390,7 @@ export class AcpClient {
   }
 
   /**
-   * Send `session/cancel` and wait, up to `timeoutMs`, for the prompt in flight
+   * Send `session/cancel` and wait, up to the cancellation bound, for the prompt in flight
    * to settle. A local timeout is not a remote acknowledgement.
    * A no-op for sessions not open here or a closed connection.
    */
@@ -470,7 +471,6 @@ export class AcpClient {
         resume: isRecord(session['resume']),
         close: isRecord(session['close']),
       }
-      this.#agentInfo = value['agentInfo']
       if (this.#terminalError !== undefined) throw this.#terminalError
       if (this.#disposing) throw new AcpConnectionError('client disposed during connect')
       this.#state = 'ready'
@@ -630,7 +630,7 @@ export class AcpClient {
     if (turn !== undefined) turn.cancelRequested = true
     this.#notify('session/cancel', { sessionId: session.id })
     if (turn === undefined) return
-    if (await settlesWithin(turn.done, this.#timeoutMs)) return
+    if (await settlesWithin(turn.done, this.#cancelMs)) return
     this.#abandon(turn.requestId)
     turn.settle({ result: { stopReason: 'cancel_unconfirmed', text: '' } })
   }
@@ -644,7 +644,8 @@ export class AcpClient {
         return
       }
       try {
-        await this.#request('session/close', { sessionId: session.id }, this.#timeoutMs).result
+        const bound = session.turn ? this.#cancelMs : this.#timeoutMs
+        await this.#request('session/close', { sessionId: session.id }, bound).result
         confirmed = true
       } catch (error: unknown) {
         // The agent no longer knows the session: it is closed either way.

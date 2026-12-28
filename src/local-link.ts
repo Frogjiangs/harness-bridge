@@ -4,7 +4,7 @@
  *
  * Transport: a Windows named pipe (\\.\pipe\harness-bridge-link-v1-<user tag>-<name>) or a Unix
  * domain socket in ~/.harness-bridge/link-v1/ (0700 directory, 0600 socket), falling back
- * deterministically to a shorter private user directory ($XDG_RUNTIME_DIR/hb, ~/.hb, or
+ * deterministically to a shorter private user directory (~/.hb, $XDG_RUNTIME_DIR/hb, or
  * $TMPDIR/hb-<user tag>) when the default path would exceed the 103-byte sun_path limit. Never
  * TCP; only node built-ins; nothing reads environment secrets, credentials or the desktop app's
  * own IPC.
@@ -136,6 +136,25 @@ export function defaultLocalLinkLane(_peerId: string, body: unknown): LocalLinkL
   return Object.hasOwn(fields, 'kind') && fields.kind === 'wait' && !(Object.hasOwn(fields, 'timeoutMs') && fields.timeoutMs === 0)
     ? 'wait'
     : 'control';
+}
+
+/**
+ * Priority of a `control`-lane request within client-side scheduling (Lanes):
+ * - `urgent`: cancellation (`kind: 'cancel'`), always prioritized and allowed to use reserved control slots;
+ * - `slow`: potentially blocking control work (`kind: 'submit'`, which may load/unarchive a worker session),
+ *   capped below full control capacity when capacity > 1 so at least one slot stays reachable for urgent control;
+ * - `normal`: lightweight queries and checks (`status`, `health`, `events`, `list`, `route`, zero-timeout `wait`),
+ *   which may borrow reserved control slots ahead of queued slow requests.
+ */
+export type LocalLinkControlPriority = 'urgent' | 'normal' | 'slow';
+
+export function defaultLocalLinkControlPriority(body: unknown): LocalLinkControlPriority {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return 'normal';
+  const fields = body as Record<string, unknown>;
+  if (!Object.hasOwn(fields, 'kind')) return 'normal';
+  if (fields.kind === 'cancel') return 'urgent';
+  if (fields.kind === 'submit') return 'slow';
+  return 'normal';
 }
 
 export type LocalLinkErrorCode =
@@ -334,6 +353,14 @@ function resolveUnixTarget(alias: string): UnixLinkTarget {
 
   const short = shortAlias(alias);
 
+  const shortHomeDir = join(home, '.hb');
+  for (const file of [`${alias}.sock`, `${short}.sock`]) {
+    const candidate = join(shortHomeDir, file);
+    if (Buffer.byteLength(candidate) <= UNIX_PATH_MAX) {
+      return { path: candidate, privateDirs: [shortHomeDir], allowRecursiveFirst: true };
+    }
+  }
+
   const xdg = validXdgRuntimeDir();
   if (xdg !== undefined) {
     const xdgDir = join(xdg, 'hb');
@@ -342,14 +369,6 @@ function resolveUnixTarget(alias: string): UnixLinkTarget {
       if (Buffer.byteLength(candidate) <= UNIX_PATH_MAX) {
         return { path: candidate, verifyExistingDir: xdg, privateDirs: [xdgDir], allowRecursiveFirst: false };
       }
-    }
-  }
-
-  const shortHomeDir = join(home, '.hb');
-  for (const file of [`${alias}.sock`, `${short}.sock`]) {
-    const candidate = join(shortHomeDir, file);
-    if (Buffer.byteLength(candidate) <= UNIX_PATH_MAX) {
-      return { path: candidate, privateDirs: [shortHomeDir], allowRecursiveFirst: true };
     }
   }
 
@@ -374,19 +393,25 @@ export function resolveLocalLinkPath(name: string): string {
   return resolveUnixTarget(alias).path;
 }
 
-function resolveLimits(over: Partial<LocalLinkLimits> | undefined): LocalLinkLimits {
+function resolveLimits(over: Partial<LocalLinkLimits> | undefined, hasDeviceKey = false): LocalLinkLimits {
   const pick = (key: keyof LocalLinkLimits, min: number, max: number): number => {
     const value = over?.[key];
     return typeof value === 'number' && Number.isFinite(value)
       ? Math.min(max, Math.max(min, Math.floor(value)))
       : LOCAL_LINK_LIMITS[key];
   };
+  const maxPeers = pick('maxPeers', 1, 64);
+  const hasExplicitMaxPending = typeof over?.maxPending === 'number' && Number.isFinite(over.maxPending);
+  const defaultMaxPending =
+    hasDeviceKey && maxPeers > LOCAL_LINK_LIMITS.maxPending
+      ? Math.min(maxPeers, 32)
+      : LOCAL_LINK_LIMITS.maxPending;
   return {
     handshakeTimeoutMs: pick('handshakeTimeoutMs', 50, 60_000),
     pairTimeoutMs: pick('pairTimeoutMs', 50, 600_000),
     maxFrameBytes: pick('maxFrameBytes', HANDSHAKE_FRAME_MAX, LOCAL_LINK_LIMITS.maxFrameBytes),
-    maxPending: pick('maxPending', 1, 64),
-    maxPeers: pick('maxPeers', 1, 64),
+    maxPending: hasExplicitMaxPending ? pick('maxPending', 1, 64) : defaultMaxPending,
+    maxPeers,
     maxInFlight: pick('maxInFlight', 1, 256),
     maxWaits: pick('maxWaits', 1, 64),
   };
@@ -705,7 +730,7 @@ export async function listenLocal(options: ListenLocalOptions, limits?: Partial<
   const alias = checkName(options.name);
   const unixTarget = process.platform !== 'win32' ? resolveUnixTarget(alias) : undefined;
   const path = unixTarget !== undefined ? unixTarget.path : resolveLocalLinkPath(alias);
-  const lim = resolveLimits(limits);
+  const lim = resolveLimits(limits, deviceKey !== undefined);
   if (unixTarget !== undefined) await prepareUnixPath(unixTarget);
 
   const peers = new Map<string, PeerHandle>();

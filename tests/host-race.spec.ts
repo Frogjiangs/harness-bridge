@@ -6,7 +6,7 @@ import type { ListenLocalOptions } from '../src/local-link.ts'
 import { enrollDevice, loadDevice } from '../src/remembered-device.ts'
 import { JobStore } from '../src/store.ts'
 import { createDesktopFixture } from './desktop-fixture.ts'
-import { closeAll, journal } from './r6/tasks/kit.ts'
+import { closeAll, journal } from './suites/tasks/kit.ts'
 
 const cleanup: Array<() => void | Promise<void>> = []
 afterEach(async () => {

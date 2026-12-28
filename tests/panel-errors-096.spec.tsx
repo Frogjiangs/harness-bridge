@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { BridgeView, PanelAction } from '../src/client/BridgePanel.tsx'
 import {
   T0, buttonNamed, enabledLiveView, mountRealDock, openManage, press, settleMicrotasks, textOf,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 const ID = 'panel-errors-096'
 beforeEach(() => { vi.useFakeTimers({ now: T0 }) })
@@ -124,7 +124,7 @@ describe('2. 面板遗漏代号与网关错误全转中文，不露英文', () =
     const mismatch = refused('typert gateway: harnessBridge/request: wire field "command" failed boundary validation', 'gateway/input-invalid')
     const d1 = await openPanel(remembered(), a => a.kind === 'disable' ? mismatch : undefined)
     await openManage(d1.dialog())
-    await press(buttonNamed(d1.dialog(), '停用桥接'))
+    await press(buttonNamed(d1.dialog(), '停用并撤销全部授权'))
     await press(buttonNamed(d1.dialog(), '确认停用'))
     const m1 = alertOf(d1.dialog())
     expect(m1).toContain('版本对不上')
@@ -144,7 +144,7 @@ describe('3. 历史/过期用量原因补齐中文名', () => {
     ['NETWORK_ERROR', '线路故障'],
     ['CONNECTION_RESET', '线路故障'],
     ['EMPTY_RESPONSE', '线路故障'],
-    ['UPSTREAM_TIMEOUT', '读取失败'],
+    ['UPSTREAM_TIMEOUT', '没读到用量'],
     ['AT_PROTECTION_LINE', '到保护线'],
     ['SERVICE_HTTP_503', '线路故障'],
   ])('过期用量重查失败 reason=%s 显示中文「%s」而非英文代号', async (code, expected) => {

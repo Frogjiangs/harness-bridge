@@ -4,7 +4,7 @@ import { expect, it, onTestFinished } from 'vitest'
 import type { BridgeView } from '../src/client/remote.ts'
 import {
   T0, buttonNamed, enabledLiveView, mountRealDock, press, settleMicrotasks,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 const binding = 'binding-078-first'
 const group = '[role="group"][aria-label="核实会话"]'

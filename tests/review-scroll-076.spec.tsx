@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { BridgePanel, type BridgeView, type PanelAction } from '../src/client/BridgePanel.tsx'
-import { buttonNamed, dispatchKey, enabledLiveView, press, textOf } from './r6/first-run/harness.tsx'
+import { buttonNamed, dispatchKey, enabledLiveView, press, textOf } from './suites/first-run/harness.tsx'
 
 const title = 'T3 · 登录页核对'
 const groupSelector = '[role="group"][aria-label="核实会话"]'

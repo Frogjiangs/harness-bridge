@@ -9,8 +9,10 @@
  *    short socket path and exchange encrypted requests.
  * 4. Ultra-long HOME (>90B) falls back deterministically to tmpdir()/hb-<userTag>/h-<16hex>.sock
  *    (and /tmp/hb-<userTag>/h-<16hex>.sock if TMPDIR itself is too long), tightening loose dir modes to 0700.
- * 5. XDG_RUNTIME_DIR candidate priority (full alias and shortAlias) when set to a valid absolute private
- *    dir; relative/empty/root values are ignored.
+ * 5. Medium-long HOME (>31B, where default >103B but ~/.hb <=103B) always selects ~/.hb before
+ *    XDG_RUNTIME_DIR so listener and client agree even when one side lacks XDG_RUNTIME_DIR.
+ *    For ultra-long HOME (even ~/.hb/<short>.sock >103B), valid absolute XDG_RUNTIME_DIR/hb beats
+ *    tmpdir()/hb-<userTag>; relative/empty/root values are ignored.
  * 6. Malicious symlinked or unsafe directories (default, .hb, hb-<tag>, XDG_RUNTIME_DIR with or without
  *    trailing slash, XDG_RUNTIME_DIR/hb, world-writable/other-owned/non-existent XDG_RUNTIME_DIR) are
  *    rejected with E_LINK_UNAVAILABLE and never followed or written into.
@@ -207,7 +209,11 @@ describe.skipIf(isWindows)('P1-5 POSIX unix socket sun_path limit & directory se
     const maxPath = await roundTrip(maxAlias);
     expect(maxPath).toBe(join(cjkHome, '.hb', `${expectedShortAlias(maxAlias)}.sock`));
 
-    // Cross-process test: parent listens using the CJK HOME, real child process reads native HOME env.
+    // Cross-process test: parent has XDG_RUNTIME_DIR set (like DSH), while child omits it
+    // (like an MCP connector / doctor subprocess) — both still derive the identical ~/.hb path.
+    const parentXdg = join(root, 'px');
+    mkdirSync(parentXdg, { mode: 0o700 });
+    process.env.XDG_RUNTIME_DIR = parentXdg;
     const crossAlias = uniqueDeviceAlias();
     const crossKey = randomBytes(32);
     const crossListener = await listenLocal({
@@ -217,6 +223,8 @@ describe.skipIf(isWindows)('P1-5 POSIX unix socket sun_path limit & directory se
       handle: async (_peer, body) => ({ fromParent: body }),
     });
     cleanups.push(() => crossListener.close());
+    expect(dirname(resolveLocalLinkPath(crossAlias))).toBe(join(cjkHome, '.hb'));
+    expect(readdirSync(parentXdg)).toEqual([]);
 
     const childCode = `
       import { connectLocal, resolveLocalLinkPath } from ${JSON.stringify(LOCAL_LINK_MODULE)};
@@ -289,17 +297,40 @@ describe.skipIf(isWindows)('P1-5 POSIX unix socket sun_path limit & directory se
     await roundTrip(fallbackAlias);
   });
 
-  it('prefers valid absolute XDG_RUNTIME_DIR/hb on overflow and ignores relative or root XDG_RUNTIME_DIR', async () => {
+  it('prefers ~/.hb over XDG_RUNTIME_DIR for medium-long HOME, and uses XDG_RUNTIME_DIR before tmpdir() only when ~/.hb overflows 103B', async () => {
     const root = makeShortRoot('hx-');
-    const longHome = join(root, 'firstname.lastname.xdg');
-    mkdirSync(longHome, { recursive: true });
+    const mediumHome = join(root, 'firstname.lastname.xdg');
+    mkdirSync(mediumHome, { recursive: true });
     const xdgDir = join(root, 'r');
     mkdirSync(xdgDir, { mode: 0o700 });
-    setFakeHome(longHome);
+    const isolatedTmp = join(root, 't');
+    mkdirSync(isolatedTmp, { mode: 0o700 });
+    process.env.TMPDIR = isolatedTmp;
+    setFakeHome(mediumHome);
 
-    // Trailing slash on XDG_RUNTIME_DIR is normalized cleanly.
+    // 1. Medium-long HOME (default >103B, ~/.hb <=103B): with or without XDG_RUNTIME_DIR,
+    //    both sides derive the exact same ~/.hb/... path and never touch XDG_RUNTIME_DIR.
+    const mediumAlias = uniqueDeviceAlias();
+    expect(Buffer.byteLength(join(mediumHome, '.harness-bridge', 'link-v1', `${mediumAlias}.sock`), 'utf8')).toBeGreaterThan(UNIX_PATH_MAX);
+    delete process.env.XDG_RUNTIME_DIR;
+    const withoutXdg = resolveLocalLinkPath(mediumAlias);
     process.env.XDG_RUNTIME_DIR = `${xdgDir}/`;
+    const withXdg = resolveLocalLinkPath(mediumAlias);
+    expect(withXdg).toBe(withoutXdg);
+    expect(withXdg).toBe(join(mediumHome, '.hb', `${mediumAlias}.sock`));
+    const usedMedium = await roundTrip(mediumAlias, randomBytes(32));
+    expect(usedMedium).toBe(withXdg);
+    expect(readdirSync(xdgDir)).toEqual([]);
+
+    // 2. Ultra-long HOME (even ~/.hb/<short>.sock >103B): valid absolute XDG_RUNTIME_DIR/hb
+    //    takes priority over tmpdir()/hb-<userTag>, with trailing slash normalized cleanly.
+    const ultraHome = join(root, 'u'.repeat(80));
+    mkdirSync(ultraHome, { recursive: true });
+    setFakeHome(ultraHome);
     const deviceAlias = uniqueDeviceAlias();
+    expect(Buffer.byteLength(join(ultraHome, '.hb', `${expectedShortAlias(deviceAlias)}.sock`), 'utf8')).toBeGreaterThan(UNIX_PATH_MAX);
+
+    process.env.XDG_RUNTIME_DIR = `${xdgDir}/`;
     const expectedXdgPath = join(xdgDir, 'hb', `${deviceAlias}.sock`);
     const usedPath = await roundTrip(deviceAlias, randomBytes(32));
     expect(usedPath).toBe(expectedXdgPath);
@@ -313,12 +344,12 @@ describe.skipIf(isWindows)('P1-5 POSIX unix socket sun_path limit & directory se
     const longXdgPath = await roundTrip(longXdgAlias);
     expect(longXdgPath).toBe(join(longXdg, 'hb', `${expectedShortAlias(longXdgAlias)}.sock`));
 
-    // Relative, empty, or root XDG_RUNTIME_DIR must be ignored in favor of ~/.hb.
+    // Relative, empty, or root XDG_RUNTIME_DIR must be ignored in favor of tmpdir()/hb-<userTag>.
     for (const badXdg of ['', 'relative/runtime', '/']) {
       process.env.XDG_RUNTIME_DIR = badXdg;
       const alias = uniqueDeviceAlias();
       const resolved = resolveLocalLinkPath(alias);
-      expect(dirname(resolved)).toBe(join(longHome, '.hb'));
+      expect(resolved).toBe(join(isolatedTmp, `hb-${expectedUserTag()}`, `${expectedShortAlias(alias)}.sock`));
       expect(Buffer.byteLength(resolved, 'utf8')).toBeLessThanOrEqual(UNIX_PATH_MAX);
     }
   });

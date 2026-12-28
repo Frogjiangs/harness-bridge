@@ -13,7 +13,7 @@ import { createServer } from '../src/mcp.ts'
 const QUERIES: Array<[string, Record<string, unknown>]> = [
   ['bridge_status', { id: 'job-1' }],
   ['bridge_wait', { id: 'job-1', until: 'terminal', timeoutMs: 1000 }],
-  ['bridge_events', { id: 'job-1' }],
+  ['bridge_wait', { id: 'job-1', after: 0, timeoutMs: 0 }],
   ['bridge_cancel', { id: 'job-1' }],
   ['bridge_list', { limit: 1 }],
   ['bridge_route', {}],

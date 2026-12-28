@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, onTestFinished } from 'vitest'
 import type { BridgeJob } from '../src/client/BridgePanel.tsx'
-import { buttonNamed, enabledLiveView, mountRealDock, press, T0, textOf } from './r6/first-run/harness.tsx'
+import { buttonNamed, enabledLiveView, mountRealDock, press, T0, textOf } from './suites/first-run/harness.tsx'
 
 async function openJob(initial: BridgeJob) {
   const viewFor = (job: BridgeJob) => enabledLiveView({ connected: true, allowSend: true, jobs: [job] })

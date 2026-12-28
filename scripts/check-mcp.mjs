@@ -10,7 +10,7 @@
 //   3. 用 process.execPath + [cli, 'mcp', '--root', root, '--state', state] 启动服务：
 //      windowsHide、shell:false，只传最小环境变量（不继承本机 PATH、令牌或账号配置）；
 //   4. 在 stdio 上用换行分隔的 JSON-RPC 按 MCP 2025-06-18 握手，再依次验证：
-//      tools/list 共 11 个工具 → bridge_health（入参 {}，响应须含 target:'acp' 与 simulation:true，
+//      tools/list 共 10 个工具 → bridge_health（入参 {}，响应须含 target:'acp' 与 simulation:true，
 //      否则不再提交任务，以免触发真实推理）→ bridge_submit 返回 queued 与 id
 //      → 同一 requestId 再次提交返回同一任务（不重复执行）
 //      → bridge_wait 用返回的 cursor 推进，直到 job.state 为 completed；
@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 
 // ── 约定 ────────────────────────────────────────────────────────────
 const PROTOCOL_VERSION = '2025-06-18';
-const EXPECTED_TOOL_COUNT = 11;
+const EXPECTED_TOOL_COUNT = 10;
 const REQUIRED_TOOLS = ['bridge_health', 'bridge_submit', 'bridge_wait'];
 const HEALTH_ARGS = {}; // 入参必须是空对象（服务端不接受未声明字段）
 const HEALTH_EXPECT = { target: 'acp', simulation: true }; // 必须校验的响应字段

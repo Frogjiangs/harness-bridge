@@ -7,7 +7,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { BridgePanel, type BridgeView, type PanelAction } from '../src/client/BridgePanel.tsx'
 import { createServer } from '../src/mcp.ts'
 import { reconcileError } from '../src/runner.ts'
-import { hasButton, liveView, textOf } from './r6/first-run/harness.tsx'
+import { hasButton, liveView, textOf } from './suites/first-run/harness.tsx'
 
 const RAW_UUID = '123e4567-e89b-12d3-a456-426614174000'
 const PREFIXED_UUID = `session-${RAW_UUID}`

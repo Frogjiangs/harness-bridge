@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_LOST_MS, DEFAULT_STALL_MS, KIND_PRECEDENCE, classifyActivity } from '../src/liveness.ts';
+import { DEFAULT_LOST_MS, DEFAULT_STALL_MS, classifyActivity } from '../src/liveness.ts';
 import type { ActivityKind, ActivitySnapshot, WaitingFor } from '../src/liveness.ts';
 
 const SEC = 1_000;
@@ -185,7 +185,7 @@ describe('classifyActivity', () => {
     expect(a.kind).toBe('running');
   });
 
-  it('优先级按 KIND_PRECEDENCE 逐层生效', () => {
+  it('优先级按文件头所列顺序逐层生效', () => {
     const now = T0 + 60 * MIN; // 默认进展停在 T0，已 1 小时无进展
     const lost = { lastHeartbeatAt: now - MIN };
     const ok = { lastHeartbeatAt: now };
@@ -198,7 +198,6 @@ describe('classifyActivity', () => {
       [{ ...ok, lastProgressAt: now }, 'running'],
       [{ ...ok, state: 'queued' }, 'quiet'],
     ];
-    expect(steps.map(([, kind]) => kind)).toEqual(KIND_PRECEDENCE);
     for (const [over, kind] of steps) expect(classifyActivity(snap(over), now).kind, JSON.stringify(over)).toBe(kind);
   });
 

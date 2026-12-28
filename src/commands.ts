@@ -10,6 +10,33 @@ function fail(rule?:CommandRule):never{
   throw rule===undefined?error:Object.assign(error,{code:rule})
 }
 const safeId=/^[\w.:-]{1,100}$/
+// DSH 0.4 scans bare URIs too. Match the link destination, independent of escaped brackets in its title.
+const sessionReference=/dsh-session:[A-Za-z0-9_-]|\]\(\s*dsh-session:/i
+function visibleReferenceText(text:string):string{
+  // Decode escaped runs separately so unrelated '%' signs cannot hide a reference.
+  return text.replace(/(?:%[\da-f]{2})+/gi,run=>Buffer.from(run.replaceAll('%',''),'hex').toString('utf8'))
+    .replace(/\p{Cf}/gu,'')
+}
+export function assertNoSessionReference(text:string):void{
+  // Check the original first. Only fold URL escapes, invisible separators and spacing for detection.
+  if(sessionReference.test(text))throw Error('SESSION_REFERENCE_NOT_ALLOWED')
+  const visible=visibleReferenceText(text)
+    .replace(/dsh\s*-\s*session\s*:(?:\s*\/\/\s*)?/gi,'dsh-session:')
+  if(sessionReference.test(visible))throw Error('SESSION_REFERENCE_NOT_ALLOWED')
+  // A space after the colon also occurs in prose. DSH IDs encode a JSON string, including its quotes.
+  for(const [,token] of visible.matchAll(/dsh-session:\s+([A-Za-z0-9_-]+)/g)){
+    const id=Buffer.from(token,'base64url').toString('utf8')
+    if(id.startsWith('"')&&id.endsWith('"'))throw Error('SESSION_REFERENCE_NOT_ALLOWED')
+  }
+}
+export function assertNoPluginReference(text:string):void{
+  // The host expands plugin mentions to local install paths before the next model step.
+  if(/dsh-plugin:/i.test(visibleReferenceText(text).replace(/\s+/gu,'')))throw Error('PLUGIN_REFERENCE_NOT_ALLOWED')
+}
+export function assertNoHostReference(text:string):void{
+  assertNoSessionReference(text)
+  assertNoPluginReference(text)
+}
 export function validAlias(s:unknown):s is string {
   return typeof s==='string'&&/^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]$/.test(s)
 }

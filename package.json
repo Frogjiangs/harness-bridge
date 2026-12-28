@@ -3,7 +3,7 @@
   "version": "0.1.0-sim.2",
   "private": true,
   "type": "module",
-  "description": "Local opt-in MCP task bridge between T3 and DeepSeek Harness (DSH) Desktop",
+  "description": "Let other coding tools on this computer send tasks to DeepSeek Harness (DSH) Desktop",
   "keywords": [
     "deepseek-harness",
     "dsh",

@@ -200,6 +200,27 @@ describe('0.4.88 bridge_wait 默认等结束、统一 55 秒、精简未终态�
     expect(hostWaits).toHaveLength(1)
   })
 
+  it.each([false, true])('只读连接立即查进展，结束后能按 cursor 补读每一页（remembered=%s）', async remembered => {
+    const { db, runner, jobOpts, call, hostWaits } = await openHarness({ remembered, canWrite: false })
+    const { id } = db.create(runner.scope, 'private-key', 'fixture').job
+    db.transition(runner.scope, id, ['queued'], 'running', { sessionId: 'main-s' })
+    const progress = (after: number) => call('bridge_wait', { id, after, timeoutMs: 0 }, 2000)
+    const cursor = runner.status(id).lastSeq
+    expect((await progress(cursor)).json).toMatchObject({ job: { state: 'running' }, events: [], cursor })
+    expect(hostWaits).toEqual([{ kind: 'wait', id, after: cursor, timeoutMs: 0 }])
+    for (let i = 0; i < 102; i++) db.append(runner.scope, id, 'progress', { step: i })
+    db.transition(runner.scope, id, ['running'], 'completed', { result: 'private answer' })
+    const first = await progress(0)
+    expect(first.json).toMatchObject({ more: true, job: { state: 'completed', requestId: null } })
+    expect(first.json.events).toEqual(await jobs(runner, { kind: 'events', id, after: 0 }, jobOpts))
+    const last = await progress(first.json.cursor)
+    expect(last.json.events).toEqual(await jobs(runner, { kind: 'events', id, after: first.json.cursor }, jobOpts))
+    expect(last.json.events[0].seq).toBe(first.json.cursor + 1)
+    expect(last.json.cursor).toBe(runner.status(id).lastSeq)
+    expect(last.json.more).toBeUndefined()
+    expect(first.raw + last.raw).not.toMatch(/private-key|private answer/)
+  })
+
   it('单笔 terminal 与多笔 any/all 默认等待时长统一为 55 秒', async () => {
     const { hostWaits, call } = await openHarness({ fakeTimers: true })
     const sub = await call('bridge_submit', { requestId: 'wd-55', text: '统一默认 55 秒' })
@@ -364,15 +385,9 @@ describe('0.4.88 bridge_wait 默认等结束、统一 55 秒、精简未终态�
     expect(calls).toBe(0)
   })
 
-  it('bridge_wait 工具说明改准改短、OLD_PLUGIN_WAIT_ANY 对上单笔写法、整张工具表总字数不增反减', async () => {
+  it('bridge_wait 工具说明改准改短、整张工具表总字数不增反减', async () => {
     const plain = await openMock(async () => { throw Error('BAD_COMMAND') }, false)
     const rem = await openMock(async () => { throw Error('BAD_COMMAND') }, true)
-
-    // OLD_PLUGIN_WAIT_ANY 改为单笔 {id} 写法
-    const oldPlugin = await plain.call('bridge_wait', { ids: ['a', 'b'], until: 'any' })
-    expect(oldPlugin.isError).toBe(true)
-    expect(oldPlugin.json.error.message).toContain('bridge_wait({id})')
-    expect(oldPlugin.json.error.message).not.toContain('until:"terminal"')
 
     const plainTools = (await plain.client.listTools()).tools
     const remTools = (await rem.client.listTools()).tools
@@ -382,11 +397,12 @@ describe('0.4.88 bridge_wait 默认等结束、统一 55 秒、精简未终态�
 
     expect(desc).toContain('job.result')
     expect(desc).toContain('done[].result')
-    expect(desc).toContain('55')
     expect(desc).toContain('all')
     expect(desc).toContain('any')
     expect(desc).not.toContain('默认 15000ms')
     expect(props.until?.description ?? '').not.toContain('默认 "event"')
+    // The default wait is said once, where it is passed.
+    expect(props.timeoutMs?.description ?? '').toContain('默认 55000')
     expect(props.timeoutMs?.description ?? '').not.toContain('单笔 15000')
 
     // bridge_wait 自身更短，整张工具表总字数严格不超过 0.4.87 基线（plain 6126 / remembered 6144）

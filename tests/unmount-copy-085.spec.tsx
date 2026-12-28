@@ -5,7 +5,7 @@ import type { BridgeView } from '../src/client/BridgePanel.tsx'
 import {
   T0, buttonNamed, enabledLiveView, mountRealDock, openManage, press,
   settleMicrotasks, textOf, type MountedDock, type RemoteResponder,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 type Reply = Awaited<ReturnType<RemoteResponder>>
 type WriteKind = 'disconnect' | 'disable' | 'forgetDevice'
@@ -310,7 +310,7 @@ describe('0.4.85 插件卸载/连接释放英文错误转中文与设置保存�
       const alertText = textOf(requireAlert(dlg))
       const dlgText = textOf(dlg)
 
-      expect(alertText).toBe('断开 T3 连接：桥接插件没在运行，可能正在重新加载，请稍后再试。')
+      expect(alertText).toBe('断开连接：桥接插件没在运行，可能正在重新加载，请稍后再试。')
       expect(dlgText).not.toContain('结果未确认')
       expect(dlgText).not.toContain('not mounted')
     })
@@ -323,7 +323,7 @@ describe('0.4.85 插件卸载/连接释放英文错误转中文与设置保存�
     it.each(codes)('写操作收到 %s 时说插件没在运行，不说结果未确认，也不露英文', async code => {
       const dock = await mountPanelAndRunWrite('disconnect', async () => { throw refused(code) })
       const alertText = textOf(requireAlert(dock.dialog())), dlgText = textOf(dock.dialog())
-      expect(alertText).toBe('断开 T3 连接：桥接插件没在运行，可能正在重新加载，请稍后再试。')
+      expect(alertText).toBe('断开连接：桥接插件没在运行，可能正在重新加载，请稍后再试。')
       expect(dlgText).not.toContain('结果未确认')
       expect(dlgText).not.toMatch(/unavailable|Typert|gateway\//i)
     })

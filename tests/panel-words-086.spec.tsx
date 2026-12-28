@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { BridgeView, PanelAction } from '../src/client/BridgePanel.tsx'
 import {
   T0, buttonNamed, enabledLiveView, liveView, mountRealDock, openManage, press, settleMicrotasks, textOf,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 const ID = 'panel-words-086'
 beforeEach(() => { vi.useFakeTimers({ now: T0 }) })
@@ -64,7 +64,7 @@ describe('答复没回来：说没读到，或者结果未确认', () => {
   it.each(LOST)('停用时%s，请人刷新核对', async (_label, error) => {
     const dock = await panel(remembered(), action => action.kind === 'disable' ? error : undefined)
     await openManage(dock.dialog())
-    await press(buttonNamed(dock.dialog(), '停用桥接'))
+    await press(buttonNamed(dock.dialog(), '停用并撤销全部授权'))
     await press(buttonNamed(dock.dialog(), '确认停用'))
     expect(alertOf(dock.dialog())).toBe('停用桥接：结果未确认，请刷新核对。')
   })
@@ -99,7 +99,7 @@ describe('没见过的错：先说中文，原文放括号里', () => {
   ])('原文是%s时，照样先说中文，括号也收得住', async (_label, raw) => {
     const dock = await panel(remembered(), a => a.kind === 'enable' || a.kind === 'disable' ? refused(raw) : undefined)
     await openManage(dock.dialog())
-    await press(buttonNamed(dock.dialog(), '停用桥接'))
+    await press(buttonNamed(dock.dialog(), '停用并撤销全部授权'))
     await press(buttonNamed(dock.dialog(), '确认停用'))
     expect(alertOf(dock.dialog())).toMatch(/^停用桥接：DSH 报错，原因未知（.+）。$/)
     expect(alertOf(dock.dialog())).not.toContain('张三')
@@ -130,7 +130,7 @@ describe('会碰到的代号都有中文', () => {
   it('拒绝已经失效的配对请求：说清楚已失效，不叫人刷新重试', async () => {
     const dock = await panel(remembered({ pending: { id: 'pair-1', code: '482913' } }), a => a.kind === 'pair' ? refused('STALE_PAIR') : undefined)
     await press(buttonNamed(dock.dialog(), '拒绝'))
-    expect(alertOf(dock.dialog())).toBe('拒绝配对：这个配对请求已失效。要连接就让 T3 重新发起配对。')
+    expect(alertOf(dock.dialog())).toBe('拒绝配对：这个配对请求已失效。要连接请让工具重新发起配对。')
   })
   it('任务记录正忙时只请人等一等，不提不存在的原任务', async () => {
     const dock = await panel(remembered(), () => refused('JOURNAL_BUSY'))
@@ -159,7 +159,7 @@ describe('会碰到的代号都有中文', () => {
 
 it.each([
   ['not-simulation-route', '当前模型不是「Flash 1214 · 智能订阅」', '在模型菜单换成它，再点 ↻ 刷新。'],
-  ['permission-bypass', '会话权限是「完全权限」', '把本会话权限换成「只能查看」或「工作区内修改」，再点 ↻ 刷新。'],
+  ['permission-bypass', '会话权限是「完全权限」', '把本会话权限换成「仅可查看」或「工作区内修改」，再点 ↻ 刷新。'],
 ])('用不了时（%s）说原因和一个下一步，不提面板上没有字的按钮', async (reason, why, next) => {
   const dock = await panel(liveView({ sessionId: ID, available: false, reason }), () => undefined)
   expect(textOf(dock.dialog())).toContain(why)
@@ -177,7 +177,7 @@ describe('插件正在重新加载时，不叫人去查插件开没开', () => {
   it.each(['gateway/service-unavailable', 'harness-bridge/not-loaded'])('停用时 %s', async code => {
     const dock = await panel(remembered(), a => a.kind === 'disable' ? Object.assign(new Error('unavailable'), { code }) : undefined)
     await openManage(dock.dialog())
-    await press(buttonNamed(dock.dialog(), '停用桥接'))
+    await press(buttonNamed(dock.dialog(), '停用并撤销全部授权'))
     await press(buttonNamed(dock.dialog(), '确认停用'))
     expect(alertOf(dock.dialog())).toBe('停用桥接：桥接插件没在运行，可能正在重新加载，请稍后再试。')
   })

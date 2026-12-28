@@ -1,6 +1,6 @@
 import {afterEach,expect,it} from 'vitest'
 import {jobs} from '../src/job-api.ts'
-import {closeAll,desk,kit,tick} from './r6/commands/kit.ts'
+import {closeAll,desk,kit,tick} from './suites/commands/kit.ts'
 
 afterEach(closeAll)
 

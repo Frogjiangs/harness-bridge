@@ -6,7 +6,7 @@ import type { PanelAction } from '../src/client/remote.ts'
 import {
   buttonNamed, enabledLiveView, hasButton, liveView, loadClientEntry, loadMergedClientCss,
   press, settleMicrotasks, textOf, type MountedDock,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 type Slot = MountedDock['registrations'][number]
 type Surface = 'dialog' | 'settings'

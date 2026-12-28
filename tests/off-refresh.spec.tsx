@@ -3,7 +3,7 @@ import { act } from 'react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   buttonNamed, enabledLiveView, fieldLabelled, mountRealDock, press, settleMicrotasks, textOf,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 afterEach(() => { vi.useRealTimers() })
 

@@ -1,21 +1,22 @@
 #!/usr/bin/env node
 import { execFileSync, spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
+import { normalizeCliLocale, resolveCliLocale } from '../src/cli-i18n.ts'
 
 const runtimeRange = '^0.3.0-rc.2 || ^0.4.0-rc.1'
 const priorRuntimeVersion = '0.3.0-rc.2'
 const runtimeVersionLabel = '0.3.0-rc.2 / 0.4.0-rc.1 起'
+const runtimeVersionLabelEn = '0.3.0-rc.2 / 0.4.0-rc.1+'
 const desktopExe = 'DeepSeek Harness.exe'
 const SUPPORTED_PLATFORMS = new Set(['win32', 'darwin', 'linux'])
 const desktopHost = '@deepseek-ai/dsh-desktop-host'
 const plugins = ['@personal/dsh-smart-flash', '@personal/harness-bridge'] // rc.2 lab install order
 const packageFiles = ['LICENSE', 'README.md', 'cordis.patch.yml', 'lib/client.js', 'lib/index.js', 'package.json']
-const connectorFiles = ['dsh-bridge.mjs', 'desktop-session.mjs', 'doctor.mjs', 'owner-device.mjs']
 const connectorTempPrefix = '.dsh-connector-tmp-'
 const dependencyFields = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
 const upgradePrefix = 'dsh-desktop-upgrade-'
@@ -65,8 +66,390 @@ rollback 核对旧双包（升级时）和原升级前基线，不要求候选�
 沿用升级时的 --backup-dir，或用 --upgrade-backup 指明报告中的原升级前备份。
 离线回退缺包时，只补离线存储或缓存；保持桌面退出，用同一原备份重新预检。
 --apply 仍需 --backup-dir。工具备份包清单及锁文件，不还原会话、状态库或设备授权。
-推荐同时指定 --connector-dir <固定目录>：成功时会自动同步同版 4 个连接器文件并打印 T3 配置，以后换版不用再改 T3 路径。
-保留两个版本的 tgz、原 DSH_HOME 和授权。切换同版 T3 连接器后重开 DSH，按原任务号复核。`
+推荐同时指定 --connector-dir <固定目录>：成功时会自动同步全部同版连接器文件并打印 T3 配置，以后换版不用再改 T3 路径。
+保留两个版本的 tgz、原 DSH_HOME 和授权。切换同版 T3 连接器后重开 DSH，按原任务号复核。
+可选项：
+  --lang zh|en 或 --lang en|zh  设置输出语言（也可设环境变量 HB_LANG=en|zh；默认跟随系统语言，--lang 优先）。
+  -h, --help                    显示本帮助。`
+
+const usageEn = `DSH Desktop ${runtimeVersionLabelEn} · offline dual-plugin maintenance (Node 24)${releaseVersion ? ` · release ${releaseVersion}` : ''}
+
+node ${releaseVersion ? './deploy-desktop.mjs' : 'harness-bridge/scripts/deploy-desktop.mjs'} [preflight|install|rollback]
+  --app-dir <DSH program directory (macOS accepts .app or .app/Contents)> --dsh-home <existing DSH_HOME>
+  ${releaseVersion ? `[--version ${releaseVersion}] [--package-dir <candidate package directory>]` : '--version <target version> --package-dir <candidate package directory>'}
+  [--previous-version <confirmed previous version> --recovery-dir <previous-version dual-package directory>]
+  [--backup-dir <separate backup directory; created automatically with --apply if missing>] [--offline-local-data <isolated directory containing pnpm-cache>]
+  [--connector-dir <fixed connector directory>] [--apply]
+  [--upgrade-backup <pre-upgrade backup directory from the install report; rollback only>]
+
+${releaseVersion ? `By default this script installs ${releaseVersion} from its own directory; see DEPLOY.md alongside it.\n` : ''}Quit DSH cleanly via "App -> Quit" while DSH is idle (closing the window may only minimize it to the tray; choose "Quit DeepSeek Harness" from the tray/menu bar).
+A first install (both plugins undeclared, disabled, and not installed) and its rollback may omit --previous-version and --recovery-dir;
+the rollback of a first install removes both plugins and restores the original manifest.
+Run read-only preflight first, then install --apply. For rollback run read-only rollback first, then rollback --apply;
+rollback verifies the old dual-package pair (for upgrades) and the original pre-upgrade baseline; it does not require the candidate tgz or --package-dir.
+Reuse the --backup-dir from the upgrade, or pass --upgrade-backup with the pre-upgrade backup path from the install report.
+If an offline rollback lacks packages, only restore the offline store or cache; keep Desktop closed and preflight again with the same original backup.
+--apply still requires --backup-dir. The tool backs up package manifests and lockfiles; it never restores sessions, state stores, or device authorization.
+Passing --connector-dir <fixed directory> is recommended: on success it syncs all connector files for that version and prints the T3 config, so future version changes need no T3 edit.
+Keep both versions' tgz files, the original DSH_HOME, and authorization. After switching the T3 connector to the same version, reopen DSH and check existing jobs by their original job IDs.
+Options:
+  --lang en|zh or --lang zh|en  Set output language (also HB_LANG=en|zh; follows the system language by default; --lang takes precedence).
+  -h, --help                    Show this help.`
+
+const LINUX_APP_DIR_HINT_EN = [
+  'Linux --app-dir must point to an extracted application directory containing the executable and resources; required layout:',
+  '  <app-dir>/',
+  '    deepseek-harness (or DeepSeek Harness)',
+  '    resources/',
+  '      app.asar or app/dsh/',
+  '      runtime/primary-runtime/dependencies/node/bin/node',
+  '      runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs',
+  '  - AppImage: extract it to a stable directory first (for example squashfs-root after --appimage-extract); do not pass the original .AppImage file or a temporary mount directory.',
+  '  - deb: choose the actual installed/extracted application directory (the level containing resources).',
+  '  - tarball (.tar.*): extract it first and choose the directory containing resources (usually the inner directory, not the outer one that only contains the launcher).',
+].join('\n')
+
+let activeLocale = 'zh'
+
+const unsupportedFuseEn = 'Unsupported Electron fuse wire format. Use the bundled Node runtime or update Harness Bridge.'
+const EN_MSG_PREFIX = /[\u3400-\u9fff]/
+
+function localizeDeployError(code, message) {
+  if (activeLocale !== 'en' || !EN_MSG_PREFIX.test(message)) return message
+  if (code === 'ELECTRON_FUSE_WIRE_UNSUPPORTED') return `${code}: ${unsupportedFuseEn}`
+  let msg = message
+  const label = text => String(text)
+    .replace(/候选包/g, 'candidate package').replace(/恢复包/g, 'recovery package')
+    .replace(/已装包/g, 'installed package').replace(/随附 bundle/g, 'bundled package')
+    .replace(/DSH 随附 Node/g, 'DSH bundled Node').replace(/DSH 随附 pnpm/g, 'DSH bundled pnpm')
+    .replace(/DSH 桌面宿主清单/g, 'DSH desktop host manifest')
+    .replace(/DSH 应用包 app\.asar/g, 'DSH application package app.asar')
+    .replace(/DSH 程序目录/g, 'DSH program directory').replace(/DSH 应用资源/g, 'DSH application resources')
+    .replace(/原生插件 CLI/g, 'native plugin CLI').replace(/连接器目录/g, 'connector directory')
+    .replace(/固定连接器目录/g, 'fixed connector directory')
+    .replace(/备份目录的上级路径/g, 'parent of the backup directory')
+    .replace(/固定连接器目录的上级路径/g, 'parent of the fixed connector directory')
+    .replace(/备份目录/g, 'backup directory').replace(/候选包目录/g, 'candidate package directory')
+    .replace(/上个已确认版本的包目录/g, 'previously confirmed release package directory')
+    .replace(/原升级前备份目录/g, 'pre-upgrade backup directory')
+    .replace(/隔离的本地数据目录/g, 'isolated local data directory')
+    .replace(/pnpm 离线缓存/g, 'offline pnpm cache')
+    .replace(/profile 的 pnpm 虚拟存储/g, 'profile pnpm virtual store')
+    .replace(/已有 pnpm 离线存储/g, 'existing offline pnpm store')
+    .replace(/Desktop profile 的 (dependencies|devDependencies|optionalDependencies|peerDependencies) 清单/g, 'Desktop profile $1 list')
+    .replace(/可执行文件/g, 'executable').replace(/ 或 /g, ' or ')
+    .replace(/文件/g, 'file').replace(/目录/g, 'directory')
+  const finish = text => {
+    let out = label(text)
+    if (EN_MSG_PREFIX.test(out)) {
+      const fallback = {
+        PLATFORM: 'Unsupported platform.',
+        ARGS: 'Invalid arguments. Run --help to view supported options.',
+        VERSION: 'Invalid version arguments. Run --help to view supported options.',
+        LOCAL_PATH: 'A local drive path is required.',
+        PATH_MISSING: 'A required path was not found.',
+        PATH_TYPE: 'A path has the wrong type.',
+        JSON: 'Invalid JSON metadata.',
+        RUN_AS_NODE_DISABLED: 'Electron RunAsNode fuse check failed; refusing to run.',
+        HOST_VERSION: 'The selected application is not a supported DSH Desktop version.',
+        WINDOWS: 'Could not locate Windows System32.',
+        PROCESS_CHECK: 'Could not verify the DSH process state.',
+        DESKTOP_RUNNING: 'DSH Desktop is still running; no files were changed.',
+        PROFILE_LOCK: 'A DSH operation lock or marker is still present.',
+        PACKAGE_MISSING: 'A required package file is missing.',
+        PACKAGE_INVALID: 'A package is invalid or incompatible with this DSH version.',
+        RECEIPT_UNVERIFIED: 'A receipt lacks managed package digests; refusing to continue.',
+        PACKAGE_MISMATCH: 'The recorded managed package digests do not match this package.',
+        PNPM_LAYOUT: 'The Desktop profile pnpm layout is invalid.',
+        PROFILE: 'The Desktop profile is invalid or inconsistent.',
+        PLUGIN_CONFLICT: 'A plugin conflicts with existing dependencies, bundles, or install records.',
+        DEPENDENCY_MISSING: 'An existing dependency is not installed.',
+        BUNDLE_MISSING: 'An existing bundle cannot be resolved.',
+        UPGRADE_BACKUP_SCOPE: 'This backup does not belong to the current Desktop profile and version pair.',
+        UPGRADE_BACKUP_INVALID: 'The pre-upgrade backup is invalid or incomplete.',
+        UPGRADE_BACKUP_AMBIGUOUS: 'Could not uniquely identify the pre-upgrade backup.',
+        UPGRADE_BACKUP_REQUIRED: 'No pre-upgrade baseline was found; pass --upgrade-backup or --backup-dir.',
+        ROLLBACK_CONFLICT: 'The profile changed after the previous failure; review it before retrying, without overwriting changes.',
+        CONNECTOR_MISSING: 'The connector directory or one of its files is missing.',
+        CONNECTOR_BUSY: 'A connector file is busy or cannot be overwritten; close T3 sessions using it and retry.',
+        DSH_HOME: 'The --dsh-home path is not a DSH_HOME directory.',
+        BACKUP_LOCATION: 'The backup directory must be a real directory independent of DSH_HOME, the app directory, and package directories.',
+        CONNECTOR_LOCATION: 'The fixed connector directory must be independent of DSH_HOME, app, package, and backup directories.',
+        PRESERVATION: 'Non-target plugins or dependencies changed; keep DSH closed and follow the recovery guidance.',
+        BASELINE: 'The installed plugin baseline does not match the requested versions.',
+        PROFILE_CHANGED: 'The Desktop package state changed during preparation; keep DSH closed and run preflight again.',
+        CLI_FAILED: 'The native offline plugin CLI failed.',
+        TARGET_UNVERIFIED: 'The target plugins could not be verified after the native CLI exited.',
+        DEPLOY_FAILED: 'Deployment failed.',
+        NODE_VERSION: 'This script requires Node 24 or later (including node:sqlite). Please run with DSH\'s bundled Node 24.',
+      }[code] ?? `Deployment failed (${code}). Run --help for usage.`
+      return label(fallback)
+    }
+    return out
+      .replace(/。/g, '.').replace(/；/g, '; ').replace(/，/g, ', ')
+      .replace(/：/g, ': ').replace(/（/g, ' (').replace(/）/g, ')')
+      .replace(/ +\./g, '.').trim()
+  }
+
+  // Committed messages with suffixes are translated as a whole below.
+  if (code === 'PLATFORM') {
+    const m = /^当前平台（(.+?)）不受支持；deploy-desktop\.mjs 仅支持 Windows（win32）、macOS（darwin）与 Linux（linux）。$/.exec(msg)
+    if (m) return `Unsupported platform (${m[1]}); deploy-desktop.mjs supports only Windows (win32), macOS (darwin), and Linux (linux).`
+  }
+  if (code === 'ARGS') {
+    let m = /^未知选项 (.+?)；运行 --help 查看支持的参数。$/.exec(msg)
+    if (m) return `Unknown option ${m[1]}; run --help to view supported options.`
+    m = /^选项 (.+?) 缺少参数值；运行 --help 查看支持的参数。$/.exec(msg)
+    if (m) return `Option ${m[1]} is missing its value; run --help to view supported options.`
+    if (msg === '参数无法解析；运行 --help 查看支持的参数。') return 'Could not parse arguments; run --help to view supported options.'
+    m = /^--lang 只支持 zh 或 en（收到 ([\s\S]*)）。$/.exec(msg)
+    if (m) return `--lang accepts only zh or en (got ${m[1]}).`
+    if (msg === '同一个选项只能指定一次。') return 'Each option may be specified only once.'
+    if (msg === '只接受 preflight、install 或 rollback；--apply 仅用于 install、rollback。') return 'Only preflight, install, or rollback are accepted; --apply is only valid with install or rollback.'
+    if (msg === '--upgrade-backup 只用于 rollback。') return '--upgrade-backup is only valid with rollback.'
+    if (msg === '指定 --recovery-dir 时须同时指定 --previous-version；首次安装及其回退请两者都不指定。') return 'Pass --previous-version together with --recovery-dir; omit both for a first install and its rollback.'
+    m = /^缺少 --(.+?)。$/.exec(msg)
+    if (m) return `Missing --${m[1]}.`
+  }
+  if (code === 'VERSION') {
+    let m = /^此部署工具随 (.+?) 发行，请使用目标版本的部署工具。$/.exec(msg)
+    if (m) return `This deployment tool ships with release ${m[1]}; use the deployment tool from the target release.`
+    if (msg === '须显式指定正式 --version（0.2.x–0.9.x 或 1+.x.y）。') return 'Specify a formal --version explicitly (0.2.x–0.9.x or 1+.x.y).'
+    m = /^--previous-version 必须是早于 (.+?) 的已确认 Bridge 发行（不要填 Smart Flash 的版本）。$/.exec(msg)
+    if (m) return `--previous-version must be an earlier confirmed Bridge release than ${m[1]} (do not enter the Smart Flash version).`
+    if (msg === '须显式指定正式 --version（0.2.x–0.9.x 或 1+.x.y） 和更早、已确认的 --previous-version（填 Bridge 的旧版本，不要填 Smart Flash 的版本）。') return 'Specify a formal --version (0.2.x–0.9.x or 1+.x.y) and an earlier confirmed --previous-version (the old Bridge version, not the Smart Flash version).'
+  }
+  if (code === 'LOCAL_PATH') {
+    const m = /^(.+?) 需要本机盘符路径。$/.exec(msg)
+    if (m) return `${label(m[1])} must be a local drive path.`
+  }
+  if (code === 'PATH_MISSING') {
+    let m = /^找不到(.+?)：([\s\S]+?)。请核对路径后重新预检。$/.exec(msg)
+    if (m) return `Cannot find ${label(m[1])}: ${m[2]}. Check the path and run preflight again.`
+    if (msg === '在 app.asar 中找不到原生插件 CLI；请核对 DSH 程序目录。') return 'Cannot find the native plugin CLI in app.asar; check the DSH program directory.'
+    m = /^在 app\.asar 中找不到(.+?)：([\s\S]+?)。请核对 DSH 程序目录后重新预检。$/.exec(msg)
+    if (m) return `Cannot find ${label(m[1])} in app.asar: ${m[2]}. Check the DSH program directory and run preflight again.`
+    m = /^找不到 DSH 应用资源（(.+?)）：(.+?)。请核对路径后重新预检。$/.exec(msg)
+    if (m) return `Cannot find DSH application resources (${label(m[1])}): ${m[2]}. Check the path and run preflight again.`
+    m = /^找不到备份目录的上级路径：(.+?)。请核对路径后重新预检。$/.exec(msg)
+    if (m) return `Cannot find the parent of the backup directory: ${m[1]}. Check the path and run preflight again.`
+    m = /^找不到固定连接器目录的上级路径：(.+?)。请核对路径后重新预检。$/.exec(msg)
+    if (m) return `Cannot find the parent of the fixed connector directory: ${m[1]}. Check the path and run preflight again.`
+  }
+  if (code === 'PATH_TYPE') {
+    const m = /^(.+?) 不是(文件|目录)。$/.exec(msg)
+    if (m) return `${label(m[1])} is not a ${m[2] === '文件' ? 'file' : 'directory'}.`
+  }
+  if (code === 'JSON') {
+    let m = /^(.+?) 格式无效。$/.exec(msg)
+    if (m) return `Invalid ${label(m[1])} format.`
+    if (msg === 'DSH app.asar 头信息不完整。') return 'DSH app.asar header is incomplete.'
+    if (msg === 'DSH app.asar 头大小异常。') return 'DSH app.asar header size is invalid.'
+    if (msg === '无法读取 DSH app.asar 头。') return 'Unable to read the DSH app.asar header.'
+    m = /^无法从 app\.asar 读取(.+?)。$/.exec(msg)
+    if (m) return `Unable to read ${label(m[1])} from app.asar.`
+  }
+  if (code === 'RUN_AS_NODE_DISABLED') {
+    let m = /^(.+?) 的 Electron RunAsNode 熔丝未开启，以 Node 模式调用会误拉起 DSH 桌面窗口，已拒绝执行。$/.exec(msg)
+    if (m) return `Electron RunAsNode fuse is disabled for ${label(m[1])}; invoking it in Node mode would launch the DSH Desktop window, so execution was refused.`
+    m = /^无法在 (.+?) 中校验 Electron RunAsNode 熔丝（未找到熔丝区），已拒绝执行以避免误拉起桌面窗口；请核对 --app-dir 是否指向真实的 DSH Desktop 程序目录。$/.exec(msg)
+    if (m) return `Could not verify the Electron RunAsNode fuse in ${label(m[1])} (fuse sentinel not found); execution was refused to avoid launching the Desktop window. Check that --app-dir points to the real DSH Desktop program directory.`
+  }
+  if (code === 'HOST_VERSION') {
+    const m = /^所选程序目录必须是 DSH Desktop (.+?)（检测到 (.+?)）。$/.exec(msg)
+    if (m) return `The selected program directory must be DSH Desktop ${m[1]} (detected ${m[2] === '未知' ? 'unknown' : m[2]}).`
+  }
+  if (code === 'WINDOWS') return msg === '无法定位 Windows System32。' ? 'Could not locate Windows System32.' : finish(msg)
+  if (code === 'PROCESS_CHECK') return msg === '无法确认 DSH 进程状态；请检查 Windows PowerShell 进程查询。' ? 'Could not verify the DSH process state; check the Windows PowerShell process query.' : finish(msg)
+  if (code === 'DESKTOP_RUNNING') {
+    let m = /^DSH Desktop 仍在运行（(\d+) 个进程，PID ([\s\S]*?)）；未改动任何文件。([\s\S]*)$/.exec(msg)
+    if (m) {
+      const header = `DSH Desktop is still running (${m[1]} process${m[1] === '1' ? '' : 'es'}, PID ${m[2]}); no files were changed.`
+      if (m[3].includes('Windows')) return `${header} Quit DSH cleanly via "App -> Quit" (closing the window only minimizes it to the tray; if minimized, choose "Quit DeepSeek Harness" from the Windows tray menu and confirm); after quitting, the process may still be finishing, so wait about ten seconds and rerun the same command.`
+      if (m[3].includes('Cmd+Q')) return `${header} Quit DSH cleanly via "App -> Quit" (or press Cmd+Q / choose Quit DeepSeek Harness from the menu bar); after quitting, the process may still be finishing, so wait about ten seconds and rerun the same command.`
+      return `${header} Quit DSH cleanly via "App -> Quit" (closing the window may leave it in the tray or background; choose "Quit DeepSeek Harness" from the tray menu and confirm); after quitting, the process may still be finishing, so wait about ten seconds and rerun the same command.`
+    }
+  }
+  if (code === 'PROFILE_LOCK') {
+    const m = /^检测到 ([\s\S]+?)；请等原生操作正常结束或先核实遗留占用。$/.exec(msg)
+    if (m) {
+      let lock = m[1]
+      lock = lock.replace(/（当前环境无法调用 ps 检查进程，已由锁文件拦截，DSH 可能仍在运行）/, ' (ps process inspection is unavailable in this environment, so the lock file blocked the run; DSH may still be running)')
+      return `Detected ${lock}; wait for the native operation to finish or verify whether the lock is stale.`
+    }
+  }
+  if (code === 'PACKAGE_MISSING') {
+    const m = /^(.+?)缺少 (.+?)。$/.exec(msg)
+    if (m) return `${label(m[1])} is missing ${m[2]}.`
+  }
+  if (code === 'PACKAGE_INVALID') {
+    let m = /^(.+?) (.+?) 仅支持 DSH (.+?)，与当前 DSH (.+?) 不兼容。$/.exec(msg)
+    if (m) return `${label(m[1])} ${m[2]} supports only DSH ${m[3]} and is incompatible with the current DSH ${m[4]}.`
+    m = /^(.+?) (.+?) 无法读取或与正式包的名称、版本、宿主或文件清单不符。$/.exec(msg)
+    if (m) return `${label(m[1])} ${m[2]} is unreadable or does not match the official package name, version, host, or file list.`
+  }
+  if (code === 'RECEIPT_UNVERIFIED') {
+    const m = /^(.+?)缺少受管插件的包摘要，无法确认当前(.+?)与已安装内容一致。原升级前备份和回退基线保持不动；请核实实际已装插件与回退基线，或提升版本号后重新打包。$/.exec(msg)
+    if (m) return `${label(m[1])} is missing managed package digests, so the current ${label(m[2])} cannot be verified against the installed content. The pre-upgrade backup and rollback baseline were left untouched; verify the actually installed plugins against the rollback baseline, or bump the version and repackage.`
+  }
+  if (code === 'PACKAGE_MISMATCH') {
+    const m = /^(.+?)记录的受管插件摘要与本次(.+?)不一致（同版本号换包）。不会跳过安装或新建同版本基线，原升级前备份和回退基线保持不动；请核实实际已装插件与回退基线，或提升版本号后重新打包。$/.exec(msg)
+    if (m) return `${label(m[1])} records managed package digests that do not match this ${label(m[2])} (same-version repackage). Installation will not be skipped and no same-version baseline will be created; the pre-upgrade backup and rollback baseline were left untouched. Verify the actually installed plugins against the rollback baseline, or bump the version and repackage.`
+  }
+  if (code === 'PNPM_LAYOUT') {
+    let m = /^找不到 Desktop profile 的 pnpm 安装元数据（(.+?)）。如果是全新安装的 DSH Desktop，请先打开 DSH 初始化一次插件环境后再重试，并核对 --dsh-home 是否指向当前使用的 DSH 数据目录。$/.exec(msg)
+    if (m) return `Cannot find the Desktop profile pnpm metadata (${m[1]}). If this is a fresh DSH Desktop install, open DSH once to initialize its plugin environment, then retry and verify --dsh-home points to the DSH data directory you use.`
+    if (msg === 'pnpm virtualStoreDir 不属于当前 profile，或 storeDir 无效；请先准备可独立运行的 Desktop profile。') return 'pnpm virtualStoreDir does not belong to the current profile, or storeDir is invalid; prepare a self-contained Desktop profile first.'
+  }
+  if (code === 'PROFILE') {
+    if (msg === '所选目录不是已初始化、含原生宿主的 Desktop profile，或 bundle 清单有重名。') return 'The selected directory is not an initialized Desktop profile with the native host, or the bundle list has duplicates.'
+    let m = /^Desktop profile 的 (.+?) 清单无效。$/.exec(msg)
+    if (m) return `The Desktop profile ${m[1]} list is invalid.`
+    m = /^已解析包 (.+?) 的清单缺有效名称或版本。$/.exec(msg)
+    if (m) return `The manifest of resolved package ${m[1]} is missing a valid name or version.`
+  }
+  if (code === 'PLUGIN_CONFLICT') {
+    const m = /^(.+?) 与现有依赖、bundle 或安装记录冲突；请先恢复一致的 Desktop profile。$/.exec(msg)
+    if (m) return `${m[1]} conflicts with existing dependencies, bundles, or install records; restore a consistent Desktop profile first.`
+  }
+  if (code === 'DEPENDENCY_MISSING') {
+    const m = /^现有依赖 (.+?) 未安装；请先恢复该 profile 的依赖。$/.exec(msg)
+    if (m) return `Existing dependency ${m[1]} is not installed; restore the profile dependencies first.`
+  }
+  if (code === 'BUNDLE_MISSING') {
+    const m = /^现有 bundle (.+?) 无法解析；请先恢复该 bundle。$/.exec(msg)
+    if (m) return `Existing bundle ${m[1]} cannot be resolved; restore that bundle first.`
+  }
+  if (code === 'UPGRADE_BACKUP_SCOPE') return msg === '该备份不属于当前 Desktop profile 和版本对。' ? 'This backup does not belong to the current Desktop profile and version pair.' : finish(msg)
+  if (code === 'UPGRADE_BACKUP_INVALID') {
+    if (msg.includes('升级前基线格式不完整')) return 'Invalid pre-upgrade backup: the baseline record is incomplete.'
+    if (msg.includes('package.json 或 pnpm-lock.yaml 缺失或与升级前记录不一致')) return 'Invalid pre-upgrade backup: package.json or pnpm-lock.yaml is missing or does not match the pre-upgrade record.'
+    if (msg.includes('首次安装前基线不应包含目标插件')) return 'Invalid pre-upgrade backup: a first-install baseline must not contain the target plugins.'
+    if (msg.includes('非目标 bundle 或依赖的原解析记录缺失或无效')) return 'Invalid pre-upgrade backup: original resolution records for non-target bundles or dependencies are missing or invalid.'
+    let m = /^不能使用升级前备份 (.+?)：([\s\S]+?) 保持 DSH 退出；找回安装报告中的原备份，用 --upgrade-backup 指定后重新预检。$/.exec(msg)
+    if (m) return `Cannot use pre-upgrade backup ${m[1]}: ${label(translateSimpleBackupReason(m[2]))} Keep DSH closed; restore the original backup from the install report, pass it with --upgrade-backup, and run preflight again.`
+    if (msg === '上次回退失败回执无法读取；保持 DSH 退出，按原备份核对实际包状态。') return 'The previous rollback failure receipt is unreadable; keep DSH closed and verify the actual package state against the original backup.'
+    if (msg === '上次回退失败回执不属于该升级前备份或不完整；需人工核对实际包状态。') return 'The previous rollback failure receipt does not belong to this pre-upgrade backup or is incomplete; verify the actual package state manually.'
+    if (msg === '安装完成回执无法读取；保持 DSH 退出，按原备份核对实际包状态。') return 'The install completion receipt is unreadable; keep DSH closed and verify the actual package state against the original backup.'
+    if (msg === '安装完成回执不属于该升级前备份或不完整；保持 DSH 退出，按原备份核对实际包状态。') return 'The install completion receipt does not belong to this pre-upgrade backup or is incomplete; keep DSH closed and verify the actual package state against the original backup.'
+    if (msg === '没有可核对的安装失败回执；请用原备份手动核对非目标 bundle 和依赖，不覆盖当前清单。') return 'There is no install failure receipt to compare; manually verify non-target bundles and dependencies against the original backup without overwriting the current manifest.'
+  }
+  if (code === 'ROLLBACK_CONFLICT') {
+    if (msg.startsWith('清单、锁文件或已装包在上次回退失败后有改动')) return 'The manifest, lockfile, or installed packages changed after the previous rollback failure. Keep DSH closed and review those changes; they will not be overwritten automatically.'
+    const m = /^(.+?) 当前状态不属于该次安装留下的可核对故障，或后来又有改动。保持 DSH 退出，用原备份的 package\.json 和解析记录核对，先用原离线包恢复缺失项；不要覆盖后续改动或会话数据。$/.exec(msg)
+    if (m) return `${translateDifference(m[1])} The current state is not the verifiable failure left by that install, or it changed later. Keep DSH closed, verify against the original backup package.json and resolution records, restore missing items from the original offline packages first, and do not overwrite later changes or session data.`
+  }
+  if (code === 'CONNECTOR_MISSING') {
+    let m = /^(.+?)缺少 connector 目录：(.+?)。$/.exec(msg)
+    if (m) return `${label(m[1])} is missing the connector directory: ${m[2]}.`
+    m = /^(.+?)的 connector 目录缺少 (.+?)。$/.exec(msg)
+    if (m) return `The connector directory of ${label(m[1])} is missing ${m[2]}.`
+  }
+  if (code === 'CONNECTOR_BUSY') {
+    const m = /^固定连接器目录中的 (.+?) 正在被占用或无权覆盖（(.+?)），可能仍有已打开的 T3 会话在使用旧连接器。请关闭占用连接器的 T3 会话后，用同一条命令重跑（DSH 双插件已完成切换，不需要重新安装）。涉及：(.+?)。$/.exec(msg)
+    if (m) return `${m[1]} in the fixed connector directory is busy or cannot be overwritten (${m[2]}); an open T3 session may still be using the old connector. Close T3 sessions using the connector and rerun the same command (the DSH plugins have already switched; no reinstall is needed). Path: ${m[3]}.`
+  }
+  if (code === 'DSH_HOME') {
+    const m = /^(.+?) 不是 DSH_HOME：找不到其中的 (.+?)。DSH_HOME 默认是 (.+?)；改正 --dsh-home 后重新预检。$/.exec(msg)
+    if (m) return `${m[1]} is not a DSH_HOME: ${m[2]} was not found there. The default DSH_HOME is ${m[3]}; fix --dsh-home and run preflight again.`
+  }
+  if (code === 'BACKUP_LOCATION') {
+    let m = /^备份目录不能是符号链接：(.+?)。请改用真实的独立目录。$/.exec(msg)
+    if (m) return `The backup directory cannot be a symbolic link: ${m[1]}. Use a real separate directory instead.`
+    if (msg === '备份目录须独立于 DSH_HOME、应用目录和包目录。') return 'The backup directory must be independent of DSH_HOME, the app directory, and package directories.'
+    if (msg === '原升级前备份须独立于 DSH_HOME 和包目录。') return 'The original pre-upgrade backup must be independent of DSH_HOME and package directories.'
+  }
+  if (code === 'CONNECTOR_LOCATION') return msg === '固定连接器目录须独立于 DSH_HOME、应用目录、包目录和备份目录。' ? 'The fixed connector directory must be independent of DSH_HOME, the app directory, package directories, and the backup directory.' : finish(msg)
+  if (code === 'UPGRADE_BACKUP_AMBIGUOUS') {
+    let m = /^无法唯一确认原升级前备份：([\s\S]+?)。请从原安装报告取确切路径，用 --upgrade-backup 指定。$/.exec(msg)
+    if (m) return `Cannot uniquely identify the pre-upgrade backup: ${m[1]}. Take the exact path from the original install report and pass it with --upgrade-backup.`
+    m = /^现有升级前记录无法确认归属：([\s\S]+?)。先核对原安装报告，不要从可能已受损的 profile 创建新基线。$/.exec(msg)
+    if (m) return `Existing pre-upgrade records cannot be attributed: ${m[1]}. Check the original install report first; do not create a new baseline from a possibly damaged profile.`
+    m = /^发现多份属于当前 profile 和版本对的升级前记录：([\s\S]+?)。不会自动猜测；请从原安装报告取原备份，用 rollback --upgrade-backup 指定，或整理备份目录后再重试。$/.exec(msg)
+    if (m) return `Multiple pre-upgrade records belong to the current profile and version pair: ${m[1]}. The tool will not guess; take the original backup from the install report, pass it with rollback --upgrade-backup, or clean up the backup directory and retry.`
+    m = /^有多次未完成的安装记录：([\s\S]+?)。请从安装报告取确切路径，用 --upgrade-backup 预检 rollback。$/.exec(msg)
+    if (m) return `There are multiple unfinished install records: ${m[1]}. Take the exact path from the install report and preflight rollback with --upgrade-backup.`
+  }
+  if (code === 'UPGRADE_BACKUP_REQUIRED') {
+    if (msg.startsWith('未找到本 profile 和版本对的升级前基线')) return 'No pre-upgrade baseline was found for this profile and version pair. Reuse the --backup-dir from the upgrade, or take the path from the original install report and pass --upgrade-backup. If only old package manifests exist without original resolution records, verify the original bundles and dependencies manually before rolling back automatically.'
+  }
+  if (code === 'PRESERVATION') {
+    let m = /^(.+?) 不要重新安装建立新基线；正常退出后用原备份预检 rollback。$/.exec(msg)
+    if (m) return `${translateDifference(m[1])} Do not reinstall to create a new baseline; after exiting cleanly, preflight rollback with the original backup.`
+    m = /^(.+?) 保持 DSH 退出；按升级前备份核对、恢复非目标项，修复后再预检 rollback。$/.exec(msg)
+    if (m) return `${translateDifference(m[1])} Keep DSH closed; verify against the pre-upgrade backup, restore non-target items, and preflight rollback after fixing them.`
+    m = /^(.+?) 保持 DSH 退出；先用原升级前备份预检 rollback，不要重试安装。$/.exec(msg)
+    if (m) return `${translateDifference(m[1])} Keep DSH closed; preflight rollback with the original pre-upgrade backup first, and do not retry the install.`
+    m = /^独立安装的 (.+?)@(.+?) 状态发生变化；保持桌面退出。$/.exec(msg)
+    if (m) return `The independently installed ${m[1]}@${m[2]} changed state; keep Desktop closed.`
+  }
+  if (code === 'BASELINE') {
+    if (msg === '当前 Desktop profile 已存在这两款插件；升级请同时指定 --previous-version 和 --recovery-dir，只有两款都未声明、未启用、未安装时才能首次安装。') return 'Both plugins already exist in the current Desktop profile; specify --previous-version and --recovery-dir together for an upgrade. A first install requires both plugins to be undeclared, disabled, and not installed.'
+    let m = /^当前双插件状态与首次安装 (.+?) 不符；请先检查 rollback。$/.exec(msg)
+    if (m) return `The current dual-plugin state does not match a first install of ${m[1]}; check rollback first.`
+    m = /^检测到独立 Smart Flash (.+?)，本次仅更新 Bridge（保留该 Smart Flash，不调整）。当前 Bridge 实际为 (.+?)，与 --previous-version (.+?) 不符；请把 --previous-version 改为 (.+?)、--recovery-dir 改为 (.+?) 的发行目录后再重新预检。$/.exec(msg)
+    if (m) return `Detected an independent Smart Flash ${m[1]}; this run updates Bridge only (keeping that Smart Flash unchanged). The actual Bridge is ${m[2]}, which does not match --previous-version ${m[3]}; set --previous-version to ${m[4]} and --recovery-dir to the ${m[5]} release directory, then run preflight again.`
+    m = /^检测到独立 Smart Flash (.+?)，本次仅更新 Bridge（保留该 Smart Flash，不调整）。当前 Bridge 实际为 (.+?)，与 --previous-version (.+?) 及目标版本 (.+?) 不符；请核对实际 Bridge 版本和目标发行目录后再重新预检。$/.exec(msg)
+    if (m) return `Detected an independent Smart Flash ${m[1]}; this run updates Bridge only (keeping that Smart Flash unchanged). The actual Bridge is ${m[2]}, which does not match --previous-version ${m[3]} and target version ${m[4]}; check the actual Bridge version and target release directory, then run preflight again.`
+    m = /^当前实际已装双插件均为 (.+?)（([\s\S]+?)），与 --previous-version (.+?) 不符；请把 --previous-version 改为 (.+?)、--recovery-dir 改为 (.+?) 的发行目录后再重新预检。$/.exec(msg)
+    if (m) return `Both plugins are actually installed at ${m[1]} (${label(m[2])}), which does not match --previous-version ${m[3]}; set --previous-version to ${m[4]} and --recovery-dir to the ${m[5]} release directory, then run preflight again.`
+    m = /^当前实际已装双插件均为 (.+?)（([\s\S]+?)），与 --previous-version (.+?) 及目标版本 (.+?) 不符；请核对实际版本和目标发行目录后再重新预检。$/.exec(msg)
+    if (m) return `Both plugins are actually installed at ${m[1]} (${label(m[2])}), which does not match --previous-version ${m[3]} and target version ${m[4]}; check the actual version and target release directory, then run preflight again.`
+    m = /^当前双插件不是同版 (.+?)（实际：([\s\S]+?)）；状态不齐时请先检查 rollback。$/.exec(msg)
+    if (m) return `The dual plugins are not both at version ${m[1]} (actual: ${label(m[2])}); if the state is inconsistent, check rollback first.`
+    if (msg === '当前有不属于本次首次安装的目标版本') return 'The current installation contains plugins that do not belong to this first install target version; check the versions.'
+    m = /^当前有不属于本次首次安装 (.+?) 的已装插件，请核对版本。$/.exec(msg)
+    if (m) return `Installed plugins do not belong to this first install of ${m[1]}; check the versions.`
+    m = /^检测到独立 Smart Flash (.+?)，本次仅回退 Bridge（保留该 Smart Flash，不调整）。当前 Bridge 实际为 (.+?)，与 (.+?) → (.+?) 不符，请核对 Bridge 版本。$/.exec(msg)
+    if (m) return `Detected an independent Smart Flash ${m[1]}; this run rolls back Bridge only (keeping that Smart Flash unchanged). The actual Bridge is ${m[2]}, which does not match ${m[3]} -> ${m[4]}; check the Bridge version.`
+    m = /^当前有不属于本次 (.+?) → (.+?) 的已装插件，请核对版本。$/.exec(msg)
+    if (m) return `Installed plugins do not belong to this ${m[1]} -> ${m[2]} operation; check the versions.`
+  }
+  if (code === 'PROFILE_CHANGED') return msg === 'Desktop 包状态在准备期间发生变化；请保持退出，重新预检，未写入 profile。' ? 'The Desktop package state changed during preparation; keep DSH closed, run preflight again, and nothing was written to the profile.' : finish(msg)
+  if (code === 'CLI_FAILED') {
+    msg = msg.replace(/退出码 (\d+)/g, 'exit code $1').replace(/回到 (\d+\.\d+\.\d+)/g, 'return to $1')
+    let m = /^原生离线插件 CLI 失败（(.+?)）。([\s\S]*?)已记录本次回退留下的状态。保持桌面退出，核对(原恢复包、)?离线存储或缓存，再用原升级前备份预检 rollback。$/.exec(msg)
+    if (m) return `Native offline plugin CLI failed (${m[1]}). ${m[2].trim() ? translateDifference(m[2].trim()) + ' ' : ''}The state left by this rollback has been recorded. Keep Desktop closed, verify the ${m[3] ? 'original recovery package and the ' : ''}offline store or cache, and preflight rollback again with the original pre-upgrade backup.`
+    m = /^原生离线插件 CLI 失败（(.+?)）。保持桌面退出；补齐离线存储或缓存后用同一命令重跑安装，或先预检 rollback (.+?)。$/.exec(msg)
+    if (m) return `Native offline plugin CLI failed (${m[1]}). Keep Desktop closed; restore the offline store or cache and rerun the same install command, or preflight rollback (${m[2] === '移除这两款插件' ? 'remove both plugins' : label(m[2])}) first.`
+    m = /^(?:失败|Native offline plugin CLI failed).*?原生离线插件 CLI 失败（(.+?)）。/.exec(msg)
+    if (m) return `Native offline plugin CLI failed (${m[1]}).`
+    m = /原生离线插件 CLI 失败（(.+?)）。/.exec(msg)
+    if (m) return finish(msg.replace(m[0], `Native offline plugin CLI failed (${m[1]}). `)
+      .replace(/保持桌面退出/, 'Keep Desktop closed')
+      .replace(/已记录本次回退留下的状态/, 'The state left by this rollback has been recorded'))
+  }
+  if (code === 'TARGET_UNVERIFIED') {
+    if (msg === '原生 CLI 退出后目标插件仍未彻底移除；保持桌面退出。') return 'The target plugins were not completely removed after the native CLI exited; keep Desktop closed.'
+    const m = /^原生 CLI 退出后未核实已选 bundle 均为 (.+?)；保持桌面退出。$/.exec(msg)
+    if (m) return `Could not verify that the selected bundles are all at ${m[1]} after the native CLI exited; keep Desktop closed.`
+  }
+  return finish(msg)
+}
+
+function translateSimpleBackupReason(text) {
+  return text
+    .replace(/升级前基线格式不完整。/g, 'the baseline record is incomplete.')
+    .replace(/package\.json 或 pnpm-lock\.yaml 缺失或与升级前记录不一致。/g, 'package.json or pnpm-lock.yaml is missing or does not match the pre-upgrade record.')
+    .replace(/首次安装前基线不应包含目标插件。/g, 'a first-install baseline must not contain the target plugins.')
+    .replace(/非目标 bundle 或依赖的原解析记录缺失或无效。/g, 'original resolution records for non-target bundles or dependencies are missing or invalid.')
+}
+
+function translateDifference(text) {
+  let out = labelText(text)
+  out = out.replace(/非目标 bundle 的启用状态、顺序或解析结果发生变化(?:：([\s\S]+?))?。/g, (_, names) => `Non-target bundle enablement, order, or resolution changed${names ? `: ${names}` : ''}.`)
+  out = out.replace(/非目标依赖的 (dependencies|devDependencies|optionalDependencies|peerDependencies) 声明发生变化：([\s\S]+?)。/g, (_, field, names) => `Non-target ${field} declarations changed: ${names}.`)
+  out = out.replace(/非目标依赖 (.+?) 的可用状态或已装版本发生变化。/g, (_, name) => `Non-target dependency ${name} availability or installed version changed.`)
+  out = out.replace(/。$/, '.')
+  if (EN_MSG_PREFIX.test(out)) out = 'Non-target bundles or dependencies changed.'
+  return out
+}
+
+function labelText(text) {
+  return String(text)
+    .replace(/候选包/g, 'candidate package').replace(/恢复包/g, 'recovery package')
+    .replace(/已装包/g, 'installed package').replace(/随附 bundle/g, 'bundled package')
+}
 
 class DeployError extends Error {
   constructor(code, message) {
@@ -75,7 +458,7 @@ class DeployError extends Error {
   }
 }
 
-function fail(code, message) { throw new DeployError(code, message) }
+function fail(code, message) { throw new DeployError(code, activeLocale === 'en' ? localizeDeployError(code, message) : message) }
 
 function assertSupportedPlatform(platform) {
   if (!SUPPORTED_PLATFORMS.has(platform)) {
@@ -107,14 +490,39 @@ const systemFaults = {
   ENOSPC: '磁盘空间不足', EDQUOT: '磁盘配额已满', EBUSY: '文件被其他程序占用', EPERM: '没有写入权限或文件被占用',
   EACCES: '没有写入权限', EROFS: '目标磁盘只读', EMFILE: '打开的文件过多', ENAMETOOLONG: '路径过长',
 }
+const systemFaultsEn = {
+  ENOSPC: 'No disk space left', EDQUOT: 'Disk quota exceeded', EBUSY: 'File is in use by another process', EPERM: 'No write permission or file is in use',
+  EACCES: 'No write permission', EROFS: 'Target disk is read-only', EMFILE: 'Too many open files', ENAMETOOLONG: 'Path is too long',
+}
+
+function optionParseFailure(error, argv) {
+  const text = String(error?.message ?? '')
+  const unknown = /Unknown option '([^']+)'/.exec(text)
+  if (unknown) return `未知选项 ${unknown[1]}；运行 --help 查看支持的参数。`
+  const missing = /Option '([^']+)' argument missing/.exec(text)
+  if (missing) return `选项 ${missing[1]} 缺少参数值；运行 --help 查看支持的参数。`
+  if (/Unknown option|ERR_PARSE_ARGS_UNKNOWN_OPTION/.test(text)) {
+    const token = argv.find(arg => typeof arg === 'string' && /^-[^-]|^--[^-]/.test(arg) && !arg.startsWith('--lang'))
+      ?? argv.find(arg => typeof arg === 'string' && /^-[^-]|^--[^-]/.test(arg)) ?? '(unknown)'
+    return `未知选项 ${token}；运行 --help 查看支持的参数。`
+  }
+  return '参数无法解析；运行 --help 查看支持的参数。'
+}
 
 function optionsFrom(argv) {
   if (!argv.length) return { help: true }
   const paths = ['app-dir', 'dsh-home', 'package-dir', 'recovery-dir', 'backup-dir', 'offline-local-data', 'upgrade-backup', 'connector-dir']
-  const { values, positionals, tokens } = parseArgs({ args: argv, allowPositionals: true, tokens: true, options: {
-    ...Object.fromEntries([...paths, 'version', 'previous-version'].map(key => [key, { type: 'string' }])),
-    apply: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
-  } })
+  let parsed
+  try {
+    parsed = parseArgs({ args: argv, allowPositionals: true, tokens: true, options: {
+      ...Object.fromEntries([...paths, 'version', 'previous-version'].map(key => [key, { type: 'string' }])),
+      apply: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, lang: { type: 'string' },
+    } })
+  } catch (error) {
+    fail('ARGS', optionParseFailure(error, argv))
+  }
+  const { values, positionals, tokens } = parsed
+  if (values.lang !== undefined && !normalizeCliLocale(values.lang)) fail('ARGS', `--lang 只支持 zh 或 en（收到 ${values.lang}）。`)
   if (values.help) return { help: true }
   const names = tokens.filter(t => t.kind === 'option').map(t => t.name)
   if (new Set(names).size !== names.length) fail('ARGS', '同一个选项只能指定一次。')
@@ -135,8 +543,8 @@ function optionsFrom(argv) {
   if (hasPrevious) {
     if (values['previous-version'] === undefined) fail('ARGS', '指定 --recovery-dir 时须同时指定 --previous-version；首次安装及其回退请两者都不指定。')
     if (!versionPattern.test(previousVersion) || releaseOrder(previousVersion, version) >= 0) {
-      fail('VERSION', releaseVersion ? `--previous-version 必须是早于 ${releaseVersion} 的已确认发行。`
-        : '须显式指定正式 --version（0.2.x–0.9.x 或 1+.x.y） 和更早、已确认的 --previous-version。')
+      fail('VERSION', releaseVersion ? `--previous-version 必须是早于 ${releaseVersion} 的已确认 Bridge 发行（不要填 Smart Flash 的版本）。`
+        : '须显式指定正式 --version（0.2.x–0.9.x 或 1+.x.y） 和更早、已确认的 --previous-version（填 Bridge 的旧版本，不要填 Smart Flash 的版本）。')
     }
   }
   const pathArg = (key, required) => {
@@ -322,6 +730,11 @@ export function readElectronFuses(exe) {
     if (at < 0) return null
     const h = Buffer.alloc(64)
     const headerBytes = readSync(fd, h, 0, 64, at + FUSE_SENTINEL.length)
+    if (headerBytes > 0 && h[0] !== 1) {
+      fail('ELECTRON_FUSE_WIRE_UNSUPPORTED',
+        'ELECTRON_FUSE_WIRE_UNSUPPORTED: 不支持此 Electron 熔丝格式，请改用随附的 Node 或升级桥接器。 ' +
+        unsupportedFuseEn)
+    }
     if (headerBytes < 2) return null
     const count = Math.min(h[1], headerBytes - 2, 62)
     const fuses = {}
@@ -331,6 +744,49 @@ export function readElectronFuses(exe) {
     closeSync(fd)
   }
 }
+
+/**
+ * Executables that may carry Electron's fuse wire. The main program always comes first;
+ * when it sits inside a macOS .app bundle (`.../Contents/MacOS/<program>`), the Electron
+ * Framework's two binary locations are checked as well. A broken framework symlink is
+ * ignored so a main program that carries its own fuses still works.
+ */
+export function electronFuseCandidates(exePath) {
+  const main = resolve(exePath)
+  const candidates = [main]
+  const seen = new Set([main])
+  const add = candidate => {
+    if (!exists(candidate)) return
+    try {
+      const canonical = localPath(realpathSync(candidate), 'Electron Framework')
+      if (seen.has(canonical) || !statSync(canonical).isFile()) return
+      seen.add(canonical)
+      candidates.push(canonical)
+    } catch { /* ignore broken framework symlink when the main program carries fuses */ }
+  }
+  const macosDir = dirname(main)
+  if (basename(macosDir) === 'MacOS' && basename(dirname(macosDir)) === 'Contents') {
+    const contentsDir = dirname(macosDir)
+    for (const fwRel of [
+      join('Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework'),
+      join('Frameworks', 'Electron Framework.framework', 'Electron Framework'),
+    ]) add(join(contentsDir, fwRel))
+  }
+  return candidates
+}
+
+const LINUX_APP_DIR_HINT = [
+  'Linux --app-dir 需要指向已展开、包含可执行文件与 resources 的应用目录，所需相对结构：',
+  '  <app-dir>/',
+  '    deepseek-harness（或 DeepSeek Harness）',
+  '    resources/',
+  '      app.asar 或 app/dsh/',
+  '      runtime/primary-runtime/dependencies/node/bin/node',
+  '      runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs',
+  '  - AppImage：请先展开到稳定目录（例如 --appimage-extract 后的 squashfs-root），不要直接传原始 .AppImage 文件或临时挂载目录。',
+  '  - deb：请选择实际安装/解包后的应用目标目录（包含 resources 的层级）。',
+  '  - tarball（.tar.*）：请先解压，选择内含 resources 的那层目录（通常是内层目录，不是只含启动器的外层）。',
+].join('\n')
 
 function resolveWindowsLayout(appDir) {
   const exePath = existing(join(appDir, desktopExe), 'file', desktopExe)
@@ -361,22 +817,7 @@ function resolveAppLayout(appDir, platform = process.platform, { allowWinFixture
     const runtime = join(resourcesDir, 'runtime', 'primary-runtime', 'dependencies')
     const nodePath = existing(join(runtime, 'node', 'bin', 'node'), 'file', 'DSH 随附 Node')
     existing(join(runtime, 'pnpm', 'bin', 'pnpm.mjs'), 'file', 'DSH 随附 pnpm')
-    const fuseCandidates = [exePath]
-    const seenFuse = new Set([exePath])
-    for (const fwRel of [
-      join('Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework'),
-      join('Frameworks', 'Electron Framework.framework', 'Electron Framework'),
-    ]) {
-      const fwPath = join(contentsDir, fwRel)
-      if (!exists(fwPath)) continue
-      try {
-        const canonicalFw = existing(fwPath, 'file', 'Electron Framework')
-        if (!seenFuse.has(canonicalFw)) {
-          seenFuse.add(canonicalFw)
-          fuseCandidates.push(canonicalFw)
-        }
-      } catch { /* ignore broken framework symlink when exe itself carries fuses */ }
-    }
+    const fuseCandidates = electronFuseCandidates(exePath)
     const protectedDirs = [appDir]
     if (directContents && basename(appDir) === 'Contents') {
       const bundleDir = dirname(appDir)
@@ -471,12 +912,55 @@ function windowsSystem32() {
 }
 
 const POSIX_DSH_COMM_RE = /^(?:deepseek-harnes(?:s)?|DeepSeek Harnes(?:s)?(?: Helper(?: \([^)]+\))?)?)(?:\s+(.*)|\s*)$/
+const POSIX_DSH_COMM_NAME_RE = /^(?:deepseek-harnes(?:s)?|DeepSeek Harnes(?:s)?(?: Helper(?: \([^)]+\))?)?)$/
+const POSIX_DSH_COMM_PATH_RE = /^\/[^\n]*\/(?:deepseek-harness|DeepSeek Harness(?: Helper(?: \([^)]+\))?)?)$/
+const POSIX_DSH_ARGS_GUARD_RE = /(?:^|[\s/])(?:deepseek-harness|deepseek-harnes|DeepSeek Harness(?: Helper(?: \([^)]+\))?)?|DeepSeek Harnes)(?=\s|$)/
 const POSIX_DSH_REPEATED_PATH_RE = /^(\/[^\n]+?\/(?:deepseek-harness|DeepSeek Harness(?: Helper(?: \([^)]+\))?)?))\s+\1(?:\s|$)/
 const POSIX_DSH_SOLO_PATH_RE = /^\/(?:(?!\s\/)[^\n])*\/(?:deepseek-harness|DeepSeek Harness(?: Helper(?: \([^)]+\))?)?)$/
 const POSIX_NON_PATH_COMM_LINE_RE = /^([^\s/]+)\s+(.+)$/
 const POSIX_ARGV0_EXACT_DSH_RE = /^(?:(?:\/\S*\/)?deepseek-harness|DeepSeek Harness(?: Helper(?: \([^)]+\))?)?|\/(?:(?!\s[./-])[^\n])*?\.app\/Contents\/(?:MacOS\/DeepSeek Harness|Frameworks\/DeepSeek Harness Helper(?: \([^)]+\))?\.app\/Contents\/MacOS\/DeepSeek Harness Helper(?: \([^)]+\))?))(?=\s|$)/
 
-export function parsePosixDesktopPids(output, { selfPid = process.pid } = {}) {
+function parsePosixPidLines(output) {
+  const byPid = new Map()
+  for (const rawLine of String(output ?? '').split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    const m = /^(\d+)\s+(.+)$/.exec(line)
+    if (!m) continue
+    const pid = Number.parseInt(m[1], 10)
+    if (!Number.isSafeInteger(pid) || pid <= 0 || byPid.has(pid)) continue
+    byPid.set(pid, m[2].trim())
+  }
+  return byPid
+}
+
+export function parsePosixDesktopPids(output, { selfPid = process.pid, commOutput } = {}) {
+  if (commOutput !== undefined) {
+    const argsByPid = parsePosixPidLines(output)
+    const commByPid = parsePosixPidLines(commOutput)
+    const allPids = new Set([...argsByPid.keys(), ...commByPid.keys()])
+    const pids = []
+    for (const pid of allPids) {
+      if (pid === selfPid) continue
+      const comm = commByPid.get(pid)
+      const args = argsByPid.get(pid)
+      let matched = false
+      if (comm !== undefined) {
+        if (POSIX_DSH_COMM_PATH_RE.test(comm)) {
+          matched = true
+        } else if (POSIX_DSH_COMM_NAME_RE.test(comm)) {
+          // Guard against 15-char Linux / 16-char BSD comm truncation matching unrelated longer executables (e.g. deepseek-harness-extra).
+          matched = !args || POSIX_DSH_ARGS_GUARD_RE.test(args)
+        }
+      }
+      if (!matched && args !== undefined) {
+        matched = POSIX_ARGV0_EXACT_DSH_RE.test(args)
+      }
+      if (matched) pids.push(pid)
+    }
+    return pids.sort((a, b) => a - b)
+  }
+
   const pids = []
   const seen = new Set()
   for (const rawLine of String(output ?? '').split(/\r?\n/)) {
@@ -493,7 +977,7 @@ export function parsePosixDesktopPids(output, { selfPid = process.pid } = {}) {
       const argsPart = (commMatch[1] ?? '').trim()
       // Guard against 15-char Linux comm truncation matching unrelated longer executables (e.g. deepseek-harness-extra).
       if (!argsPart) matched = true
-      else matched = /(?:^|[\s/])(?:deepseek-harness|deepseek-harnes|DeepSeek Harness(?: Helper(?: \([^)]+\))?)?|DeepSeek Harnes)(?=\s|$)/.test(argsPart)
+      else matched = POSIX_DSH_ARGS_GUARD_RE.test(argsPart)
     } else if (rest.startsWith('/')) {
       matched = POSIX_DSH_REPEATED_PATH_RE.test(rest) || POSIX_DSH_SOLO_PATH_RE.test(rest)
     } else {
@@ -506,7 +990,7 @@ export function parsePosixDesktopPids(output, { selfPid = process.pid } = {}) {
       pids.push(pid)
     }
   }
-  return pids
+  return pids.sort((a, b) => a - b)
 }
 
 export function desktopPids(platform = process.platform, { runPs } = {}) {
@@ -522,18 +1006,19 @@ export function desktopPids(platform = process.platform, { runPs } = {}) {
     } catch { /* inability to inspect is not an idle result */ }
     fail('PROCESS_CHECK', '无法确认 DSH 进程状态；请检查 Windows PowerShell 进程查询。')
   }
-  try {
-    let output
-    if (runPs) {
-      output = runPs()
-    } else {
-      try {
-        output = execFileSync('ps', ['-ww', '-eo', 'pid=,comm=,args='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-      } catch {
-        output = execFileSync('ps', ['-eo', 'pid=,comm=,args='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-      }
+  const queryPs = columns => {
+    if (runPs) return runPs(['-ww', '-eo', columns])
+    try {
+      return execFileSync('ps', ['-ww', '-eo', columns], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    } catch {
+      return execFileSync('ps', ['-eo', columns], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
     }
-    return parsePosixDesktopPids(output)
+  }
+  try {
+    // Query `args=` and `comm=` separately so `comm=` stays in the last column (untruncated on macOS).
+    const argsOutput = queryPs('pid=,args=')
+    const commOutput = queryPs('pid=,comm=')
+    return parsePosixDesktopPids(argsOutput, { commOutput })
   } catch {
     return { pids: [], degraded: true }
   }
@@ -565,9 +1050,13 @@ function assertIdle(profile, inspectProcesses, platform = process.platform, noti
   if (degraded) notifyDegraded()
 }
 
+const fileSha256 = path => createHash('sha256').update(readFileSync(path)).digest('hex')
+const packageDigestPattern = /^[0-9a-f]{64}$/
+
 function readPair(dir, version, label, hostVersion, { allowPriorHost = false, names = plugins } = {}) {
   const tar = process.platform === 'win32' ? join(windowsSystem32(), 'tar.exe') : 'tar'
   let priorHost = null
+  const packages = []
   const paths = names.map(name => {
     const filename = `${name.slice(1).replace('/', '-')}-${version}.tgz`
     const path = join(dir, filename)
@@ -581,11 +1070,15 @@ function readPair(dir, version, label, hostVersion, { allowPriorHost = false, na
       const valid = isDeepStrictEqual(entries, packageFiles.map(p => `package/${p}`)) && meta.name === name
         && meta.version === version && meta.main === 'lib/index.js' && meta.dsh?.bundle?.patch === './cordis.patch.yml'
       if (valid) {
-        if (satisfiesDshRange(hostVersion, meta.engines?.dsh)) return path
+        if (satisfiesDshRange(hostVersion, meta.engines?.dsh)) {
+          packages.push({ name, version, sha256: fileSha256(path) })
+          return path
+        }
         // Existing rc.2 users who updated DSH to rc.3 first still hold an rc.2-only recovery pair;
         // accept it during install so they are not locked out of upgrading to an rc.3-compatible release.
         if (allowPriorHost && satisfiesDshRange(priorRuntimeVersion, meta.engines?.dsh)) {
           priorHost ??= meta.engines.dsh
+          packages.push({ name, version, sha256: fileSha256(path) })
           return path
         }
         if (typeof meta.engines?.dsh === 'string' && meta.engines.dsh.trim()) hostMismatch = meta.engines.dsh.trim()
@@ -596,7 +1089,23 @@ function readPair(dir, version, label, hostVersion, { allowPriorHost = false, na
     }
     fail('PACKAGE_INVALID', `${label} ${filename} 无法读取或与正式包的名称、版本、宿主或文件清单不符。`)
   })
-  return { paths, priorHost }
+  return { paths, packages, priorHost }
+}
+
+// Both completion and pending receipts record the managed packages and their candidate tarball
+// digests. Re-running the same version with a different package must never look installed.
+function assertReceiptPackages(receipt, expected, label, packageKind = '候选包') {
+  const recorded = receipt?.installedPackages
+  const valid = Array.isArray(recorded) && recorded.length > 0 && recorded.every(row => isRecord(row)
+    && typeof row.name === 'string' && typeof row.version === 'string' && packageDigestPattern.test(row.sha256))
+  if (!valid) {
+    fail('RECEIPT_UNVERIFIED', `${label}缺少受管插件的包摘要，无法确认当前${packageKind}与已安装内容一致。` +
+      '原升级前备份和回退基线保持不动；请核实实际已装插件与回退基线，或提升版本号后重新打包。')
+  }
+  if (!isDeepStrictEqual(recorded, expected)) {
+    fail('PACKAGE_MISMATCH', `${label}记录的受管插件摘要与本次${packageKind}不一致（同版本号换包）。` +
+      '不会跳过安装或新建同版本基线，原升级前备份和回退基线保持不动；请核实实际已装插件与回退基线，或提升版本号后重新打包。')
+  }
 }
 
 function readStore(profile, platform = process.platform) {
@@ -860,11 +1369,52 @@ function readConnectorSource(dir, label) {
   const source = join(dir, 'connector')
   if (!exists(source)) fail('CONNECTOR_MISSING', `${label}缺少 connector 目录：${source}。`)
   existing(source, 'directory', `${label}连接器目录`)
-  return connectorFiles.map(file => {
+  const readEntry = file => {
     const path = join(source, file)
     if (!exists(path)) fail('CONNECTOR_MISSING', `${label}的 connector 目录缺少 ${file}。`)
     return { file, path: existing(path, 'file', file) }
-  })
+  }
+  // Older releases include the standalone probe. Before the peer split it was the fourth file.
+  const legacy = 'desktop-session.mjs', peer = 'peer-bridge.mjs'
+  const sources = [readEntry('dsh-bridge.mjs')]
+  const hasLegacy = exists(join(source, legacy))
+  if (hasLegacy) sources.push(readEntry(legacy))
+  sources.push(readEntry('doctor.mjs'), readEntry('owner-device.mjs'))
+  if (!hasLegacy || exists(join(source, peer)) || readFileSync(sources[0].path, 'utf8').includes('./' + peer)) {
+    sources.push(readEntry(peer))
+  }
+  return sources
+}
+
+function connectorFilesMatch(sources, targetDir) {
+  for (const { file, path } of sources) {
+    try {
+      const dest = join(targetDir, file)
+      const st = lstatSync(dest)
+      if (!st.isFile() || st.isSymbolicLink()) return false
+      if (!readFileSync(dest).equals(readFileSync(path))) return false
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
+function connectorDirRecorded(home, connectorDir) {
+  try {
+    const stateDir = join(home, 'state')
+    const deviceDir = join(stateDir, 'harness-bridge')
+    if (!exists(stateDir) || lstatSync(stateDir).isSymbolicLink()) return false
+    if (!exists(deviceDir) || lstatSync(deviceDir).isSymbolicLink()) return false
+    const metaPath = join(deviceDir, 'connector-dir.json')
+    if (!exists(metaPath)) return false
+    const st = lstatSync(metaPath)
+    if (!st.isFile() || st.isSymbolicLink()) return false
+    const parsed = JSON.parse(readFileSync(metaPath, 'utf8'))
+    return parsed?.connectorDir === resolve(connectorDir)
+  } catch {
+    return false
+  }
 }
 
 function syncConnectorDir(sources, targetDir, step) {
@@ -967,13 +1517,19 @@ function buildT3ConnectorConfig(nativeNode, connectorDir, home) {
       },
     },
   }
-  const text = [
+  const text = (activeLocale === 'en' ? [
     '',
-    `已将 4 个同版连接器文件同步到固定目录：${connectorDir}`,
+    `Synced all same-version connector files to the fixed directory: ${connectorDir}`,
+    'Paste this configuration into T3 MCP settings (if "Remember this device" is enabled, keep the existing "--remembered" and "--workspace" arguments at the end of args):',
+    JSON.stringify(config, null, 2),
+    'Note: keep passing the same --connector-dir on future upgrades or rollbacks so the T3 connector path never needs editing; reopen already-open T3 conversations to pick up the new version.',
+  ] : [
+    '',
+    `已将全部同版连接器文件同步到固定目录：${connectorDir}`,
     '以下配置可直接粘贴到 T3 的 MCP 设置（如已启用「记住本机」，在 args 末尾保留原有的 "--remembered" 和 "--workspace" 参数）：',
     JSON.stringify(config, null, 2),
     '说明：以后换版或回退继续传入同一个 --connector-dir 即可，不用再改 T3 里的连接器路径；已经打开的 T3 会话要重开才会用上新版。',
-  ].join('\n')
+  ]).join('\n')
   return { config, text }
 }
 
@@ -1049,7 +1605,7 @@ function runNative(node, args, options) {
 }
 
 /** Runtime seams for temporary-profile tests; there are no CLI flags to bypass the process probe or native executable. */
-export async function deployDesktop(argv, hooks = {}) {
+async function deployDesktopCore(argv, hooks, locale) {
   const platformOverride = hooks.platform !== undefined
   const platform = hooks.platform ?? process.platform
   const customInspect = hooks.inspectProcesses !== undefined
@@ -1063,11 +1619,13 @@ export async function deployDesktop(argv, hooks = {}) {
   const notifyDegraded = () => {
     if (processCheckDegraded) return
     processCheckDegraded = true
-    onWarn('WARNING: 当前环境无法调用 ps 检查 DSH 进程，已降级为依赖 profiles/desktop/lock 锁文件守卫；请务必确认 DeepSeek Harness 已彻底退出。')
+    onWarn(locale === 'en'
+      ? 'WARNING: ps process inspection is unavailable in this environment, so the tool fell back to the profiles/desktop/lock lock-file guard; make sure DeepSeek Harness has fully exited.'
+      : 'WARNING: 当前环境无法调用 ps 检查 DSH 进程，已降级为依赖 profiles/desktop/lock 锁文件守卫；请务必确认 DeepSeek Harness 已彻底退出。')
   }
 
   const opts = optionsFrom(argv)
-  if (opts.help) return usage
+  if (opts.help) return locale === 'en' ? usageEn : usage
   assertSupportedPlatform(platform)
   if (!exists(join(opts.home, 'profiles', 'desktop'))) {
     const profileRel = platform === 'win32' ? 'profiles\\desktop' : 'profiles/desktop'
@@ -1078,11 +1636,26 @@ export async function deployDesktop(argv, hooks = {}) {
   const home = existing(opts.home, 'directory', 'DSH_HOME')
   const profile = existing(join(home, 'profiles', 'desktop'), 'directory', 'Desktop profile')
   assertIdle(profile, inspectProcesses, platform, notifyDegraded)
-  const native = readRuntime(existing(opts.appDir, 'directory', 'DSH 程序目录'), {
-    requireFuse: invoke === runNative,
-    platform,
-    allowWinFixtureFallback,
-  })
+  const linuxLayoutSuffix = platform === 'linux' ? '\n' + (locale === 'en' ? LINUX_APP_DIR_HINT_EN : LINUX_APP_DIR_HINT) : ''
+  const appDirFailure = code => platform === 'linux' && (code === 'PATH_MISSING' || code === 'PATH_TYPE')
+  let appDirDir
+  try {
+    appDirDir = existing(opts.appDir, 'directory', 'DSH 程序目录')
+  } catch (e) {
+    if (appDirFailure(e.code)) e.message += linuxLayoutSuffix
+    throw e
+  }
+  let native
+  try {
+    native = readRuntime(appDirDir, {
+      requireFuse: invoke === runNative,
+      platform,
+      allowWinFixtureFallback,
+    })
+  } catch (e) {
+    if (appDirFailure(e.code)) e.message += linuxLayoutSuffix
+    throw e
+  }
   const { action, version, previousVersion } = opts
   const fresh = previousVersion === null
   const freshRollback = action === 'rollback' && fresh
@@ -1128,6 +1701,7 @@ export async function deployDesktop(argv, hooks = {}) {
   }
   const scope = { profile, version, previousVersion }
   let upgradeDir, backup, work, nativeProblem, resumeInstall, touched = false
+  let installMatches = []
   try {
     let upgrade
     if (action === 'rollback') {
@@ -1171,8 +1745,11 @@ export async function deployDesktop(argv, hooks = {}) {
       // Preflight reads the same records so it never promises what apply would refuse.
       {
         const { matches, unreadable } = upgradeCandidates(backupRoot, scope)
+        installMatches = matches
         if (unreadable.length) fail('UPGRADE_BACKUP_AMBIGUOUS',
           `现有升级前记录无法确认归属：${unreadable.join('；')}。先核对原安装报告，不要从可能已受损的 profile 创建新基线。`)
+        if (matches.length > 1) fail('UPGRADE_BACKUP_AMBIGUOUS',
+          `发现多份属于当前 profile 和版本对的升级前记录：${matches.join('；')}。不会自动猜测；请从原安装报告取原备份，用 rollback --upgrade-backup 指定，或整理备份目录后再重试。`)
         for (const dir of matches) {
           const difference = preservationDifference(loadUpgrade(dir, scope).preserved, before.preserved)
           if (difference) {
@@ -1198,6 +1775,14 @@ export async function deployDesktop(argv, hooks = {}) {
         if (!(unfinished || managedTargets.every(t => !t.enabled) || managedVersions.every(v => v === previousVersion) || managedVersions.every(v => v === version))) {
           const installedDesc = before.targets.map(t => `${t.name}@${t.version ?? '未安装'}`).join('、')
           const sameActual = versions[0] !== null && versions.every(v => v === versions[0]) && before.targets.every(t => t.enabled)
+          if (independentFlash) {
+            const actualBridge = managedVersions[0] ?? null
+            const actualBridgeLabel = actualBridge ?? '未安装'
+            if (typeof actualBridge === 'string' && versionPattern.test(actualBridge) && releaseOrder(actualBridge, version) < 0) {
+              fail('BASELINE', `检测到独立 Smart Flash ${independentFlash}，本次仅更新 Bridge（保留该 Smart Flash，不调整）。当前 Bridge 实际为 ${actualBridge}，与 --previous-version ${previousVersion} 不符；请把 --previous-version 改为 ${actualBridge}、--recovery-dir 改为 ${actualBridge} 的发行目录后再重新预检。`)
+            }
+            fail('BASELINE', `检测到独立 Smart Flash ${independentFlash}，本次仅更新 Bridge（保留该 Smart Flash，不调整）。当前 Bridge 实际为 ${actualBridgeLabel}，与 --previous-version ${previousVersion} 及目标版本 ${version} 不符；请核对实际 Bridge 版本和目标发行目录后再重新预检。`)
+          }
           if (sameActual) {
             const actual = versions[0]
             if (versionPattern.test(actual) && releaseOrder(actual, version) < 0) {
@@ -1211,31 +1796,84 @@ export async function deployDesktop(argv, hooks = {}) {
     } else if (managedVersions.some(v => v !== null && v !== previousVersion && v !== version)) {
       fail('BASELINE', fresh
         ? `当前有不属于本次首次安装 ${version} 的已装插件，请核对版本。`
-        : `当前有不属于本次 ${version} → ${previousVersion} 的已装插件，请核对版本。`)
+        : independentFlash
+          ? `检测到独立 Smart Flash ${independentFlash}，本次仅回退 Bridge（保留该 Smart Flash，不调整）。当前 Bridge 实际为 ${managedVersions[0] ?? '未安装'}，与 ${version} → ${previousVersion} 不符，请核对 Bridge 版本。`
+          : `当前有不属于本次 ${version} → ${previousVersion} 的已装插件，请核对版本。`)
     }
     const recoveryPair = recoveryDir && readPair(recoveryDir, previousVersion, '恢复包', native.version, { allowPriorHost: action === 'install', names: managedPlugins })
-    const selected = action === 'rollback' ? recoveryPair?.paths : readPair(candidateDir, version, '候选包', native.version, { names: managedPlugins }).paths
+    const candidatePair = action === 'install'
+      ? readPair(candidateDir, version, '候选包', native.version, { names: managedPlugins })
+      : undefined
+    const selected = action === 'rollback' ? recoveryPair?.paths : candidatePair.paths
+    const receiptPackages = action === 'install' ? candidatePair.packages : recoveryPair?.packages
     const connectorSource = connectorDir
       ? (action === 'install'
         ? readConnectorSource(candidateDir, '候选包')
         : (!freshRollback ? readConnectorSource(recoveryDir, '恢复包') : undefined))
       : undefined
+    const connectorFiles = connectorSource?.map(entry => entry.file)
     const rollback = upgrade && planRollback(before, upgrade)
+    const updateScope = independentFlash ? {
+      mode: 'bridge-only',
+      summary: `${action === 'rollback' ? '本次仅回退 Bridge' : '本次仅更新 Bridge'}，保留独立 Smart Flash ${independentFlash}：Bridge ${managedVersions[0] ?? '未安装'} → ${target}`,
+      bridge: { installed: managedVersions[0] ?? null, target },
+      preservedFlash: independentFlash,
+    } : undefined
     const report = { action, version: target, previousVersion, current: Object.fromEntries(before.targets.map(t => [t.name, t.version])),
       ...(upgrade && { upgradeBackup: upgradeDir }), ...(rollback?.repair && { repairNonTargets: true }),
       ...(rollback?.resume && { resumeRollback: true }), ...(recoveryPair?.priorHost && { recoveryRequiresDsh: recoveryPair.priorHost }),
-      ...(connectorDir && { connectorDir }), ...(processCheckDegraded && { processCheckDegraded: true }) }
+      ...(connectorDir && { connectorDir }), ...(updateScope && { updateScope }),
+      ...(processCheckDegraded && { processCheckDegraded: true }) }
     if (!opts.apply) return { status: 'preflight-ok', ...report }
 
     const managedAlreadyAtTarget = !freshRollback
       && managedTargets.every(t => t.enabled && t.declared && t.version === target)
       && (!independentFlash || (flashTarget.enabled && flashTarget.declared && flashTarget.version === independentFlash))
+    if (action === 'install' && !fresh && managedAlreadyAtTarget
+      && installMatches.length === 1 && !exists(join(installMatches[0], pendingFile))) {
+      const completedReceipt = readJson(join(installMatches[0], installedFile), '安装完成回执', true)
+      if (completedReceipt?.schema === 1 && sameScope(completedReceipt.scope, scope)) {
+        // Re-running the same successful upgrade must not create another baseline (which would
+        // make rollback ambiguous) or invoke the native installer again. Only a missing/stale
+        // fixed connector is re-synchronized. A receipt without digests, or a same-version
+        // candidate with a different digest, is refused instead of reported as installed.
+        backup = upgradeDir = installMatches[0]
+        assertReceiptPackages(completedReceipt, candidatePair.packages, '安装完成回执')
+        const connectorOutput = connectorDir ? buildT3ConnectorConfig(native.node, connectorDir, home) : undefined
+        const alreadyReport = {
+          status: 'installed', ...report,
+          ...(processCheckDegraded && { processCheckDegraded: true }),
+          current: Object.fromEntries(before.targets.map(t => [t.name, t.version])),
+          backup, alreadyInstalled: true,
+        }
+        if (connectorDir) {
+          const filesMatch = connectorFilesMatch(connectorSource, connectorDir)
+          if (!filesMatch || !connectorDirRecorded(home, connectorDir)) {
+            assertIdle(profile, inspectProcesses, platform, notifyDegraded)
+            if (!filesMatch) syncConnectorDir(connectorSource, connectorDir, step)
+            recordConnectorDir(home, connectorDir)
+          }
+        }
+        step('done')
+        return {
+          ...alreadyReport,
+          ...(connectorOutput && { connectorFiles, t3Config: connectorOutput.config, t3ConfigText: connectorOutput.text }),
+        }
+      }
+    }
     const pendingCheckpoint = action === 'install'
       ? (resumeInstall && readJson(join(resumeInstall, pendingFile), '未完成安装记录', true))
       : (upgrade && readJson(join(upgrade.dir, pendingFile), '未完成回退记录', true))
     const installReceipt = action === 'install' && resumeInstall
       ? readJson(join(resumeInstall, installedFile), '安装完成回执', true)
       : undefined
+    if (action === 'install' && resumeInstall && pendingCheckpoint) {
+      backup = upgradeDir = resumeInstall
+      assertReceiptPackages(pendingCheckpoint, candidatePair.packages, '未完成安装记录')
+      if (pendingCheckpoint.phase === 'connector' && installReceipt?.schema === 1 && sameScope(installReceipt.scope, scope)) {
+        assertReceiptPackages(installReceipt, candidatePair.packages, '安装完成回执')
+      }
+    }
     const skipPluginSwitch = Boolean(
       connectorSource
       && managedAlreadyAtTarget
@@ -1243,12 +1881,13 @@ export async function deployDesktop(argv, hooks = {}) {
       && pendingCheckpoint?.action === action
       && (action === 'install'
         ? (resumeInstall && installReceipt?.schema === 1 && sameScope(installReceipt.scope, scope))
-        : (upgrade && !rollback?.repair))
+        : (upgrade && !rollback?.repair && sameScope(pendingCheckpoint.scope, scope)))
     )
 
     if (skipPluginSwitch) {
       backup = action === 'install' ? resumeInstall : upgrade.dir
       if (action === 'install') upgradeDir = backup
+      else assertReceiptPackages(pendingCheckpoint, recoveryPair.packages, '未完成回退记录', '恢复包')
       assertIdle(profile, inspectProcesses, platform, notifyDegraded)
       syncConnectorDir(connectorSource, connectorDir, step)
       recordConnectorDir(home, connectorDir)
@@ -1264,7 +1903,7 @@ export async function deployDesktop(argv, hooks = {}) {
       return { status: action === 'rollback' ? 'rolled-back' : 'installed', ...report,
         ...(processCheckDegraded && { processCheckDegraded: true }),
         current: Object.fromEntries(before.targets.map(t => [t.name, t.version])), backup,
-        connectorFiles: [...connectorFiles], t3Config: connectorOutput.config, t3ConfigText: connectorOutput.text }
+        connectorFiles, t3Config: connectorOutput.config, t3ConfigText: connectorOutput.text }
     }
 
     step('work')
@@ -1294,7 +1933,7 @@ export async function deployDesktop(argv, hooks = {}) {
         original: observation(before),
       }
       backup = backupProfile(before.files, verifiedBackupRoot, upgrade ? 'dsh-desktop-before-' : upgradePrefix, action === 'install'
-        ? { [baselineFile]: baselineRecord, [pendingFile]: { scope } } : {}, step)
+        ? { [baselineFile]: baselineRecord, [pendingFile]: { scope, installedPackages: candidatePair.packages } } : {}, step)
       if (action === 'install') upgradeDir = backup
     }
     assertIdle(profile, inspectProcesses, platform, notifyDegraded)
@@ -1362,10 +2001,10 @@ export async function deployDesktop(argv, hooks = {}) {
       // Plugin switch is verified: record phase='connector' so a CONNECTOR_BUSY retry skips re-running plugin add.
       if (action === 'rollback') {
         if (rollback?.resume) rmSync(join(upgrade.dir, rollbackFailureFile), { force: true })
-        replaceFile(join(upgrade.dir, pendingFile), JSON.stringify({ scope, action: 'rollback', phase: 'connector' }) + '\n')
+        replaceFile(join(upgrade.dir, pendingFile), JSON.stringify({ scope, action: 'rollback', phase: 'connector', ...(receiptPackages && { installedPackages: receiptPackages }) }) + '\n')
       } else {
-        replaceFile(join(backup, installedFile), JSON.stringify({ schema: 1, scope }) + '\n')
-        replaceFile(join(backup, pendingFile), JSON.stringify({ scope, action: 'install', phase: 'connector' }) + '\n')
+        replaceFile(join(backup, installedFile), JSON.stringify({ schema: 1, scope, installedPackages: receiptPackages }) + '\n')
+        replaceFile(join(backup, pendingFile), JSON.stringify({ scope, action: 'install', phase: 'connector', installedPackages: receiptPackages }) + '\n')
       }
       syncConnectorDir(connectorSource, connectorDir, step)
       recordConnectorDir(home, connectorDir)
@@ -1377,29 +2016,57 @@ export async function deployDesktop(argv, hooks = {}) {
       replaceFile(join(upgrade.dir, baselineFile), JSON.stringify({ ...upgrade.record, spent: true }) + '\n')
       rmSync(join(upgrade.dir, pendingFile), { force: true })
     } else {
-      replaceFile(join(backup, installedFile), JSON.stringify({ schema: 1, scope }) + '\n')
+      replaceFile(join(backup, installedFile), JSON.stringify({ schema: 1, scope, installedPackages: receiptPackages }) + '\n')
       rmSync(join(backup, pendingFile), { force: true })
     }
     return { status: action === 'rollback' ? 'rolled-back' : 'installed', ...report,
       ...(processCheckDegraded && { processCheckDegraded: true }),
       current: Object.fromEntries(after.targets.map(t => [t.name, t.version])), backup,
-      ...(connectorOutput && { connectorFiles: [...connectorFiles], t3Config: connectorOutput.config, t3ConfigText: connectorOutput.text }) }
+      ...(connectorOutput && { connectorFiles, t3Config: connectorOutput.config, t3ConfigText: connectorOutput.text }) }
   } catch (e) {
-    const fault = systemFaults[e.code]
+    const fault = locale === 'en' ? systemFaultsEn[e.code] : systemFaults[e.code]
     if (fault) {
-      e.message = `${fault}（${e.code}）。${touched
-        ? `Desktop 包状态可能不完整；保持 DSH 退出，处理后用同一命令重跑${action === 'install' ? '；仍失败时按下方原升级前备份预检 rollback' : ''}。`
-        : '未改动 Desktop profile；处理后用同一命令重跑。'}${e.path ? ` 涉及：${e.path}。` : ''}`
+      e.message = locale === 'en'
+        ? `${fault} (${e.code}). ${touched
+          ? `The Desktop package state may be incomplete; keep DSH closed, resolve the issue, and rerun the same command${action === 'install' ? '; if it still fails, preflight rollback with the pre-upgrade backup shown below' : ''}.`
+          : 'The Desktop profile was not changed; resolve the issue and rerun the same command.'}${e.path ? ` Path: ${e.path}.` : ''}`
+        : `${fault}（${e.code}）。${touched
+          ? `Desktop 包状态可能不完整；保持 DSH 退出，处理后用同一命令重跑${action === 'install' ? '；仍失败时按下方原升级前备份预检 rollback' : ''}。`
+          : '未改动 Desktop profile；处理后用同一命令重跑。'}${e.path ? ` 涉及：${e.path}。` : ''}`
     }
-    if (nativeProblem && e.code !== 'CLI_FAILED') e.message += ` 原生离线插件 CLI 失败（${nativeProblem}）。`
-    if (backup && backup !== upgradeDir) e.message += ` 本次变更前的包清单备份：${backup}。`
+    if (nativeProblem && e.code !== 'CLI_FAILED') {
+      e.message += locale === 'en'
+        ? ` Native offline plugin CLI failed (${nativeProblem}).`
+        : ` 原生离线插件 CLI 失败（${nativeProblem}）。`
+    }
+    if (backup && backup !== upgradeDir) {
+      e.message += locale === 'en'
+        ? ` Pre-change package manifest backup: ${backup}.`
+        : ` 本次变更前的包清单备份：${backup}。`
+    }
     if (upgradeDir) {
       e.upgradeBackup = upgradeDir
-      e.message += ` 原升级前备份（--upgrade-backup）：${upgradeDir}。`
+      e.message += locale === 'en'
+        ? ` Pre-upgrade backup (--upgrade-backup): ${upgradeDir}.`
+        : ` 原升级前备份（--upgrade-backup）：${upgradeDir}。`
     }
     throw e
   } finally {
     if (work) rmSync(work, { recursive: true, force: true }) // Only this invocation's mkdtemp directory.
+  }
+}
+
+/**
+ * Run the deployment maintenance CLI. `--lang zh|en` / `HB_LANG` selects the output language;
+ * the command line follows the system language, programmatic callers keep Chinese. Runtime seams live in `hooks`.
+ */
+export async function deployDesktop(argv, hooks = {}) {
+  const locale = hooks.locale ?? resolveCliLocale(argv, { HB_LANG: normalizeCliLocale((hooks.env ?? process.env).HB_LANG) ?? 'zh' })
+  activeLocale = locale
+  try {
+    return await deployDesktopCore(argv, hooks, locale)
+  } finally {
+    activeLocale = 'zh'
   }
 }
 
@@ -1413,9 +2080,17 @@ function isMain(url) {
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 }
 
-export function checkNodeVersion(version = process.versions.node, platform = process.platform) {
+export function checkNodeVersion(version = process.versions.node, platform = process.platform, locale = 'zh') {
   const major = Number.parseInt(String(version).split('.')[0], 10)
   if (Number.isFinite(major) && major >= 24) return null
+  if (locale === 'en') {
+    const nodePath = platform === 'win32'
+      ? '<DSH install dir>\\resources\\runtime\\primary-runtime\\dependencies\\node\\bin\\node.exe'
+      : platform === 'darwin'
+        ? '<DeepSeek Harness.app>/Contents/Resources/runtime/primary-runtime/dependencies/node/bin/node'
+        : '<DSH install dir>/resources/runtime/primary-runtime/dependencies/node/bin/node'
+    return `Current Node version is v${version}; this script requires Node 24 or later. Please run with DSH's bundled Node 24 (path: ${nodePath}).`
+  }
   const nodePath = platform === 'win32'
     ? '<DSH 安装目录>\\resources\\runtime\\primary-runtime\\dependencies\\node\\bin\\node.exe'
     : platform === 'darwin'
@@ -1425,13 +2100,15 @@ export function checkNodeVersion(version = process.versions.node, platform = pro
 }
 
 if (isMain(import.meta.url)) {
-  const nodeErr = checkNodeVersion()
+  const cliArgs = process.argv.slice(2)
+  const locale = resolveCliLocale(cliArgs, process.env)
+  const nodeErr = checkNodeVersion(process.versions.node, process.platform, locale)
   if (nodeErr) {
     console.error(`NODE_VERSION: ${nodeErr}`)
     process.exitCode = 1
   } else {
     try {
-      const report = await deployDesktop(process.argv.slice(2))
+      const report = await deployDesktop(cliArgs, { locale })
       if (typeof report === 'string') console.log(report)
       else {
         const { t3ConfigText, ...jsonReport } = report
@@ -1440,7 +2117,7 @@ if (isMain(import.meta.url)) {
       }
     } catch (e) {
       console.error(e.code && e.message.startsWith(`${e.code}:`) ? e.message : `${e.code ?? 'DEPLOY_FAILED'}: ${e.message}`)
-      process.exitCode = 1
+      process.exitCode = e.code === 'ARGS' ? 2 : 1
     }
   }
 }

@@ -4,7 +4,7 @@
  * 覆盖：
  *  1. `--remembered` 下冷启动/DSH 未开（无 activation.json、PID 已退出、Bridge 已停用、未记住本机、32 路满位）：
  *     health-report.ts、diagnostics.ts、doctor.mjs 的 state 与 next 准确一致，绝不叫已记住用户重配。
- *  2. doctor.mjs 文本输出与 JSON 输出清楚暴露 dshBusy（升级/关 DSH 前先等结束）、officialBalance、
+ *  2. doctor.mjs 文本输出与 JSON 输出清楚暴露 dshBusy（升级/关 DSH 前先等结束）、
  *     parallel.review / parallel 运行排队、region-unavailable 与 permission-bypass。
  *  3. diagnostics.ts 补齐 LINK_UNAVAILABLE / REGION_UNAVAILABLE / WAIT_UNCONFIRMED / CWD_* / 常见 meter 错误码与
  *     subscription-exhausted / subscription-not-configured / region-unavailable 会话状态；
@@ -27,7 +27,11 @@ import {
   type HostEvidence,
 } from '../src/health-report.ts'
 import { listenLocal } from '../src/local-link.ts'
+import { FLASH_OUTDATED } from '../src/protocol.ts'
 import { devicePipe, enrollDevice } from '../src/remembered-device.ts'
+
+// 命令行默认跟随系统语言。下面核对的是中文，所以在这里写明，不看机器碰巧用什么语言。
+process.env.HB_LANG = 'zh'
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
 const BANNER = "import { createRequire as __make } from 'node:module'; const require=__make(import.meta.url);"
@@ -82,7 +86,7 @@ afterAll(() => {
 
 function childEnv(home: string): NodeJS.ProcessEnv {
   const base = Object.fromEntries(
-    ['PATH', 'Path', 'SystemRoot', 'WINDIR', 'ComSpec', 'PATHEXT', 'XDG_RUNTIME_DIR', 'NODE_OPTIONS']
+    ['PATH', 'Path', 'SystemRoot', 'WINDIR', 'ComSpec', 'PATHEXT', 'XDG_RUNTIME_DIR', 'NODE_OPTIONS', 'HB_LANG']
       .filter(key => process.env[key])
       .map(key => [key, process.env[key]!]),
   )
@@ -159,7 +163,7 @@ async function hostWith(
     onPair: async () => true,
     async handle(_peer, body) {
       const cmd = body as Record<string, unknown>
-      if (cmd.kind === 'health') return { simulation: false, target: 'desktop', mode: 'subscription', ready: true, write, flashAvailable: true, bridgeVersion: '0.4.100', ...opts.health }
+      if (cmd.kind === 'health') return { simulation: false, target: 'desktop', subscriptionOnly: true, mode: 'subscription', ready: true, write, flashAvailable: true, bridgeVersion: '0.4.100', ...opts.health }
       if (cmd.kind === 'status' && opts.job) return opts.job
       if (cmd.kind === 'route') return opts.route ?? { simulation: false, mode: 'auto', protocol: 1, lastUsed: 'go-1', meters: {} }
       throw Error('UNEXPECTED_COMMAND')
@@ -274,7 +278,7 @@ describe('1. --remembered 冷启动与离线诊断一致性', () => {
 
   it('rememberedMode 下 diagnose() 遇到各种 ended 原因也不建议手工 bridge_pair；32 路满位下 diagnosticReport 不报重新配对', () => {
     const absent: HostEvidence = { status: 'absent' }
-    const loaded: HostEvidence = { status: 'loaded', source: 'bridge', version: '0.4.100', flashAvailable: true }
+    const loaded: HostEvidence = { status: 'loaded', version: '0.4.100', flashAvailable: true }
     for (const reason of ['unreachable', 'host-closed', 'link-lost'] as const) {
       for (const host of [absent, loaded]) {
         const d = diagnose({ host, client: { paired: false, pending: false, ended: reason }, rememberedMode: true })
@@ -305,9 +309,9 @@ describe('1. --remembered 冷启动与离线诊断一致性', () => {
 })
 
 // ---------------------------------------------------------------------------
-// 2. doctor.mjs 暴露 dshBusy、officialBalance、parallel.review、region-unavailable
+// 2. doctor.mjs 暴露 dshBusy、parallel.review、region-unavailable
 // ---------------------------------------------------------------------------
-describe('2. doctor.mjs 文本与 JSON 清晰呈现 dshBusy、officialBalance、parallel.review 与 region-unavailable', () => {
+describe('2. doctor.mjs 文本与 JSON 清晰呈现 dshBusy、parallel.review 与 region-unavailable', () => {
   it('dshBusy=true/false/缺失：JSON 与文本清晰区分，忙碌时提醒升级或关 DSH 前先等结束且不误改 ready 状态', async () => {
     const { home, bridgeDir, writeActivation } = makeHome()
     writeActivation()
@@ -320,7 +324,7 @@ describe('2. doctor.mjs 文本与 JSON 清晰呈现 dshBusy、officialBalance、
       async handle(_peer, body) {
         if ((body as { kind: string }).kind !== 'health') throw Error('UNEXPECTED')
         return {
-          simulation: false, target: 'desktop', mode: 'subscription', ready: true, write: true,
+          simulation: false, target: 'desktop', subscriptionOnly: true, mode: 'subscription', ready: true, write: true,
           flashAvailable: true, canSendNow: true, bridgeVersion: '0.4.100',
           ...(dshBusy === undefined ? {} : { dshBusy }),
           parallel: { enabled: true, max: 4, running: 0, queued: 0 },
@@ -362,7 +366,18 @@ describe('2. doctor.mjs 文本与 JSON 清晰呈现 dshBusy、officialBalance、
     expect(oldJson.diagnostics.connection).not.toHaveProperty('dshBusy')
   })
 
-  it('officialBalance + parallel.review + 并行运行/排队：可写与只读下 JSON 和文本均直观呈现且不泄私密字段', async () => {
+  it('DSH 刚重开、授权的会话还没打开：doctor 说会话未打开，但不说不能派单', async () => {
+    const { home, bridgeDir, writeActivation } = makeHome()
+    writeActivation()
+    await hostWith(bridgeDir, { health: { canSendNow: true, sessionState: 'session-not-live' } })
+    const res = await runDoctor(doctorCur, home, ['--remembered', '--json'])
+    expect(res.code, res.stderr).toBe(0)
+    const report = JSON.parse(res.stdout)
+    expect(report).toMatchObject({ state: 'session_inactive', connection: { canSendNow: true }, diagnostics: { stage: 'ok' } })
+    expect(report.next).toContain(NEXT.coldSession)
+  })
+
+  it('parallel.review + 并行运行/排队：可写与只读下 JSON 和文本均直观呈现且不泄私密字段；旧插件没确认只用订阅额度时，能发单的连接改说先升级', async () => {
     for (const write of [true, false]) {
       const { home, bridgeDir, writeActivation } = makeHome()
       writeActivation()
@@ -370,7 +385,7 @@ describe('2. doctor.mjs 文本与 JSON 清晰呈现 dshBusy、officialBalance、
         write,
         health: {
           canSendNow: write,
-          officialBalance: true,
+          subscriptionOnly: undefined, officialBalance: true,
           dshBusy: true,
           parallel: {
             enabled: true, max: 4, running: 1, queued: 2, review: 2, folders: true,
@@ -384,16 +399,17 @@ describe('2. doctor.mjs 文本与 JSON 清晰呈现 dshBusy、officialBalance、
       expect(jsonRes.stdout).not.toContain('SECRET_')
       const report = JSON.parse(jsonRes.stdout)
       expect(report).toMatchObject({
-        state: write ? 'ready' : 'read_only',
+        state: write ? 'bridge_outdated' : 'read_only',
+        connection: { canSendNow: false },
         dshBusy: true,
-        officialBalance: true,
         parallel: { enabled: true, max: 4, running: 1, queued: 2, review: 2, folders: true },
-        diagnostics: { connection: { dshBusy: true, officialBalance: true } },
+        diagnostics: { connection: { dshBusy: true } },
       })
+      expect(report.next.includes(NEXT.bridgeOutdated)).toBe(write)
 
       const textRes = await runDoctor(doctorCur, home, ['--remembered'])
       expect(textRes.code).toBe(0)
-      expect(textRes.stdout).toContain('官方余额')
+      expect(textRes.stdout.includes(NEXT.bridgeOutdated)).toBe(write)
       expect(textRes.stdout).toContain('待核实工作会话：2 个')
       expect(textRes.stdout).toContain('并行任务：1 个运行中、2 个排队中')
       expect(textRes.stdout.match(/下一步：/g)).toHaveLength(1)
@@ -403,8 +419,8 @@ describe('2. doctor.mjs 文本与 JSON 清晰呈现 dshBusy、officialBalance、
     }
   })
 
-  it('region-unavailable 与 permission-bypass：health-report、diagnostics 与 doctor 均精准识别并保留官方余额与版本提示', async () => {
-    const loaded: HostEvidence = { status: 'loaded', source: 'bridge', version: '0.4.100', flashAvailable: true }
+  it('region-unavailable 与 permission-bypass：health-report、diagnostics 与 doctor 均精准识别并保留版本提示', async () => {
+    const loaded: HostEvidence = { status: 'loaded', version: '0.4.100', flashAvailable: true }
     const regDiag = diagnose({
       host: loaded,
       rememberedMode: true,
@@ -412,9 +428,9 @@ describe('2. doctor.mjs 文本与 JSON 清晰呈现 dshBusy、officialBalance、
       probe: {
         ok: true,
         reply: {
-          simulation: false, mode: 'subscription', target: 'desktop', ready: true, write: true,
+          simulation: false, subscriptionOnly: true, mode: 'subscription', target: 'desktop', ready: true, write: true,
           flashAvailable: true, bridgeVersion: '0.4.100', canSendNow: false,
-          sessionState: 'region-unavailable', officialBalance: true,
+          sessionState: 'region-unavailable',
           parallel: { enabled: true, max: 4, running: 0, queued: 0, review: 1 },
         },
       },
@@ -422,39 +438,35 @@ describe('2. doctor.mjs 文本与 JSON 清晰呈现 dshBusy、officialBalance、
     expect(regDiag.state).toBe('ready')
     expect(regDiag.next).toContain('地区')
     expect(regDiag.next).toContain('1 个工作会话待核实')
-    expect(regDiag.next).toContain(NEXT.officialBalance)
     expect(regDiag.next.endsWith(UPGRADE_CONNECTOR)).toBe(true)
 
-    // 真实打包旧连接器 doctor.mjs 连新宿主（region-unavailable + officialBalance + version upgrade）
+    // 真实打包旧连接器 doctor.mjs（region-unavailable + 版本提示）
     const { home: h1, bridgeDir: d1, writeActivation: w1 } = makeHome()
     w1({ bridgeVersion: '0.4.100' })
     await hostWith(d1, {
       health: {
         canSendNow: false,
         sessionState: 'region-unavailable',
-        officialBalance: true,
         parallel: { enabled: true, max: 4, running: 0, queued: 0, review: 1 },
       },
     })
     const regJson = JSON.parse((await runDoctor(doctorOld, h1, ['--remembered', '--json'])).stdout)
     expect(regJson).toMatchObject({
       state: 'region_unavailable',
-      officialBalance: true,
       diagnostics: {
         stage: 'unavailable',
         breakpoint: 'route',
-        connection: { sessionState: 'region-unavailable', officialBalance: true },
+        connection: { sessionState: 'region-unavailable' },
       },
     })
     expect(regJson.summary).toContain('地区')
     expect(regJson.next).toContain('地区')
     expect(regJson.next).toContain('1 个工作会话待核实')
-    expect(regJson.next).toContain(NEXT.officialBalance)
-    expect(regJson.next).toContain(UPGRADE_CONNECTOR)
+    expect(regJson.next.endsWith(UPGRADE_CONNECTOR)).toBe(true)
 
     const regText = await runDoctor(doctorOld, h1, ['--remembered'])
     expect(regText.stdout).toContain('地区')
-    expect(regText.stdout).toContain('官方余额')
+    expect(regText.stdout).toContain(UPGRADE_CONNECTOR)
     expect(regText.stdout.match(/下一步：/g)).toHaveLength(1)
 
     // permission-bypass
@@ -470,8 +482,34 @@ describe('2. doctor.mjs 文本与 JSON 清晰呈现 dshBusy、officialBalance、
     const bypassJson = JSON.parse((await runDoctor(doctorCur, h2, ['--remembered', '--json'])).stdout)
     expect(bypassJson.state).toBe('permission_bypass')
     expect(bypassJson.summary).toContain('完全权限')
-    expect(bypassJson.next).toContain('只能查看')
+    expect(bypassJson.next).toContain('仅可查看')
     expect(bypassJson.next).toContain('工作区内修改')
+  })
+
+  it('smart-flash-outdated：doctor 的 JSON、文字和英文都给同一句升级说明', async () => {
+    const { home, bridgeDir, writeActivation } = makeHome()
+    writeActivation({ bridgeVersion: '0.4.100' })
+    await hostWith(bridgeDir, {
+      health: { canSendNow: false, sessionState: 'smart-flash-outdated', parallel: { enabled: true, max: 0, running: 0, queued: 0 } },
+    })
+    const json = JSON.parse((await runDoctor(doctorCur, home, ['--remembered', '--json'])).stdout)
+    expect(json).toMatchObject({ state: 'smart_flash_outdated', next: FLASH_OUTDATED, diagnostics: { connection: { sessionState: 'smart-flash-outdated' } } })
+    expect((await runDoctor(doctorCur, home, ['--remembered'])).stdout).toContain(FLASH_OUTDATED)
+    const en = (await runDoctor(doctorCur, home, ['--remembered', '--lang', 'en'])).stdout
+    expect(en).toContain('The bridge is not sending jobs. The user should update Smart Flash to 0.6.13 or later')
+    expect(en).not.toMatch(/[\u4e00-\u9fff]/)
+  })
+
+  it('旧插件没确认只用订阅额度：不管它自己说会话忙不忙，doctor 的 JSON、文字和英文都给同一句升级说明', async () => {
+    const { home, bridgeDir, writeActivation } = makeHome()
+    writeActivation({ bridgeVersion: '0.4.100' })
+    await hostWith(bridgeDir, { health: { subscriptionOnly: undefined, canSendNow: false, sessionState: 'busy' } })
+    const json = JSON.parse((await runDoctor(doctorCur, home, ['--remembered', '--json'])).stdout)
+    expect(json).toMatchObject({ state: 'bridge_outdated', next: NEXT.bridgeOutdated,
+      diagnostics: { stage: 'unavailable', breakpoint: 'host', connection: { canSendNow: false, sessionState: 'bridge-outdated' } } })
+    const en = (await runDoctor(doctorCur, home, ['--remembered', '--lang', 'en'])).stdout
+    expect(en).toContain('The user should update Bridge and Smart Flash in DSH.')
+    expect(en).not.toMatch(/[\u4e00-\u9fff]/)
   })
 })
 
@@ -530,7 +568,7 @@ describe('3. 错误码翻译与诊断提示补齐', () => {
     ] as const) {
       const r = diagnosticReport({
         health: {
-          simulation: false, target: 'desktop', mode: 'subscription', ready: true, write: true,
+          simulation: false, target: 'desktop', subscriptionOnly: true, mode: 'subscription', ready: true, write: true,
           paired: true, canSendNow: false, sessionState,
           diagnostics: { state: 'ready', version: '0.4.100', flashAvailable: true },
         },

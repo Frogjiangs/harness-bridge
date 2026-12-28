@@ -4,7 +4,7 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import {
   buttonNamed, enabledLiveView, fieldLabelled, hasButton, mountRealDock, openManage,
   press, settleMicrotasks, textOf, typeNative,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 import type { BridgeView, PanelAction } from '../src/client/BridgePanel.tsx'
 
 afterEach(() => { vi.useRealTimers() })
@@ -58,13 +58,13 @@ it('手动刷新悬住时，校验码一致也不能确认配对，拒绝不会�
   const pending = { id: 'pair-077', code: '482913' }
   const { dock, button, refresh, checkBeforeAndAfterOldRead } =
     await openWithSlowRefresh({ ...idle, pending }, idle)
-  await typeNative(fieldLabelled(dock.dialog(), 'T3 显示的校验码'), pending.code)
-  await press(fieldLabelled(dock.dialog(), '允许 T3 发送和取消任务'))
+  await typeNative(fieldLabelled(dock.dialog(), '工具显示的校验码'), pending.code)
+  await press(fieldLabelled(dock.dialog(), '允许这个工具发送和取消任务'))
   expect(button('确认配对').disabled).toBe(false)
 
   await refresh()
   expect(textOf(dock.dialog())).toContain('校验码一致')
-  expect(fieldLabelled(dock.dialog(), '允许 T3 发送和取消任务').checked).toBe(true)
+  expect(fieldLabelled(dock.dialog(), '允许这个工具发送和取消任务').checked).toBe(true)
   expect(button('确认配对').disabled).toBe(true)
   await press(button('确认配对'))
   expect(dock.calls.map(call => call.action.kind)).toEqual(['read', 'read'])
@@ -86,7 +86,7 @@ it('手动刷新悬住时可断开未记住的连接，旧的已连接读数迟�
   expect(button('断开连接').disabled).toBe(false)
   await press(button('断开连接'))
   await checkBeforeAndAfterOldRead({ kind: 'disconnect' }, () => {
-    expect(textOf(dock.dialog())).toContain('已断开 T3 连接')
+    expect(textOf(dock.dialog())).toContain('已断开连接')
     expect(textOf(dock.dialog())).toContain('当前已断开 · 已手动断开')
   })
 })

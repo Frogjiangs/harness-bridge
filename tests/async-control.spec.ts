@@ -372,11 +372,11 @@ describe('MCP surface (in-process transport)',()=>{
     return JSON.parse(resultText(result))
   }
 
-  it('keeps the same 11 strict tools and adds only optional until and sessionId',async()=>{
+  it('keeps the same 10 strict tools and adds only optional until and sessionId',async()=>{
     const seen:Command[]=[]
     const {client,call}=await connect(async command=>{seen.push(command);return {command}})
     const {tools}=await client.listTools()
-    expect(tools).toHaveLength(11)
+    expect(tools).toHaveLength(10)
     const schema=(name:string)=>tools.find(tool=>tool.name===name)?.inputSchema
     expect(schema('bridge_route')).toMatchObject({type:'object',additionalProperties:false,
       properties:{pick:{type:'string',minLength:1,maxLength:32},sessionId:{type:'string',maxLength:100}}})

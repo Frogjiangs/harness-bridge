@@ -6,12 +6,13 @@
  */
 import {existsSync, lstatSync, readFileSync, statSync} from 'node:fs'
 import {createRequire} from 'node:module'
-import {homedir} from 'node:os'
 import {basename, dirname, isAbsolute, join} from 'node:path'
 import type {DatabaseSync as DatabaseSyncType} from 'node:sqlite'
-import {defaultDshHome} from './dsh-home.ts'
+import {chooseConnector} from './connector-selection.ts'
+import {stdioServer} from './client-config-gen.ts'
+import {assertDeviceProfile, defaultDshHome} from './dsh-home.ts'
 import {
-  assertDeviceDirWritable, clearDevice, createDeviceRecord, deviceDirectory, enrollDevice, forgetDevice, hasUnreadableDeviceRecord, loadDevice, saveDevice, writeDeviceRecord,
+  assertDeviceDirWritable, clearDevice, createDeviceRecord, deviceDirectory, deviceProfileNames, deviceRecordPath, enrollDevice, forgetDevice, hasUnreadableDeviceRecord, isAcpRecord, loadDevice, writeDeviceRecord,
   type Device, type SaveDeviceOptions,
 } from './remembered-device.ts'
 
@@ -33,24 +34,103 @@ export function maintenanceError(code: MaintenanceCode): Error {
   return Object.assign(new Error(code), { code })
 }
 
+export type DeviceRecordIssue = 'permissions' | 'link' | 'corrupt'
+
 export type DeviceStatusResult = {
   remembered: boolean
   allowSend: boolean
   sessionId?: string
   rememberedAt?: number
   unreadable?: true
+  issue?: DeviceRecordIssue
   hint?: string
 }
 
+const DEVICE_READONLY_NOTE = '本次只读诊断不会自动清除授权，文件仍保持原样。'
+
+function diagnoseUnreadableDeviceRecord(dir: string, platform: NodeJS.Platform): { issue: DeviceRecordIssue; hint: string } {
+  const recordPath = deviceRecordPath(dir)
+  const next = '请核对文件状态，或运行 forget 清除后再重新 remember。'
+  try {
+    const dirStat = lstatSync(dir)
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      return {
+        issue: 'link',
+        hint: `旧授权目录结构异常（符号链接、目录联接或不是普通目录）：${dir}。${next}${DEVICE_READONLY_NOTE}`,
+      }
+    }
+  } catch {
+    return {
+      issue: 'link',
+      hint: `旧授权目录无法读取或结构异常：${dir}。${next}${DEVICE_READONLY_NOTE}`,
+    }
+  }
+  let recordStat: ReturnType<typeof lstatSync>
+  try {
+    recordStat = lstatSync(recordPath)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+      return {
+        issue: 'corrupt',
+        hint: `旧授权文件在读取时已不存在或发生变化：${recordPath}。请重新运行 status 复查；如确认无需保留，可运行 forget 清除后再重新 remember。${DEVICE_READONLY_NOTE}`,
+      }
+    }
+    return {
+      issue: 'link',
+      hint: `旧授权文件无法读取或结构异常：${recordPath}。${next}${DEVICE_READONLY_NOTE}`,
+    }
+  }
+  if (recordStat.isSymbolicLink() || !recordStat.isFile() || recordStat.nlink !== 1) {
+    return {
+      issue: 'link',
+      hint: `旧授权文件结构异常（符号链接、目录联接、非普通文件或硬链接）：${recordPath}。${next}${DEVICE_READONLY_NOTE}`,
+    }
+  }
+  if (platform !== 'win32' && (recordStat.mode & 0o077) !== 0) {
+    const currentUid = typeof process.getuid === 'function' ? process.getuid() : undefined
+    if (currentUid !== undefined && recordStat.uid === currentUid) {
+      return {
+        issue: 'permissions',
+        hint: `旧授权文件权限过宽（当前不是 0600）：${recordPath}。如确认该文件属于当前用户，可执行 chmod 600 "${recordPath}" 修复权限后重新运行 status 复查；也可运行 forget 清除后再重新 remember。${DEVICE_READONLY_NOTE}`,
+      }
+    }
+    return {
+      issue: 'link',
+      hint: `旧授权文件归属或权限异常（不属于当前用户或结构异常）：${recordPath}。${next}${DEVICE_READONLY_NOTE}`,
+    }
+  }
+  return {
+    issue: 'corrupt',
+    hint: `旧授权文件格式损坏（不是有效的 JSON 或字段不完整）：${recordPath}。文件仍保留、未自动清除；可先核对文件内容，或运行 forget 清除后再重新 remember。${DEVICE_READONLY_NOTE}`,
+  }
+}
+
+/** Named maintenance never edits an ACP grant or an unsafe record. */
+function desktopGrant(dir: string, profile?: string): Device | undefined {
+  if (profile === undefined) return loadDevice(dir)
+  assertDeviceProfile(profile)
+  const device = loadDevice(dir, profile)
+  if (!device && hasUnreadableDeviceRecord(dir, profile)) throw maintenanceError('DEVICE_MAINTENANCE_FAILED')
+  return device
+}
+
+export function listDeviceProfiles(dir: string) {
+  const profiles: Array<{profile: string; remembered: boolean; allowSend: boolean; unreadable?: true}> = []
+  for (const profile of deviceProfileNames(dir)) {
+    const device = loadDevice(dir, profile)
+    if (device) profiles.push({ profile, remembered: true, allowSend: device.write })
+    else if (hasUnreadableDeviceRecord(dir, profile) && !isAcpRecord(dir, profile)) profiles.push({ profile, remembered: false, allowSend: false, unreadable: true })
+  }
+  return profiles
+}
+
 /** Read current device grant status without exposing device.id or key. */
-export function readDeviceStatus(dir = deviceDirectory(), platform: NodeJS.Platform = process.platform): DeviceStatusResult {
-  const current = loadDevice(dir)
+export function readDeviceStatus(dir = deviceDirectory(), platform: NodeJS.Platform = process.platform, profile?: string): DeviceStatusResult {
+  const current = desktopGrant(dir, profile)
   if (!current) {
-    if (hasUnreadableDeviceRecord(dir)) {
-      const hint = platform === 'win32'
-        ? '旧授权文件已损坏、结构异常或位于符号链接/目录联接下。请核对文件状态，或先运行 forget 清除后再重新 remember。'
-        : '旧授权文件已损坏、权限过宽（非 0600）或位于符号链接下。可先执行 chmod 600 paired-device.v1.json 修复权限，或运行 forget 清除后再重新 remember。'
-      return { remembered: false, allowSend: false, unreadable: true, hint }
+    if (profile === undefined && hasUnreadableDeviceRecord(dir)) {
+      const diagnosis = diagnoseUnreadableDeviceRecord(dir, platform)
+      return { remembered: false, allowSend: false, unreadable: true, issue: diagnosis.issue, hint: diagnosis.hint }
     }
     return { remembered: false, allowSend: false }
   }
@@ -99,6 +179,7 @@ export function findConfirmedLiveJobSession(dbPath: string, jobId: string): stri
 export type EnrollFromJobOptions = {
   jobId: string
   write: boolean
+  profile?: string
   lockPath?: string
   dbPath?: string
   now?: () => number
@@ -115,24 +196,34 @@ export function rememberDeviceFromJob(dir: string, options: EnrollFromJobOptions
   allowSend: boolean
   changed: boolean
 } {
-  const { jobId, write, now = Date.now } = options
+  const { jobId, write, profile, now = Date.now } = options
   if (!LIVE_JOB_ID_PATTERN.test(jobId) || typeof write !== 'boolean') throw maintenanceError('USAGE')
+  if (profile !== undefined) {
+    assertDeviceProfile(profile)
+    assertDeviceDirWritable(dir, profile)
+  }
   const lockPath = options.lockPath ?? join(dir, '../../profiles/desktop/lock')
   if (existsSync(lockPath)) throw maintenanceError('DESKTOP_RUNNING')
   const dbPath = options.dbPath ?? join(dir, LIVE_JOBS_SQLITE)
   const sid = findConfirmedLiveJobSession(dbPath, jobId)
-  const current = loadDevice(dir)
+  const current = desktopGrant(dir, profile)
   if (current) {
     if (current.sessionId !== sid || current.write !== write) throw maintenanceError('FORGET_EXISTING_FIRST')
     return { remembered: true, allowSend: write, changed: false }
   }
-  enrollDevice(dir, sid, write, now)
+  enrollDevice(dir, sid, write, now, profile)
   return { remembered: true, allowSend: write, changed: true }
 }
 
-/** Offline CLI forget: clears even a damaged paired-device.v1.json. */
-export function forgetDeviceCli(dir: string): { remembered: false } {
-  clearDevice(dir)
+/** Named forget uses compare-and-delete for valid grants, guarded cleanup for damaged records. */
+export function forgetDeviceCli(dir: string, profile?: string): { remembered: false } {
+  if (profile === undefined) clearDevice(dir)
+  else {
+    assertDeviceProfile(profile)
+    const device = loadDevice(dir, profile)
+    if (!device) clearDevice(dir, profile, { damagedOnly: true })
+    else if (!forgetDevice(dir, device, profile)) throw maintenanceError('DEVICE_MAINTENANCE_FAILED')
+  }
   return { remembered: false }
 }
 
@@ -161,87 +252,52 @@ export function commitDeviceInHost(
   })
 }
 
-/**
- * Live DSH host remember / change-permission / switch-session:
- * atomically writes a fresh rotated Device record (with rememberedAt) using the same storage core.
- */
-export function rememberDeviceInHost(
-  dir: string,
-  options: { sessionId: string; write: boolean; now?: () => number; onStage?: SaveDeviceOptions['onStage'] },
-): Device {
-  return saveDevice(dir, options.sessionId, options.write, {
-    replace: true,
-    now: options.now,
-    onStage: options.onStage,
-  })
-}
-
 /** Live DSH host revocation: CAS-removes `grant` when supplied, otherwise clears the stored record. */
 export function forgetDeviceInHost(dir: string, grant?: Device): void {
   if (grant) forgetDevice(dir, grant)
   else clearDevice(dir)
 }
 
-/** Default fixed connector directory (`connector/current`) for T3 MCP configuration snippets. */
-export function defaultConnectorCurrentDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
-  if (platform === 'win32' && !env.DSH_HOME?.trim()) {
-    const base = env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
-    return join(base, 'DSH-Bridge', 'connector', 'current')
-  }
-  return join(defaultDshHome(env), 'connector', 'current')
-}
-
-/** Read an explicitly recorded connector directory from `<deviceDir>/connector-dir.json` (plain file only). */
-function readRecordedConnectorDir(deviceDir: string): string | undefined {
+/** Read the installer's directory record only. Callers check the entry before using it. */
+export function readRecordedConnectorDir(deviceDir: string): string | undefined {
   try {
-    if (lstatSync(deviceDir).isSymbolicLink()) return undefined
+    if (lstatSync(dirname(deviceDir)).isSymbolicLink() || lstatSync(deviceDir).isSymbolicLink()) return undefined
     const metaPath = join(deviceDir, CONNECTOR_META_FILE)
     const st = lstatSync(metaPath)
-    if (!st.isFile() || st.nlink !== 1) return undefined
+    if (!st.isFile() || st.nlink !== 1 || st.size > 16 * 1024) return undefined
     const parsed = JSON.parse(readFileSync(metaPath, 'utf8')) as { connectorDir?: unknown; dir?: unknown } | null
     const raw = typeof parsed?.connectorDir === 'string' ? parsed.connectorDir : typeof parsed?.dir === 'string' ? parsed.dir : undefined
     const trimmed = raw?.trim()
     if (!trimmed || !isAbsolute(trimmed)) return undefined
-    return isExistingFile(join(trimmed, CONNECTOR_ENTRY_FILE)) ? trimmed : undefined
+    return trimmed
   } catch {
     return undefined
   }
 }
 
-/** Find an existing installed connector directory (one that actually contains `dsh-bridge.mjs`). */
-export function resolveExistingConnectorDir(options: {
+type ConnectorOptions = {
   connectorDir?: string
   dshHome?: string
   deviceDir?: string
   env?: NodeJS.ProcessEnv
   platform?: NodeJS.Platform
-} = {}): string | undefined {
-  if (typeof options.connectorDir === 'string' && options.connectorDir.trim().length > 0) {
-    return isExistingFile(join(options.connectorDir, CONNECTOR_ENTRY_FILE)) ? options.connectorDir : undefined
+  pluginVersion?: string
+}
+
+export function selectInstalledConnector(options: ConnectorOptions = {}) {
+  const dir = options.connectorDir
+  if (dir?.trim()) {
+    const entry = join(dir, CONNECTOR_ENTRY_FILE)
+    return isExistingFile(entry) ? { dir, entry, fallback: false, tooOld: false } : undefined
   }
   const env = options.env ?? process.env
-  const platform = options.platform ?? process.platform
-  const dshHome = options.dshHome ?? (options.deviceDir ? resolveDshHomeFromDeviceDir(options.deviceDir, env) : defaultDshHome(env))
-  const candidates: string[] = []
-  const add = (dir: string | undefined) => {
-    if (dir && !candidates.includes(dir)) candidates.push(dir)
-  }
-  if (options.deviceDir) add(readRecordedConnectorDir(options.deviceDir))
-  if (typeof env.DSH_BRIDGE_CONNECTOR_DIR === 'string' && env.DSH_BRIDGE_CONNECTOR_DIR.trim()) {
-    add(env.DSH_BRIDGE_CONNECTOR_DIR.trim())
-  }
-  add(join(dshHome, 'connector', 'current'))
-  add(join(dshHome, 'connector'))
-  if (platform === 'win32') {
-    const base = env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
-    add(join(base, 'DSH-Bridge', 'connector', 'current'))
-    // Legacy install location: only accepted when dsh-bridge.mjs actually exists on disk.
-    add(join(base, 'DSH-Smart-Flash-Lab', 'connector', 'current'))
-  }
-  for (const dir of candidates) {
-    if (isExistingFile(join(dir, CONNECTOR_ENTRY_FILE))) return dir
-  }
-  return undefined
+  const home = options.dshHome ?? (options.deviceDir ? resolveDshHomeFromDeviceDir(options.deviceDir, env) : defaultDshHome(env))
+  const record = options.deviceDir ? readRecordedConnectorDir(options.deviceDir) : undefined
+  return chooseConnector(home, record, env, options.platform ?? process.platform, options.pluginVersion)
+}
+
+export function resolveExistingConnectorDir(options: ConnectorOptions = {}): string | undefined {
+  return selectInstalledConnector(options)?.dir
 }
 
 const MISSING_CONNECTOR_GUIDANCE = [
@@ -340,6 +396,7 @@ export function resolveRememberedNodeRuntime(options: {
  * exists on disk. Never fabricates a non-existent path and never contains secrets.
  */
 export function buildRememberedT3Config(options: {
+  pluginVersion?: string
   connectorDir?: string
   nodePath?: string
   dshHome?: string
@@ -356,16 +413,9 @@ export function buildRememberedT3Config(options: {
   const entry = resolvedDir ? join(resolvedDir, CONNECTOR_ENTRY_FILE) : ''
   const runtime = resolveRememberedNodeRuntime(options)
   const dshHome = options.dshHome ?? (options.deviceDir ? resolveDshHomeFromDeviceDir(options.deviceDir, envIn) : defaultDshHome(envIn))
-  const env: { DSH_HOME: string; ELECTRON_RUN_AS_NODE?: '1' } = runtime.runAsNode
-    ? { DSH_HOME: dshHome, ELECTRON_RUN_AS_NODE: '1' }
-    : { DSH_HOME: dshHome }
   const config = {
     mcpServers: {
-      'dsh-bridge': {
-        command: runtime.command,
-        args: [entry || '<本机 dsh-bridge.mjs 的实际路径>', '--remembered'],
-        env,
-      },
+      'dsh-bridge': stdioServer(runtime, entry || '<本机 dsh-bridge.mjs 的实际路径>', ['--remembered'], dshHome),
     },
   }
   return {

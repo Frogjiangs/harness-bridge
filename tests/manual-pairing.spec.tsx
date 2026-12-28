@@ -4,7 +4,7 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import {
   buttonNamed, enabledLiveView, fieldLabelled, hasButton, mountRealDock,
   press, settleMicrotasks, typeNative,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 afterEach(() => { vi.useRealTimers() })
 
@@ -48,8 +48,8 @@ it.each([
 
   await dock.openModal()
   const panel = dock.dialog()
-  await typeNative(fieldLabelled(panel, 'T3 显示的校验码'), pending.code)
-  const checkbox = fieldLabelled(panel, '允许 T3 发送和取消任务')
+  await typeNative(fieldLabelled(panel, '工具显示的校验码'), pending.code)
+  const checkbox = fieldLabelled(panel, '允许这个工具发送和取消任务')
   expect(checkbox.checked).toBe(false)
   if (allowSend) await press(checkbox)
   const confirm = buttonNamed(panel, '确认配对')

@@ -4,7 +4,7 @@ import { expect, it, onTestFinished } from 'vitest'
 import type { BridgeView } from '../src/client/remote.ts'
 import {
   T0, buttonNamed, dispatchKey, enabledLiveView, hasButton, mountRealDock, press, settleMicrotasks, textOf,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 const open = '批量核实…'
 const batchGroup = '[role="group"][aria-label="核实会话"]'

@@ -10,3 +10,25 @@ export function defaultDshHome(env: NodeJS.ProcessEnv = process.env, user = home
   if (raw.startsWith('~/') || raw.startsWith('~\\')) return resolve(join(user, raw.slice(2)))
   return resolve(raw)
 }
+
+/** Keep Windows aliases out of portable profile names and grant segments on every OS. */
+export function hasWindowsAlias(name: string): boolean {
+  return /[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)
+}
+
+export function assertProfile(profile: string): void {
+  if (typeof profile !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,31}$/.test(profile) ||
+      profile.includes('..') || hasWindowsAlias(profile)) throw Error('INVALID_PROFILE')
+}
+
+/** The implicit T3 grant has no profile name. Peer IDs have their own namespace. */
+export function assertDeviceProfile(profile: string): void {
+  assertProfile(profile)
+  if (profile === 't3' || profile === 'default') throw Error('INVALID_PROFILE')
+}
+
+export function profileDirectory(dir: string, profile?: string): string {
+  if (profile === undefined) return dir
+  assertProfile(profile)
+  return join(dir, 'profiles', profile)
+}

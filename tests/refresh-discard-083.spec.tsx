@@ -6,7 +6,7 @@ import { BridgePanel, type BridgeView, type PanelAction } from '../src/client/Br
 import {
   T0, buttonNamed, enabledLiveView, liveView, mountRealDock, openManage, press,
   settleMicrotasks, textOf, type MountedDock, type RemoteResponder,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 type Reply = Awaited<ReturnType<RemoteResponder>>
 
@@ -120,7 +120,7 @@ describe('0.4.83 切走切回作废旧读与手动刷新错误处理', () => {
           freshRead.resolve({ ok: true, value: updated })
           await settleMicrotasks()
         })
-        expect(statusChipText(dock.dialog())).toBe('已连接 T3 · 可发单')
+        expect(statusChipText(dock.dialog())).toBe('已连接 · 可发单')
         expect(triggerLabel(dock)).toBe('桥接 · 已连接')
         assertNoFlashError(dock)
 
@@ -130,7 +130,7 @@ describe('0.4.83 切走切回作废旧读与手动刷新错误处理', () => {
           await settleMicrotasks()
         })
         expect(dock.calls).toEqual([readCall, readCall, readCall])
-        expect(statusChipText(dock.dialog())).toBe('已连接 T3 · 可发单')
+        expect(statusChipText(dock.dialog())).toBe('已连接 · 可发单')
         expect(triggerLabel(dock)).toBe('桥接 · 已连接')
         assertNoFlashError(dock)
       },
@@ -400,7 +400,7 @@ describe('0.4.83 切走切回作废旧读与手动刷新错误处理', () => {
         })
 
         await dock.openModal()
-        expect(statusChipText(dock.dialog())).toBe('已连接 T3 · 可发单')
+        expect(statusChipText(dock.dialog())).toBe('已连接 · 可发单')
         expect(triggerLabel(dock)).toBe('桥接 · 已连接')
 
         await press(buttonNamed(dock.dialog(), '刷新状态'))
@@ -415,7 +415,7 @@ describe('0.4.83 切走切回作废旧读与手动刷新错误处理', () => {
         }
 
         expect(dock.calls.map(c => c.action.kind)).toEqual(['read', 'read', writeKind])
-        expect(textOf(dock.dialog())).toContain(writeKind === 'disconnect' ? '正在断开 T3 连接…' : '正在停用桥接…')
+        expect(textOf(dock.dialog())).toContain(writeKind === 'disconnect' ? '正在断开连接…' : '正在停用桥接…')
         assertNoFlashError(dock)
 
         await act(async () => {
@@ -424,7 +424,7 @@ describe('0.4.83 切走切回作废旧读与手动刷新错误处理', () => {
         })
         const expectedChip = writeKind === 'disconnect' ? '当前已断开 · 已手动断开' : '未连接'
         const expectedTrigger = writeKind === 'disconnect' ? '桥接 · 等待配对' : '桥接'
-        const expectedNotice = writeKind === 'disconnect' ? '已断开 T3 连接' : '已停用桥接'
+        const expectedNotice = writeKind === 'disconnect' ? '已断开连接' : '已停用桥接'
         expect(statusChipText(dock.dialog())).toBe(expectedChip)
         expect(triggerLabel(dock)).toBe(expectedTrigger)
         expect(textOf(dock.dialog())).toContain(expectedNotice)
@@ -496,7 +496,7 @@ describe('0.4.83 切走切回作废旧读与手动刷新错误处理', () => {
         }
 
         expect(dock.calls.map(c => c.action.kind)).toEqual(['read', 'read', 'read', writeKind])
-        expect(textOf(dock.dialog())).toContain(writeKind === 'disconnect' ? '正在断开 T3 连接…' : '正在停用桥接…')
+        expect(textOf(dock.dialog())).toContain(writeKind === 'disconnect' ? '正在断开连接…' : '正在停用桥接…')
         assertNoFlashError(dock)
 
         await act(async () => {
@@ -505,7 +505,7 @@ describe('0.4.83 切走切回作废旧读与手动刷新错误处理', () => {
         })
         const expectedChip = writeKind === 'disconnect' ? '当前已断开 · 已手动断开' : '未连接'
         const expectedTrigger = writeKind === 'disconnect' ? '桥接 · 等待配对' : '桥接'
-        const expectedNotice = writeKind === 'disconnect' ? '已断开 T3 连接' : '已停用桥接'
+        const expectedNotice = writeKind === 'disconnect' ? '已断开连接' : '已停用桥接'
         expect(statusChipText(dock.dialog())).toBe(expectedChip)
         expect(triggerLabel(dock)).toBe(expectedTrigger)
         expect(textOf(dock.dialog())).toContain(expectedNotice)

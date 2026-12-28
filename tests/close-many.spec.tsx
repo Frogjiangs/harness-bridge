@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 import {
   T0, buttonNamed, enabledLiveView, mountRealDock, press, settleMicrotasks, textOf,
   type RemoteResponder,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 const source = 'main-077-a'
 const other = 'main-077-b'

@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import {
   BRIDGE_ACTIVATION,
-  LEGACY_ACTIVATION,
+  FLASH_ACTIVATION,
   createDesktopHealth,
   defaultProbes,
   type Diagnostics,
@@ -202,7 +202,7 @@ describe('0.4.84 health-report DSH SDK decoupling', () => {
       })
       expect(seenPaths).toEqual([
         join(sdkHome, ...BRIDGE_ACTIVATION),
-        join(sdkHome, ...LEGACY_ACTIVATION),
+        join(sdkHome, ...FLASH_ACTIVATION),
       ])
     })
 
@@ -220,7 +220,7 @@ describe('0.4.84 health-report DSH SDK decoupling', () => {
       })
       expect(seenPaths).toEqual([
         join(sdkHome, ...BRIDGE_ACTIVATION),
-        join(sdkHome, ...LEGACY_ACTIVATION),
+        join(sdkHome, ...FLASH_ACTIVATION),
       ])
     })
   })
@@ -241,7 +241,7 @@ describe('0.4.84 health-report DSH SDK decoupling', () => {
 
         expect(seenPaths).toEqual([
           join(sdkHome, ...BRIDGE_ACTIVATION),
-          join(sdkHome, ...LEGACY_ACTIVATION),
+          join(sdkHome, ...FLASH_ACTIVATION),
         ])
         if (typeof envValue === 'string' && envValue.length > 0) {
           expect(seenPaths[0]).not.toBe(join(resolve(envValue), ...BRIDGE_ACTIVATION))
@@ -297,7 +297,7 @@ describe('0.4.84 health-report DSH SDK decoupling', () => {
 
         expect(seenPaths).toEqual([
           join(sdkHome, ...BRIDGE_ACTIVATION),
-          join(sdkHome, ...LEGACY_ACTIVATION),
+          join(sdkHome, ...FLASH_ACTIVATION),
         ])
         expect(reply.diagnostics).toMatchObject({
           state: 'loaded',
@@ -321,7 +321,7 @@ describe('0.4.84 health-report DSH SDK decoupling', () => {
 
       expect(seenPaths).toEqual([
         join(injectedHome, ...BRIDGE_ACTIVATION),
-        join(injectedHome, ...LEGACY_ACTIVATION),
+        join(injectedHome, ...FLASH_ACTIVATION),
       ])
       expect(reply.diagnostics).toMatchObject({
         state: 'loaded',

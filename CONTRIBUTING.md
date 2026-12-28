@@ -1,91 +1,61 @@
 # Contributing to Harness Bridge
 
-Thanks for helping improve Harness Bridge. This guide covers the local dev setup, code boundaries, verification commands, and pull-request conventions.
+Describe the workflow that fails, the smallest way to reproduce it and the result you expect. For unexpected charges, leaked data or access that survives revocation, follow the [security policy](SECURITY.md) privately.
 
-By contributing, you agree that your changes are released under the repository's [MIT License](LICENSE), preserving the original copyright and license notices.
+[Architecture](docs/ARCHITECTURE.md#source-module-map) · [中文架构](docs/ARCHITECTURE.zh-CN.md#源码模块表) · [Client guide](docs/MULTI-HARNESS-GUIDE.md) · [Verification by version](docs/VERIFICATION.md)
 
-## Development Setup
+## Run checks from the repository root
 
-| Item | Requirement |
-|---|---|
-| Node.js | `^24.22.3 \|\| >=26.13.1` — using Node 24 bundled with DSH Desktop is recommended |
-| Package manager | `pnpm@11.21.0` (pinned via `packageManager`) |
-| Version control | Git |
-| OS | Windows, macOS, and Linux are all supported; when touching deploy scripts or path handling, state which platform you tested |
-| DSH Desktop | For plugin integration testing, use a supported DSH `0.3.0-rc.2+` or `0.4.0-rc.1+` |
+Use Node.js `^24.22.3 || >=26.13.1` and the pnpm version pinned in [package.json](package.json). The project page check needs only Node.js. It compares the offline page with the client catalog and checks the local assets and links.
 
-`@deepseek-ai/*` dev dependencies provide the DSH Desktop plugin runtime interfaces; installing them requires access to the corresponding package source or a warm offline pnpm store. Do not commit private tarballs, `.npmrc` credentials, `node_modules/`, or personal configs.
-
-### Bootstrap
-
-```bash
-corepack enable
-corepack prepare pnpm@11.21.0 --activate
-pnpm install
+```sh
+node docs/site-data.mjs --check
 ```
 
-## Repository Layout
+For type checks, builds and tests, install the development packages. All of them, including `@deepseek-ai/*`, are on the public npm registry. If you do not have pnpm, write `npx pnpm@11.21.0` in place of `pnpm` below. `pnpm-lock.yaml` pins the versions that the tests passed with.
 
-| Path | Purpose |
-|---|---|
-| `src/live-index.ts`, `src/live-desktop.ts`, `src/live-agent.ts`, `src/live-service.ts` | Real subscription-mode host entry points, security gates, and lifecycle |
-| `src/protocol.ts`, `src/desktop.ts`, `src/workers.ts`, `src/runner.ts`, `src/store.ts`, `src/folders.ts`, `src/task-tree.ts` | Protocol types, session binding, parallel work sessions, queued execution, SQLite task ledger, folder restrictions, and subagent ownership |
-| `src/remembered-device.ts`, `src/remembered-host.ts`, `src/remembered-client.ts`, `src/device-maintenance.ts` | "Remember this computer" authorization persistence, auto-reconnect, and maintenance |
-| `src/local-link.ts`, `src/identity.ts` | Local IPC channel, handshake, peer verification, and POSIX socket path selection |
-| `src/mcp.ts`, `src/job-api.ts`, `src/subscription-cli.ts`, `src/health-report.ts`, `src/diagnostics.ts` | 11-tool MCP connector, batch/wait projections, health checks, and redacted diagnostics |
-| `src/client/` | DSH settings page and bridge panel UI (`BridgePanel.tsx`, `TraceView.tsx`, `remote.ts`, styles, etc.) |
-| `src/index.ts`, `src/cli.ts`, `src/acp-*.ts` | Isolated simulation entry points for local development and protocol / MCP self-checks — **never install these into a real subscription DSH** |
-| `scripts/` | Build, package validation, connector bundling, cross-platform offline deploy (`deploy-desktop.mjs`), and troubleshooting scripts |
-| `docs/` | Public user guide (`LIVE-BRIDGE.md`) and deployment manual (`DEPLOY.md`) |
-| `tests/` | Vitest unit and UI tests |
-
-## Architecture and Code Boundaries
-
-- **Keep core logic and pure UI host-agnostic**: Core modules (`protocol.ts`, `store.ts`, `folders.ts`, `runner.ts`, `diagnostics.ts`, `health-report.ts`, `remembered-device.ts`, `local-link.ts`) and pure presentational components (`BridgePanel.tsx`, `TraceView.tsx`, etc.) must not add runtime value imports of `@deepseek-ai/*` (type-only imports are fine). Inject host capabilities through parameters, interfaces, or adapters so core unit tests and jsdom pure-UI tests run standalone.
-- **Confine host glue to entry and adapter files**: Runtime coupling to DSH, Cordis, and remote RPC belongs in the existing adapter files (`live-*.ts`, `desktop.ts`, `desktop-agent.ts`, `desktop-remote.ts`, `client/index.tsx`, `client/remote.ts`, `acp-*.ts`) following the current injection contracts. Do not leak host dependencies into the business core.
-- **Separate real releases from simulation builds**: The production plugin is built from `src/live-*.ts`; the connector is bundled by `scripts/build-connector.mjs`. Release packages must never contain the `0.1.0-sim.2` simulation modules, tests, or fixtures. Never run simulation builds against a real subscription account.
-- **Electron / BoringSSL compatibility**: The host runs in Electron, so only crypto algorithms it supports may be used. Changes involving `node:crypto` must pass both static checks and Node / Electron compatibility verification.
-- **Style injection**: Client styles are injected via the bundled constant `__BRIDGE_CSS__`. Do not `import` `.css` files directly in `src/client/` sources.
-- **Security defaults are non-negotiable**: Do not remove read-only-by-default behavior, the manual 6-digit confirmation code, explicit authorization for send / cancel / parallel / folder selection, the Pending-Review resend gate, path and symlink validation, or diagnostic redaction. PRs touching these boundaries must describe the threat model and test coverage.
-- **Compatibility**: Changes must consider both DSH 0.3 and 0.4, Windows and POSIX, and Node `^24.22.3 || >=26.13.1`. New tool parameters or response fields must stay backward compatible, and documentation must preserve existing semantics for follow-up questions in the main session, history pagination, and reconnecting after an upgrade.
-
-## Local Checks and Tests
-
-Run from the `harness-bridge/` directory:
-
-```bash
-# Type-check host, scripts, and client
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
 pnpm run check
-
-# Unit tests
-pnpm test
-
-# Build isolated simulation artifacts (lib/) for local dev and self-checks only
 pnpm run build
-
-# Isolated MCP self-check (uses temp dirs and simulation mode; never touches real accounts or DSH)
-pnpm run check:mcp
-
-# Isolated simulation CLI demo (run pnpm run build first)
-pnpm run demo
+pnpm test
 ```
 
-Real release builds, Electron verification, and three-platform deployment validation follow `docs/DEPLOY.md` and `README.md`.
+Build before running Vitest. Some tests start the generated `lib/acp-host.js`. On Windows, about 25 tests are skipped because they need Linux, symbolic links or a separate bundle check. That is expected. CI runs the full set on Linux. **`pnpm run build` produces the simulation plugin. Keep it out of live DSH profiles.** Use temporary workspaces, isolated state and test agents. For a connector preview, follow [Preview from source](docs/DEPLOY.md#preview-from-source).
 
-### Testing Guidelines
+On **Linux**, run the separate connector check after installation. It builds its own connector in a temporary directory, starts it over MCP stdio with simulated clients and connects them to a real Desktop host with simulated model turns. This exercises settings, workspace restrictions, isolation and revocation. Testing the third-party applications themselves requires a separate run.
 
-- Unit and UI tests must use temporary directories, fixtures, and simulation mode. Never read or write the real `DSH_HOME`, local authorization, subscription accounts, or user workspaces.
-- Do not use real subscription dispatch for routine tests. `desktop-session.mjs --send-once` sends a real task and consumes quota (and may incur charges if Official Balance is on) — never use it in unit tests or CI.
-- Panel interaction changes need jsdom tests plus a real rendered screenshot or a description of the interaction path in the PR. Changes to cross-platform path, symlink, or deploy logic need tests for the affected platforms or an explicit note about untested platforms.
-- Before submitting, confirm `pnpm run check` and `pnpm test` pass. If an environment limitation prevents running a check, say so plainly in the PR.
+```sh
+node scripts/check-harness-matrix.mjs
+```
 
-## Submitting a Pull Request
+The [workflow](.github/workflows/ci.yml) runs repository and page checks before installing packages. To use another registry for `@deepseek-ai/*`, supply it with the `DSH_NPM_REGISTRY` repository variable and, if needed, the `DSH_NPM_TOKEN` secret. Keep credentials out of the checkout. If installation fails, **Tests did not run** appears in the summary and annotations. Only the independent checks have results. Choose `require_full_checks` on a manual run to make an installation failure fail CI.
 
-1. **Keep it focused**: One PR should solve one problem or deliver one independent improvement. Avoid mixing refactors, UI redesigns, and dependency upgrades. Include related docs and tests in the same PR.
-2. **Explain the change**: In the PR description, cover background / problem, what changed, how it was verified (with commands), known limitations, and affected platforms. Attach screenshots or a recording for UI changes.
-3. **Add tests and docs**: Bug fixes need a regression test. Changes to user-visible behavior should update `README.md`, `docs/LIVE-BRIDGE.md`, `docs/DEPLOY.md`, and `CHANGELOG.md`.
-4. **Keep release material clean**: Public docs and code must not contain personal paths, accounts, tokens, real task content, or internal tracking codes. Do not commit logs, build artifacts, `*.tgz`, `.env*`, or local state directories.
-5. **Clear commit history**: Use short, clear commit messages (e.g. `feat:`, `fix:`, `docs:`, `test:`, `chore:`) so each commit stands on its own.
-6. **Code review**: Maintainers may ask about compatibility, security boundaries, or extra tests. Rebase onto the latest upstream and re-run the relevant checks before merging.
+## Repository layout
 
-If you find a security vulnerability, do not open a public issue or PR — report it privately as described in [SECURITY.md](SECURITY.md).
+The [source map](docs/ARCHITECTURE.md#source-module-map) links user actions to code under [src/](src/). The standalone repository contains a selection of self-contained [tests](tests/). [Vitest](vitest.config.ts) collects `tests/**/*.spec.ts` and `tests/**/*.spec.tsx`. The Linux check above runs separately.
+
+| Public scripts | Purpose |
+| --- | --- |
+| [build.mjs](scripts/build.mjs) and [build-connector.mjs](scripts/build-connector.mjs) | Build the simulation under `lib/` or the connector under `dist/subscription/`. |
+| [check-mcp.mjs](scripts/check-mcp.mjs) and [check-harness-matrix.mjs](scripts/check-harness-matrix.mjs) | Check the built simulation with `pnpm run check:mcp` or exercise the packaged connector on Linux. |
+| [doctor.mjs](scripts/doctor.mjs) and [doctor-probe.mjs](scripts/doctor-probe.mjs) | Check client settings and Desktop connections. The probe is loaded only when a command connects. Use `--report` for a redacted issue report and `--hold` to keep a read-only MCP connection open. |
+| [deploy-desktop.mjs](scripts/deploy-desktop.mjs), [owner-device.mjs](scripts/owner-device.mjs) and [owner-sqlite.mjs](scripts/owner-sqlite.mjs) | Support offline installation, owner access and ledger maintenance. See [deployment](docs/DEPLOY.md). |
+
+## Add or change a client
+
+1. Link the client's documentation for the format and location. Update [IDs and aliases](src/client-catalog.ts), [search](src/client-search.ts), [candidate locations](src/client-locations.ts) and [preview generation](src/client-config-gen.ts) where needed. Check both languages and Windows and POSIX paths, including spaces and quotes.
+2. Decide separately whether Bridge can **edit an explicit file**, **write it from the panel** and **find a likely file**. The catalog has 55 entries. 43 are in `FILE_CLIENTS`, and the panel offers **Write config** for the 37 in [client-write-support.ts](src/client-write-support.ts). Add an editor only for syntax the [format rules](src/client-config-edit.ts) can preserve. Test preview, add, repeated add, backups, exact removal and a conflicting entry in temporary files. If an environment variable moves the file, add it to [candidate locations](src/client-locations.ts). Document [manual removal](docs/MULTI-HARNESS-GUIDE.md#edit-one-file) for settings Bridge leaves intact.
+3. Cover the [read-only check](src/doctor-clients.ts) separately. It checks known paths for 48 entries and gives manual guidance for seven. A visible entry can be disabled. Include a case where the file cannot be read or interpreted.
+4. Update the [English](docs/MULTI-HARNESS-GUIDE.md) and [Chinese](docs/MULTI-HARNESS-GUIDE.zh-CN.md) guides. Run `node docs/site-data.mjs` to refresh the generated page sections, then rerun the page check. For UI changes, exercise keyboard controls, narrow screens and both themes.
+
+## Preserve the permission boundaries
+
+- Keep SDK runtime imports in adapters and entry points. Probe host capabilities. Refuse execution if the worker directory, permissions or required billing policy cannot be established.
+- Cover the denied path as well as success for pairing, send access, folder selection and revocation. Keep pending review intact when an interrupted job may have run.
+- For [peer changes](docs/MULTI-HARNESS-GUIDE.md#optional-local-peering), keep `peer help`, `peer check` and `peer acp-template` safe to run without a receiver. Without `--billing`, the template must omit pairing, serving and sending commands. A standalone billing declaration cannot establish how the receiving program actually pays.
+- Keep diagnostics redacted. Remove private paths, credentials, configuration backups, state files, logs and generated packages before submitting.
+
+## Open a pull request
+
+For a small fix, open a pull request directly. If you change only documentation, run `node docs/site-data.mjs --check` and delete the checklist items that do not apply. Include a regression test, the commands you ran, observed results, skipped checks and platforms exercised. Distinguish generated settings, simulated hosts and an actual client session. For user-visible changes, update both language guides and release notes. Contributions use the [MIT License](LICENSE). Preserve existing notices.

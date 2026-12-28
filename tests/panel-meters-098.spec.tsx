@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { BridgeView } from '../src/client/BridgePanel.tsx'
-import { T0, enabledLiveView, mountRealDock, textOf } from './r6/first-run/harness.tsx'
+import { T0, enabledLiveView, mountRealDock, textOf } from './suites/first-run/harness.tsx'
 
 const ID = 'panel-meters-098'
 beforeEach(() => { vi.useFakeTimers({ now: T0 }) })
@@ -32,7 +32,7 @@ const foldedButtonText = (root: ParentNode) => {
 }
 
 describe('多账号折叠行汇总准确性（3+ 账号）', () => {
-  it('折叠里的两个账号报不同硬错误（密钥失效 + 没权限）时，分别列出，不谎报成「2 个密钥失效」', async () => {
+  it('折叠里的两个账号报不同硬错误（密钥无效 + 没权限）时，分别列出，不谎报成「2 个密钥无效」', async () => {
     const dock = await openWithRoute({
       simulation: false, mode: 'auto',
       meters: {
@@ -46,12 +46,12 @@ describe('多账号折叠行汇总准确性（3+ 账号）', () => {
     } as unknown as NonNullable<BridgeView['route']>)
 
     const folded = foldedButtonText(dock.dialog())
-    expect(folded).toContain('1 个密钥失效')
+    expect(folded).toContain('1 个密钥无效')
     expect(folded).toContain('1 个没权限')
-    expect(folded).not.toContain('2 个密钥失效')
+    expect(folded).not.toContain('2 个密钥无效')
   })
 
-  it('折叠里的两个账号都是同类硬错误（密钥失效）时，仍保持简洁的「2 个密钥失效」', async () => {
+  it('折叠里的两个账号都是同类硬错误（密钥无效）时，仍保持简洁的「2 个密钥无效」', async () => {
     const dock = await openWithRoute({
       simulation: false, mode: 'auto',
       meters: {
@@ -64,10 +64,10 @@ describe('多账号折叠行汇总准确性（3+ 账号）', () => {
       ],
     } as unknown as NonNullable<BridgeView['route']>)
 
-    expect(foldedButtonText(dock.dialog())).toContain('2 个密钥失效')
+    expect(foldedButtonText(dock.dialog())).toContain('2 个密钥无效')
   })
 
-  it('折叠里的账号处于「读取失败」时，折叠行明确报「N 个读取失败」，不再一片空白', async () => {
+  it('折叠里的账号处于「没读到用量」时，折叠行明确报「N 个没读到用量」，不再一片空白', async () => {
     const dock = await openWithRoute({
       simulation: false, mode: 'auto',
       meters: {
@@ -80,10 +80,10 @@ describe('多账号折叠行汇总准确性（3+ 账号）', () => {
       ],
     } as unknown as NonNullable<BridgeView['route']>)
 
-    expect(foldedButtonText(dock.dialog())).toContain('2 个读取失败')
+    expect(foldedButtonText(dock.dialog())).toContain('2 个没读到用量')
   })
 
-  it('首行已用完、折叠行里 1 个读取失败 + 1 个正常时，折叠行报「1 个读取失败」', async () => {
+  it('首行额度用完、折叠行里 1 个没读到用量 + 1 个正常时，折叠行报「1 个没读到用量」', async () => {
     const dock = await openWithRoute({
       simulation: false, mode: 'auto',
       meters: {
@@ -96,7 +96,7 @@ describe('多账号折叠行汇总准确性（3+ 账号）', () => {
       ],
     } as unknown as NonNullable<BridgeView['route']>)
 
-    expect(foldedButtonText(dock.dialog())).toContain('1 个读取失败')
+    expect(foldedButtonText(dock.dialog())).toContain('1 个没读到用量')
   })
 
   it('原始地区限制文案（Account.RegionUnavailable / 地区不可用）也能判为红标「没权限」', async () => {

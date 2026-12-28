@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest'
 import type { BridgeJob } from '../src/client/BridgePanel.tsx'
-import { enabledLiveView, mountRealDock, T0, textOf } from './r6/first-run/harness.tsx'
+import { enabledLiveView, mountRealDock, T0, textOf } from './suites/first-run/harness.tsx'
 
 const main = { id: 'job-main', sessionId: 'main-session', state: 'running', updatedAt: T0 }
 const worker = { id: 'job-worker', sessionId: 'work-session', worker: true, state: 'running', updatedAt: T0 }

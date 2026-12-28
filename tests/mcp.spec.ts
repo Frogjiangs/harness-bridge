@@ -55,12 +55,11 @@ afterEach(async () => {
 })
 
 describe('local MCP over stdio', () => {
-  it('lists exactly the 11 strict tools and dispatches each public command', async () => {
+  it('lists exactly the 10 strict tools and dispatches each public command', async () => {
     const { client, call } = await start()
     const cases = [
       ['bridge_status', { id: 'task:1' }, 'status'],
       ['bridge_list', { limit: 100 }, 'list'],
-      ['bridge_events', { id: 'task:1', after: 0, limit: 2 }, 'events'],
       ['bridge_wait', { id: 'task:1', after: 3, timeoutMs: 15_000 }, 'wait'],
       ['bridge_cancel', { id: 'task:1' }, 'cancel'],
       ['bridge_route', { pick: 'ollama' }, 'route'],
@@ -112,8 +111,8 @@ describe('local MCP over stdio', () => {
       ['bridge_list', { limit: 101 }],
       ['bridge_list', { limit: 0 }],
       ['bridge_list', { limit: '2' }],
-      ['bridge_events', { id: 'task', after: -1 }],
-      ['bridge_events', { id: 'task', limit: 1.5 }],
+      ['bridge_wait', { id: 'task', after: -1 }],
+      ['bridge_wait', { id: 'task', after: 1.5 }],
       ['bridge_wait', { id: 'task', timeoutMs: 600_001 }],
       ['bridge_wait', { id: 'task', timeoutMs: -1 }],
       ['bridge_wait', { id: 'task', timeoutMs: 1.5 }],
@@ -166,7 +165,7 @@ describe('local MCP over stdio', () => {
 
   it('negotiates the SDK 2.2 modern stdio revision as well', async () => {
     const { client, call } = await start({ pin: '2026-07-28' })
-    expect((await client.listTools()).tools).toHaveLength(11)
+    expect((await client.listTools()).tools).toHaveLength(10)
     expect(value(await call('bridge_health'))).toEqual({ command: { kind: 'health' }, calls: ['health'] })
   })
 })

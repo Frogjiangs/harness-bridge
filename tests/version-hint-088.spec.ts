@@ -28,10 +28,13 @@ import {
 import { listenLocal } from '../src/local-link.ts'
 import { devicePipe, enrollDevice } from '../src/remembered-device.ts'
 
+// 命令行默认跟随系统语言。下面核对的是中文，所以在这里写明，不看机器碰巧用什么语言。
+process.env.HB_LANG = 'zh'
+
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
 const BANNER = "import { createRequire as __make } from 'node:module'; const require=__make(import.meta.url);"
-const CONNECTOR_HINT = 'DSH 的桥已经更新，重开这个 T3 对话就能用上新版。'
-const PLUGIN_HINT_RE = /请升级 DSH 里的桥.*退回旧版.*重开 T3 对话/
+const CONNECTOR_HINT = 'DSH 的桥已经更新，请用户重开这个对话来用上新版。如果仍提示旧版，请用户在 DSH 面板的「连接其他编程工具」里重新添加一次。'
+const PLUGIN_HINT_RE = /请用户升级 DSH 里的桥.*特意退回旧版.*可以忽略/
 
 let bundleRoot = ''
 const bundles = new Map<string, { connector: string; doctor: string }>()
@@ -132,7 +135,7 @@ async function spawnConnector(variant: string, dshHome: string, extraArgs: strin
     command: process.execPath,
     args: [entry, ...extraArgs],
     cwd: ROOT,
-    env: { DSH_HOME: dshHome },
+    env: { DSH_HOME: dshHome, HB_LANG: 'zh' },
     stderr: 'pipe',
   })
   const client = new Client({ name: `vh088-${variant}`, version: '1.0.0' }, { versionNegotiation: { mode: 'legacy' } })
@@ -171,6 +174,8 @@ const liveHealth = (bridgeVersion?: string, extra: Record<string, unknown> = {})
   simulation: false,
   ready: true,
   target: 'desktop',
+  // 旧插件没有 subscriptionOnly，靠 Smart Flash 0.6.13+ 的这句话过关
+  officialBalanceServesT3: false,
   mode: 'subscription',
   write: true,
   flashAvailable: true,
@@ -203,7 +208,7 @@ describe('bridge_health 版本不一致提醒（0.4.88）', () => {
     expect(host.submitted).toHaveLength(1)
   }, 45_000)
 
-  it('新连接器连上旧桥：提醒升级 DSH 里的桥，同时说明特意退回旧版时重开 T3 对话就行，也不拦派活', async () => {
+  it('新连接器连上旧桥：提醒升级 DSH 里的桥，同时说明特意退回旧版可以忽略，也不拦派活', async () => {
     const home = tempDshHome()
     home.writeActivation('0.4.86')
     const host = await openRememberedHost(home, () => liveHealth('0.4.86'))

@@ -10,13 +10,12 @@
  * that project, or any simulator, ledger or model provider, at runtime or for
  * types.
  *
- * Route projection: only allowlisted, validated fields leave the host. With
- * Smart Flash's stable contract (`apiVersion: 1`, `project()`), `active` is a
- * dispatch truly in flight and `lastDispatch` / `lastReceipt` / `auxiliary`
- * describe what already ran; a legacy `view()` only ever says which endpoint
- * was used last, so its `active` is reported as `lastUsed`, never as in
- * flight. No endpoint plan, provider, model, account, base URL, receipt list,
- * message, wallet or budget field is copied.
+ * Route projection: only allowlisted, validated fields leave the host. It is
+ * read from Smart Flash's stable contract alone (`apiVersion: 1`,
+ * `project()`): `active` is a dispatch truly in flight and `lastDispatch` /
+ * `lastReceipt` / `auxiliary` describe what already ran. A Smart Flash without
+ * that contract has no readable view. No endpoint plan, provider, model,
+ * account, base URL, receipt list, message, wallet or budget field is copied.
  *
  * Host capabilities: an explicit allowlist (`HOST_CAPABILITIES`). Smart Flash
  * is registered while its service is provided and revoked when it is withdrawn
@@ -26,27 +25,27 @@
  * pairing, command, message, path, configuration or credential.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { NATIVE_CAPABILITY_IDS, inspectNative, pluginVersion, safeVersion } from './native-inspection.ts'
+import { parseMismatch, type HostMismatch } from './host-compat.ts'
+import { NATIVE_CAPABILITY_IDS, NATIVE_PROBES, createNativeReader, inspectNative, pluginVersion, safeVersion, type HostCapability } from './native-inspection.ts'
 import { NON_SUBSCRIPTION_ROUTES } from './protocol.ts'
 
 /** Service key the real Smart Flash plugin provides. */
 export const SUBSCRIPTIONS_SERVICE = 'smartFlashSubscriptions'
-/** Package of the real Smart Flash plugin, used only to report its installed version. */
-export const FLASH_PACKAGE = '@personal/dsh-smart-flash'
+/** Packages of the real Smart Flash plugin, before and after its rename, used only to report its installed version. */
+export const FLASH_PACKAGES = ['@personal/dsh-smart-flash', 'dsh-smart-flash'] as const
 /** The one logical selection the live host serves. */
 export const LIVE_PROVIDER = 'smart-flash-live'
 export const LIVE_MODEL = 'flash-1214'
 
 export type LiveRoute = string
 export type LivePick = 'auto' | LiveRoute
-/** Built-in legacy picks (preserved for compatibility). `official` (paid) is never allowed. */
-export const LIVE_PICKS: readonly LivePick[] = ['auto', 'go', 'ollama']
 const ROUTE_ID = /^(?=.*[a-z])[a-z0-9][a-z0-9-]{0,31}$/
 const ROUTE_SECRET = /^(?:sk|pk|rk|gh[pousr]|github_pat|glpat|xox|akia|eyj)[-_]/i
 const MAX_METERS = 16
 
 export function isLiveRoute(value: unknown): value is LiveRoute {
-  return typeof value === 'string' && ROUTE_ID.test(value) && value !== 'auto' && value !== 'official' && !ROUTE_SECRET.test(value)
+  return typeof value === 'string' && value.length <= 32 && ROUTE_ID.test(value)
+    && value !== 'auto' && value !== 'official' && !ROUTE_SECRET.test(value)
 }
 
 export function isLivePick(value: unknown): value is LivePick {
@@ -59,20 +58,9 @@ export type LiveMeter = {
   /** Smart Flash: the latest quota read failed, so this meter does not prove the quota ran out. */
   readFailed?: boolean
   quotaUnknown?: boolean
-  windows?: { key: string; percent: number; resetsAt: string; status: string }[]
+  windows?: { key: string; percent: number; resetsAt?: string; status: string }[]
   includedUsd?: number; allowanceUsd?: number
   retryAtMs?: number; until?: number; resetsAt?: string
-}
-
-/**
- * Mirrors the legacy `LiveView`. Its `active` is the endpoint used last, not a
- * dispatch in flight. The endpoint plan, endpoints, receipts and message are
- * never read here.
- */
-export type LiveView = {
-  endpointPlan: unknown; endpoints: readonly unknown[]; pick: LivePick; active?: string
-  meters: Partial<Record<LiveRoute, LiveMeter>>
-  receipts: readonly unknown[]; message?: string
 }
 
 /** One dispatch as Smart Flash's stable contract describes it. Provider and model never leave the host. */
@@ -103,6 +91,9 @@ export type LiveProjection = {
   auxiliary?: unknown
   /** Smart Flash 0.2.19: subscription requests that fit at once; unvalidated, read by the live host only. */
   lines?: unknown
+  /** Smart Flash 0.6.14: explicit subscription capacity, including zero. */
+  availableLines?: number
+  workRoutesRestricted?: boolean
   /** Smart Flash 0.2.21: enabled subscription route IDs (pay-as-you-go excluded). */
   subscriptionRoutes?: unknown
   /** Smart Flash 0.2.20: per-account remaining meters and capacity; validated by liveRoute(). */
@@ -111,22 +102,14 @@ export type LiveProjection = {
   lastFailureCode?: unknown
   /** Smart Flash 0.2.21: fixed code explaining why auto routing held back speed preference. */
   speedHoldReason?: unknown
-  /** Smart Flash 0.2.25+: explicit DeepSeek official balance switch state (omitted on older Smart Flash -> treated as OFF). */
+  /** The owner's official-balance switch, for their own use in DSH. It never serves T3. */
   officialBalanceEnabled?: unknown
-  /** Smart Flash 0.6.13+: whether official balance may serve T3 tasks (`false` under INV-04.3). */
+  /** Smart Flash 0.6.13+: `false` when official balance never serves T3 tasks. The bridge dispatches on nothing else. */
   officialBalanceServesT3?: unknown
 }
 
-/** Built-in DeepSeek official balance route ID (managed as an explicit ON/OFF switch in Smart Flash 0.2.25+). */
-export const OFFICIAL_BALANCE_ROUTE = 'deepseek-api'
-/** Built-in DeepSeek official DSH provider IDs; allowed ONLY when Smart Flash 0.2.25+ reports official balance ON and owns the lease. */
-export const OFFICIAL_PROVIDERS: ReadonlySet<string> = new Set(['deepseek', 'deepseek-official'])
-/** Auxiliary purposes permitted on official balance when enabled (turn-blocking cache-reusing calls; droppable aux like titles never). */
-const OFFICIAL_AUX_PURPOSES: ReadonlySet<string> = new Set(['compaction', 'auto-review'])
-const OFFICIAL_INSUFFICIENT_RE = /HTTP[_ ]402|SERVICE_HTTP_402|PAYMENT_REQUIRED|INSUFFICIENT_BALANCE|OFFICIAL_BALANCE_INSUFFICIENT|官方余额不足|余额不足/i
-
-/** Built-in pay-as-you-go route IDs, never counted as subscription lines even on older Smart Flash. */
-export const KNOWN_PAYG_ROUTES: ReadonlySet<string> = NON_SUBSCRIPTION_ROUTES
+/** DeepSeek's own DSH provider IDs, the same as Smart Flash's `OFFICIAL_PROVIDERS`: a T3 task is never sent there. */
+export const OFFICIAL_PROVIDERS: ReadonlySet<string> = new Set(['deepseek', 'deepseek-official', 'deepseek-account'])
 
 /** 0.2.21: fixed reason code explaining why auto routing held back speed preference. */
 export const SPEED_HOLD_REASONS = Object.freeze(['QUOTA_PACING', 'QUOTA_TIGHT'] as const)
@@ -140,7 +123,7 @@ export const UPSTREAM_PUBLIC_CODES = Object.freeze([
   'HTTP_401', 'HTTP_402', 'HTTP_403', 'HTTP_404', 'HTTP_408', 'HTTP_429',
   'HTTP_500', 'HTTP_502', 'HTTP_503', 'HTTP_504',
   'RATE_LIMITED', 'QUOTA_EXCEEDED', 'UPSTREAM_TIMEOUT', 'UPSTREAM_UNAVAILABLE',
-  'CONTEXT_WINDOW_EXCEEDED', 'STREAM_CLOSED', 'SUBSCRIPTION_ONLY',
+  'CONTEXT_WINDOW_EXCEEDED', 'CONTEXT_TOO_LONG', 'STREAM_CLOSED', 'SUBSCRIPTION_ONLY',
 ] as const)
 export type LivePublicFailureCode = typeof UPSTREAM_PUBLIC_CODES[number]
 const UPSTREAM_PUBLIC_CODE_SET: ReadonlySet<string> = new Set(UPSTREAM_PUBLIC_CODES)
@@ -162,13 +145,13 @@ export interface SmartFlashSubscriptions {
   observeDispatch?(id:string,receive:(route:LiveRoute,endpoint:string)=>void,options?:ObserveDispatchOptions):()=>void
   /**
    * The session's live view, as it stands: the stable projection (marked
-   * `apiVersion: 1`) when Smart Flash offers one, otherwise its legacy view.
+   * `apiVersion: 1`). It throws when Smart Flash offers none.
    * Pass it to {@link liveRoute}; it is never shown as is.
    */
-  view(sessionId: string): LiveView | LiveProjection
+  view(sessionId: string): LiveProjection
   /** Set the session's route preference. `by` tells Smart Flash 0.2.18 who asked; older ones ignore it. */
   pick(sessionId: string, value: LivePick, by?: LivePickBy): void
-  /** 0.2.20: bind a work session to follow `parentSessionId`'s route pick live (safe fallback on older Flash). */
+  /** 0.2.20: bind a work session to follow `parentSessionId`'s route pick live. */
   followPick?(sessionId: string, parentSessionId: string): void
   /** 0.2.20: monotonic revision bumped on pick / plan / provider changes for immediate `lines` cache invalidation. */
   linesVersion?(): number | undefined
@@ -178,22 +161,15 @@ export interface SmartFlashSubscriptions {
   observeWait?(id: string, receive: (wait: LiveWaitView | undefined) => void): () => void
   /** Whether `provider/model` is the subscription endpoint the session is using right now (`purpose` checks the auxiliary lane only). */
   owns(provider: string, model: string, sessionId: string, purpose?: string): boolean
-  /** 0.2.20: verify the active lease for `(provider, model, sessionId, purpose)` is subscription-billed (safe fallback on older Flash). */
+  /** 0.2.20: whether the active lease for `(provider, model, sessionId, purpose)` is subscription-billed; `false` when nothing says so. */
   isSubscriptionDispatch?(provider: string, model: string, sessionId: string, purpose?: string): boolean
-  /** 0.2.25: whether Smart Flash explicitly reports DeepSeek official balance switch ON and not 402-disabled (older Flash -> false). */
-  isOfficialBalanceEnabled?(sessionId: string): boolean
-  /** The owner's official-balance switch by itself (Smart Flash 0.2.25+): no projection is read for it. */
-  officialBalanceEnabled?(): boolean
-  /** 0.2.25: verify the active owned lease is an explicitly enabled DeepSeek official balance dispatch (never third-party or older Flash). */
-  isOfficialDispatch?(provider: string, model: string, sessionId: string, purpose?: string): boolean
   /** Smart Flash 0.6.13+: explicit non-blocking meter refresh (never triggered by read-only `project()`/`snapshot()`). */
   refresh?(): void
 }
 
-/** The raw service: the legacy entry points, plus the optional stable contract. */
+/** The raw service. `project` is the only view that is read. */
 type RawSubscriptions = {
   observeDispatch?:SmartFlashSubscriptions['observeDispatch']
-  view?: (sessionId: string) => unknown
   pick: (sessionId: string, value: LivePick, by?: LivePickBy) => void
   followPick?: (sessionId: string, parentSessionId: string) => void
   linesVersion?: () => unknown
@@ -201,7 +177,6 @@ type RawSubscriptions = {
   observeWait?: (id: string, receive: (wait: unknown) => void) => () => void
   owns: (provider: string, model: string, sessionId: string, purpose?: string) => boolean
   leaseBilling?: (provider: string, model: string, sessionId: string, purpose?: string) => unknown
-  officialBalanceEnabled?: () => unknown
   refresh?: () => unknown
   apiVersion?: unknown
   project?: (sessionId: string) => unknown
@@ -219,6 +194,7 @@ function hasProtocolOne(service: RawSubscriptions): boolean {
   return service.apiVersion === 1 && typeof service.project === 'function'
 }
 
+/** Smart Flash is loaded. One too old to have `project` counts, so that its owner is told to update it, not to load it. */
 function shaped(value: unknown): value is RawSubscriptions {
   if (!isObjectLike(value)) return false
   const service = value as { view?: unknown; pick?: unknown; owns?: unknown; apiVersion?: unknown; project?: unknown }
@@ -269,148 +245,24 @@ function thenable(value: unknown): boolean {
   return true
 }
 
+/** Optional v1 signals have no defaults. In particular, a missing line count is not zero. */
+// Legacy `lines` cap only; explicit availableLines is a non-negative safe integer
+// (Smart Flash may legally sum multiple channels past 10,000).
+export const FLASH_LINE_LIMIT = 10_000
+function copyLineSignals(value: Fields, out: { availableLines?: number; workRoutesRestricted?: boolean }): void {
+  const available = own(value, 'availableLines')
+  if (count(available)) out.availableLines = available
+  const restricted = own(value, 'workRoutesRestricted')
+  if (typeof restricted === 'boolean') out.workRoutesRestricted = restricted
+}
+
 /** Read the stable projection into a fresh object marked `apiVersion: 1`, own fields only. */
 function projectionOf(value: unknown): LiveProjection {
   if (thenable(value) || !isFields(value)) throw Error('LIVE_VIEW_INVALID')
   const out: Record<string, unknown> = { apiVersion: 1 }
   for (const key of PROJECTION_KEYS) if (Object.hasOwn(value, key)) out[key] = value[key]
+  copyLineSignals(value, out)
   return out as LiveProjection
-}
-
-/** 0.2.21 C4: per-service legacy `followPick` tracking so older Smart Flash (without `followPick`)
- * never overwrites a work session pick the user manually changed, across fresh `subscriptionsOf(ctx)` wrappers. */
-type LegacyFollowEntry = { syncedPick: LivePick; overridden: boolean }
-const legacyFollowMap = new WeakMap<object, Map<string, LegacyFollowEntry>>()
-const LEGACY_FOLLOW_MAX = 2048
-
-function legacyFollowTable(bound: unknown): Map<string, LegacyFollowEntry> | undefined {
-  if (!isObjectLike(bound)) return undefined
-  let table = legacyFollowMap.get(bound)
-  if (!table) {
-    table = new Map()
-    legacyFollowMap.set(bound, table)
-  }
-  return table
-}
-
-function setLegacyFollow(table: Map<string, LegacyFollowEntry>, sessionId: string, entry: LegacyFollowEntry): void {
-  table.delete(sessionId)
-  table.set(sessionId, entry)
-  if (table.size > LEGACY_FOLLOW_MAX) {
-    const oldest = table.keys().next().value
-    if (oldest !== undefined) table.delete(oldest)
-  }
-}
-
-function readRawSession(service: RawSubscriptions, sessionId: string): Fields | undefined {
-  let raw: unknown
-  try {
-    raw = hasProtocolOne(service) ? service.project!(sessionId)
-      : typeof service.view === 'function' ? service.view(sessionId) : undefined
-  } catch {
-    return undefined
-  }
-  return raw !== undefined && !thenable(raw) && isFields(raw) ? raw : undefined
-}
-
-/** Whether a `deepseek-api` meter reports HTTP 402 / insufficient official balance. */
-export function isOfficialInsufficientMeter(meter: unknown): boolean {
-  if (!isFields(meter)) return false
-  if (own(meter, 'eligible') !== false) return false
-  const reason = own(meter, 'reason')
-  return typeof reason === 'string' && OFFICIAL_INSUFFICIENT_RE.test(reason)
-}
-
-function officialMeterFrom(raw: Fields): unknown {
-  const meters = own(raw, 'meters')
-  return isFields(meters) ? own(meters, OFFICIAL_BALANCE_ROUTE) : undefined
-}
-
-/**
- * Inspect a Smart Flash view or projection for explicit DeepSeek official balance enablement (0.2.25+).
- * Returns `true` ONLY when Smart Flash explicitly declares official balance ON (either via
- * `officialBalanceEnabled: true`, or via a 0.2.25+ `deepseek-api` channel carrying `quota: 'deepseek'`,
- * `enabled: true`, and `paidApproved: true`) AND its meter does not report 402/insufficient balance.
- * Returns `false` when explicitly disabled/402/older-payg (`quota !== 'deepseek'`), or `undefined` when
- * the payload carries no official-switch signal (e.g. a protocol-1 projection without `channels`).
- */
-export function officialBalanceSignal(raw: unknown): boolean | undefined {
-  if (thenable(raw) || !isFields(raw)) return undefined
-  if (own(raw, 'officialBalanceServesT3') === false) return false
-  const explicit = own(raw, 'officialBalanceEnabled')
-  if (typeof explicit === 'boolean') {
-    if (!explicit) return false
-    return !isOfficialInsufficientMeter(officialMeterFrom(raw))
-  }
-  const channels = own(raw, 'channels')
-  if (Array.isArray(channels)) {
-    for (const item of channels) {
-      if (!isFields(item) || own(item, 'id') !== OFFICIAL_BALANCE_ROUTE) continue
-      // Smart Flash 0.2.25+ tags DeepSeek official balance with `quota: 'deepseek'`;
-      // older Smart Flash (0.2.17–0.2.24) used `quota: 'none'` for user-only payg and MUST stay OFF for T3.
-      if (own(item, 'quota') !== 'deepseek') return false
-      if (own(item, 'enabled') !== true || own(item, 'paidApproved') !== true) return false
-      return !isOfficialInsufficientMeter(officialMeterFrom(raw))
-    }
-    return false
-  }
-  return undefined
-}
-
-function readRawView(service: RawSubscriptions, sessionId: string): Fields | undefined {
-  if (typeof service.view !== 'function') return undefined
-  let raw: unknown
-  try {
-    raw = service.view(sessionId)
-  } catch {
-    return undefined
-  }
-  return raw !== undefined && !thenable(raw) && isFields(raw) ? raw : undefined
-}
-
-function readOfficialEnabled(service: RawSubscriptions, sessionId: string): { enabled: boolean; rawView?: Fields } {
-  if (typeof service.officialBalanceEnabled === 'function') {
-    try {
-      const flag = service.officialBalanceEnabled()
-      if (flag === false) return { enabled: false }
-      if (flag === true) {
-        const raw = readRawSession(service, sessionId)
-        if (raw !== undefined && (own(raw, 'officialBalanceServesT3') === false || isOfficialInsufficientMeter(officialMeterFrom(raw)))) {
-          return { enabled: false, rawView: raw }
-        }
-        return { enabled: true, rawView: raw }
-      }
-    } catch {
-      return { enabled: false }
-    }
-  }
-  if (hasProtocolOne(service)) {
-    const proj = readRawSession(service, sessionId)
-    if (proj !== undefined) {
-      const sig = officialBalanceSignal(proj)
-      if (sig !== undefined) return { enabled: sig, rawView: proj }
-    }
-  }
-  const rawView = readRawView(service, sessionId)
-  if (rawView !== undefined) {
-    return { enabled: officialBalanceSignal(rawView) === true, rawView }
-  }
-  return { enabled: false }
-}
-
-function isSubscriptionPickForLegacy(pick: LivePick, raw: Fields): boolean {
-  if (pick === 'auto') return true
-  if (pick === OFFICIAL_BALANCE_ROUTE) return officialBalanceSignal(raw) === true
-  if (KNOWN_PAYG_ROUTES.has(pick)) return false
-  const subRoutes = own(raw, 'subscriptionRoutes')
-  if (Array.isArray(subRoutes)) return subRoutes.includes(pick)
-  const channels = own(raw, 'channels')
-  if (Array.isArray(channels)) {
-    for (const item of channels) {
-      if (isFields(item) && own(item, 'id') === pick) return own(item, 'billing') === 'subscription'
-    }
-  }
-  return true
 }
 
 /**
@@ -421,16 +273,22 @@ function isSubscriptionPickForLegacy(pick: LivePick, raw: Fields): boolean {
  * `SUBSCRIPTION_UNAVAILABLE` instead of reaching the old or the new instance.
  * @param ctx - the live host's plugin context.
  */
-export function subscriptionsOf(ctx: Context): SmartFlashSubscriptions | undefined {
+export function subscriptionsOf(ctx: Context): (SmartFlashSubscriptions & { isCurrent(): boolean }) | undefined {
   const found = lookup(ctx)
   if (!shaped(found)) return undefined
   const bound = identity(found)
-  const current = (): RawSubscriptions => {
+  const matching = (): RawSubscriptions | undefined => {
     const live = lookup(ctx)
-    if (!shaped(live) || identity(live) !== bound) throw Error('SUBSCRIPTION_UNAVAILABLE')
+    return shaped(live) && identity(live) === bound ? live : undefined
+  }
+  const current = (): RawSubscriptions => {
+    const live = matching()
+    if (!live) throw Error('SUBSCRIPTION_UNAVAILABLE')
     return live
   }
   return Object.freeze({
+    // Caches can check the original provision without exposing it or comparing Cordis proxies.
+    isCurrent: () => matching() !== undefined,
     observeDispatch(id:string,receive:(route:LiveRoute,endpoint:string)=>void,options?:ObserveDispatchOptions) {
       const service=current()
       if(hasProtocolOne(service)&&typeof service.observeDispatch==='function') {
@@ -443,56 +301,17 @@ export function subscriptionsOf(ctx: Context): SmartFlashSubscriptions | undefin
       }
       return ()=>{}
     },
-    view(sessionId: string): LiveView | LiveProjection {
+    view(sessionId: string): LiveProjection {
       const service = current()
-      if (hasProtocolOne(service)) return projectionOf(service.project!(sessionId))
-      if (typeof service.view !== 'function') throw Error('SUBSCRIPTION_UNAVAILABLE')
-      return service.view(sessionId) as LiveView
+      if (!hasProtocolOne(service)) throw Error('LIVE_VIEW_INVALID')
+      return projectionOf(service.project!(sessionId))
     },
     // Whatever Smart Flash answers is handed back as is: a caller can tell an unconfirmed (pending) pick.
     pick(sessionId: string, value: LivePick, by?: LivePickBy): void {
       return by === undefined ? current().pick(sessionId, value) : current().pick(sessionId, value, by)
     },
     followPick(sessionId: string, parentSessionId: string): void {
-      const service = current()
-      if (typeof service.followPick === 'function') {
-        service.followPick(sessionId, parentSessionId)
-        return
-      }
-      // 0.2.21 C4: safe downgrade on older Smart Flash — never overwrite a route pick the user changed on the work session.
-      const childRaw = readRawSession(service, sessionId)
-      if (childRaw === undefined) return
-      const childPick = own(childRaw, 'pick')
-      const childPicked = pickedView(own(childRaw, 'picked'))
-      const table = legacyFollowTable(bound)
-      const prev = table?.get(sessionId)
-      if (prev?.overridden) return
-      if (childPicked?.by === 'user') {
-        if (table) setLegacyFollow(table, sessionId, { syncedPick: isLivePick(childPick) ? childPick : 'auto', overridden: true })
-        return
-      }
-      if (prev !== undefined && isLivePick(childPick) && childPick !== prev.syncedPick) {
-        if (table) setLegacyFollow(table, sessionId, { syncedPick: childPick, overridden: true })
-        return
-      }
-      if (prev === undefined && isLivePick(childPick) && childPick !== 'auto' && childPicked?.by !== 't3') {
-        if (table) setLegacyFollow(table, sessionId, { syncedPick: childPick, overridden: true })
-        return
-      }
-      const parentRaw = readRawSession(service, parentSessionId)
-      if (parentRaw === undefined) return
-      const parentPick = own(parentRaw, 'pick')
-      if (!isLivePick(parentPick)) return
-      const targetPick: LivePick = isSubscriptionPickForLegacy(parentPick, parentRaw) ? parentPick : 'auto'
-      if (childPick !== targetPick) {
-        try {
-          service.pick(sessionId, targetPick, 't3')
-        } catch {
-          // Non-subscription / rejected pick on older Flash: leave work session as-is.
-          return
-        }
-      }
-      if (table) setLegacyFollow(table, sessionId, { syncedPick: targetPick, overridden: false })
+      current().followPick?.(sessionId, parentSessionId)
     },
     linesVersion(): number | undefined {
       const service = current()
@@ -519,120 +338,15 @@ export function subscriptionsOf(ctx: Context): SmartFlashSubscriptions | undefin
     },
     isSubscriptionDispatch(provider: string, model: string, sessionId: string, purpose?: string): boolean {
       const service = current()
-      if (typeof service.leaseBilling === 'function') {
-        const b = purpose === undefined
-          ? service.leaseBilling(provider, model, sessionId)
-          : service.leaseBilling(provider, model, sessionId, purpose)
-        return b === 'subscription'
-      }
-      // Safe downgrade for older Smart Flash (without `leaseBilling`): inspect `view()` channels/receipts/endpoints.
-      if (typeof service.view === 'function') {
-        let raw: unknown
-        try { raw = service.view(sessionId) } catch { return false }
-        if (thenable(raw) || !isFields(raw)) return false
-        const channels = own(raw, 'channels')
-        if (Array.isArray(channels)) {
-          const billingByRoute = new Map<string, string>()
-          const routeByDefault = new Map<string, string>([['opencode-go', 'go'], ['ollama-cloud', 'ollama']])
-          for (const item of channels) {
-            if (!isFields(item)) continue
-            const cid = own(item, 'id'), billing = own(item, 'billing'), def = own(item, 'defaultProvider')
-            if (typeof cid === 'string' && typeof billing === 'string') {
-              billingByRoute.set(cid, billing)
-              if (typeof def === 'string') routeByDefault.set(def, cid)
-            }
-          }
-          // Prefer the active pending receipt matching `provider` (most recent first).
-          const receipts = own(raw, 'receipts')
-          if (Array.isArray(receipts)) {
-            for (let i = receipts.length - 1; i >= 0; i--) {
-              const r = receipts[i]
-              if (isFields(r) && own(r, 'state') === 'pending' && own(r, 'provider') === provider) {
-                const route = own(r, 'route')
-                if (typeof route === 'string') return billingByRoute.get(route) === 'subscription'
-              }
-            }
-          }
-          // Fall back to configured endpoints / default provider mapping.
-          const endpoints = own(raw, 'endpoints')
-          if (Array.isArray(endpoints)) {
-            for (const e of endpoints) {
-              if (!isFields(e)) continue
-              const route = own(e, 'route'), ref = own(e, 'providerRef')
-              if (typeof route === 'string' && ref === provider) return billingByRoute.get(route) === 'subscription'
-            }
-          }
-          const byDef = routeByDefault.get(provider)
-          return byDef !== undefined && billingByRoute.get(byDef) === 'subscription'
-        }
-        // Legacy 0.2.15–0.2.16 (before channels existed): only Go/Ollama built-ins or their endpoint aliases.
-        if (provider === 'opencode-go' || provider === 'ollama-cloud') return true
-        const endpoints = own(raw, 'endpoints')
-        if (Array.isArray(endpoints)) {
-          for (const e of endpoints) {
-            if (!isFields(e)) continue
-            const route = own(e, 'route'), ref = own(e, 'providerRef')
-            if (ref === provider && (route === 'go' || route === 'ollama')) return true
-          }
-        }
-        return false
-      }
-      return provider === 'opencode-go' || provider === 'ollama-cloud'
-    },
-    officialBalanceEnabled(): boolean {
-      return current().officialBalanceEnabled?.() === true
+      if (typeof service.leaseBilling !== 'function') return false
+      return (purpose === undefined
+        ? service.leaseBilling(provider, model, sessionId)
+        : service.leaseBilling(provider, model, sessionId, purpose)) === 'subscription'
     },
     refresh(): void {
       const service = current()
       if (typeof service.refresh !== 'function') return
       thenable(service.refresh())
-    },
-    isOfficialBalanceEnabled(sessionId: string): boolean {
-      return readOfficialEnabled(current(), sessionId).enabled
-    },
-    isOfficialDispatch(provider: string, model: string, sessionId: string, purpose?: string): boolean {
-      const service = current()
-      // Droppable background aux (e.g. session-title, timeline-report) never use official balance.
-      if (purpose !== undefined && !OFFICIAL_AUX_PURPOSES.has(purpose)) return false
-      // Require `leaseBilling` (Smart Flash 0.2.20+): legacy Smart Flash without it never passes.
-      if (typeof service.leaseBilling !== 'function') return false
-      const billing = purpose === undefined
-        ? service.leaseBilling(provider, model, sessionId)
-        : service.leaseBilling(provider, model, sessionId, purpose)
-      if (billing !== 'payg' && billing !== 'subscription') return false
-      const state = readOfficialEnabled(service, sessionId)
-      if (!state.enabled) return false
-      if (OFFICIAL_PROVIDERS.has(provider)) return true
-      // Custom DeepSeek alias bound exclusively to an enabled `deepseek-api` endpoint in Smart Flash 0.2.25+:
-      // third-party non-subscription providers (openrouter, opencode-zen, etc.) are never admitted.
-      const raw = (state.rawView !== undefined && (Array.isArray(own(state.rawView, 'endpoints')) || Array.isArray(own(state.rawView, 'receipts'))))
-        ? state.rawView
-        : readRawView(service, sessionId)
-      if (raw === undefined) return false
-      const receipts = own(raw, 'receipts')
-      if (Array.isArray(receipts)) {
-        for (let i = receipts.length - 1; i >= 0; i--) {
-          const r = receipts[i]
-          if (isFields(r) && own(r, 'state') === 'pending' && own(r, 'provider') === provider) {
-            return own(r, 'route') === OFFICIAL_BALANCE_ROUTE
-          }
-        }
-      }
-      const endpoints = own(raw, 'endpoints')
-      if (Array.isArray(endpoints)) {
-        let matchedOfficial = false
-        for (const e of endpoints) {
-          if (!isFields(e) || own(e, 'providerRef') !== provider) continue
-          const route = own(e, 'route')
-          if (route === OFFICIAL_BALANCE_ROUTE && own(e, 'enabled') === true && own(e, 'paidApproved') === true) {
-            matchedOfficial = true
-          } else if (route !== OFFICIAL_BALANCE_ROUTE) {
-            return false
-          }
-        }
-        return matchedOfficial
-      }
-      return false
     },
   })
 }
@@ -660,6 +374,7 @@ export type LiveAccountView = {
   group: string
   label?: string
   meter?: LiveMeterView
+  meterReasonCode?: MeterReasonCode
   limit: number
   limitSource: LiveLimitSource
   inFlight: number
@@ -684,24 +399,20 @@ export type LiveAuxiliaryView = LiveDispatchView & {
  */
 export type LiveRouteView = {
   simulation: false
-  /**
-   * The Smart Flash contract this was read from: `1` is the stable projection,
-   * whose `active` is authoritative; `0` is the legacy view, which cannot tell
-   * what is in flight (no `active`, only `lastUsed`).
-   */
-  protocol: 0 | 1
+  /** The Smart Flash contract this was read from: the stable projection, whose `active` is authoritative. */
+  protocol: 1
   mode: LivePick
   /** Endpoint id (or route) of a dispatch in flight right now. Never the one used last. */
   active?: string
   /** Endpoint id (or route) used last; not in flight. */
   lastUsed?: string
-  /** Protocol 1: the dispatch in flight. */
+  /** The dispatch in flight. */
   inFlight?: LiveDispatchView
-  /** Protocol 1: the last main dispatch. */
+  /** The last main dispatch. */
   lastDispatch?: LiveDispatchView
-  /** Protocol 1: the receipt of the last main dispatch. */
+  /** The receipt of the last main dispatch. */
   lastReceipt?: LiveReceiptView
-  /** Protocol 1: the last auxiliary request, apart from the main task. */
+  /** The last auxiliary request, apart from the main task. */
   auxiliary?: LiveAuxiliaryView
   /** Smart Flash 0.2.18: the main request is waiting for a line (not in flight, not stuck). */
   waiting?: LiveWaitView
@@ -714,13 +425,15 @@ export type LiveRouteView = {
   accounts?: LiveAccountView[]
   /** Smart Flash 0.2.21: enabled subscription route IDs (pay-as-you-go excluded), for subscription-only exhaustion checks. */
   subscriptionRoutes?: LiveRoute[]
+  workRoutesRestricted?: boolean
+  availableLines?: number
   /** Smart Flash 0.2.21: closed public failure code of the latest failed main logical call (never raw text). */
   lastFailureCode?: LivePublicFailureCode
   /** Smart Flash 0.2.21: fixed code explaining why auto routing held back speed preference. */
   speedHoldReason?: LiveSpeedHoldReason
-  /** Smart Flash 0.2.25+: explicit DeepSeek official balance switch state, only when reported by Smart Flash. */
+  /** The owner's official-balance switch, for their own use in DSH; only when Smart Flash reports it. */
   officialBalanceEnabled?: boolean
-  /** Smart Flash 0.6.13+: whether official balance may serve T3 tasks (`false` under INV-04.3), only when boolean. */
+  /** Smart Flash 0.6.13+: `false` when official balance never serves T3 tasks; only when boolean. */
   officialBalanceServesT3?: boolean
 }
 
@@ -780,7 +493,7 @@ const METER_REASON_PATTERNS: readonly (readonly [RegExp, string])[] = [
   [/UNAPPROVED_PROVIDER_TARGET|不是获准的订阅入口|非获准订阅入口/, 'UNAPPROVED_PROVIDER_TARGET'],
   [/PROVIDER_CHANGED|供应商配置.*变化/, 'PROVIDER_CHANGED'],
   [/FLASH_1214_NOT_CONFIRMED|未能确认.*1214/, 'FLASH_1214_NOT_CONFIRMED'],
-  [/MODEL_NOT_FOUND|MODEL_NOT_CONFIGURED|HTTP[_ ]404|没有这个模型|模型名不对|模型不存在|未配置.*模型/, 'MODEL_NOT_FOUND'],
+  [/MODEL_NOT_FOUND|MODEL_NOT_CONFIGURED|HTTP[_ ]404|没有这个模型|找不到模型|模型名不对|模型不存在|未配置.*模型/, 'MODEL_NOT_FOUND'],
   [/HTTP[_ ]401|SERVICE_HTTP_401|INVALID_CREDENTIAL|凭据无效|密钥无效|密钥失效|认证失败/, 'HTTP_401'],
   [/HTTP[_ ]402|SERVICE_HTTP_402|PAYMENT_REQUIRED|INSUFFICIENT_BALANCE|需要付款|余额不足|欠费|订阅未开通/, 'HTTP_402'],
   [/HTTP[_ ]403|SERVICE_HTTP_403|FORBIDDEN|无权访问|无权查询额度|没权限|没有权限/, 'HTTP_403'],
@@ -788,16 +501,58 @@ const METER_REASON_PATTERNS: readonly (readonly [RegExp, string])[] = [
   [/RATE_LIMIT|HTTP[_ ]429|SERVICE_HTTP_429|限流/, 'RATE_LIMITED'],
   [/STREAM_CLOSED|UPSTREAM_UNAVAILABLE|HTTP[_ ]50[0234]|503|502|500|线路故障|服务.*不可用|断流|中途断开|出错暂停/, 'UPSTREAM_UNAVAILABLE'],
   [/保护线/, 'PROTECTION_LINE'],
-  [/INSUFFICIENT_INCLUDED_ALLOWANCE|QUOTA_EXCEEDED|SUBSCRIPTION_EXHAUSTED|订阅额度不足|套餐余量不足|套餐额度已用完|额度已用完|已用完/, 'INSUFFICIENT_INCLUDED_ALLOWANCE'],
+  [/INSUFFICIENT_INCLUDED_ALLOWANCE|QUOTA_EXCEEDED|SUBSCRIPTION_EXHAUSTED|订阅额度不足|套餐余量不足|套餐额度已用完|额度已用完|额度用完|已用完/, 'INSUFFICIENT_INCLUDED_ALLOWANCE'],
   [/INCLUDED_USAGE_UNKNOWN|无法确认套餐内额度|套餐余量未知/, 'INCLUDED_USAGE_UNKNOWN'],
   [/TIMEOUT|超时/, 'TIMEOUT'],
-  [/METER_UNAVAILABLE|额度读数不可用|无法连接额度服务|额度查询失败/, 'METER_UNAVAILABLE'],
+  [/METER_UNAVAILABLE|没读到用量|额度读数不可用|无法连接额度服务|额度查询失败/, 'METER_UNAVAILABLE'],
   [/冷却中/, 'RATE_LIMITED'],
 ]
 
-function normalizeMeterReason(value: unknown): string | undefined {
+const MAX_METER_REASON_CHARS = 4096
+
+/** Reuse the bridge's existing, public W1 reasons for v1 account codes. */
+const ACCOUNT_REASONS = {
+  AUTH_INVALID: 'HTTP_401',
+  QUOTA_EXHAUSTED: 'INSUFFICIENT_INCLUDED_ALLOWANCE',
+  MODEL_NOT_FOUND: 'MODEL_NOT_FOUND',
+  METER_UNAVAILABLE: 'METER_UNAVAILABLE',
+  UNSUPPORTED_QUOTA_KIND: 'METER_UNAVAILABLE',
+} as const
+export type MeterReasonCode = keyof typeof ACCOUNT_REASONS
+
+function accountReasonCode(value: Fields): MeterReasonCode | undefined {
+  const code = own(value, 'meterReasonCode')
+  return typeof code === 'string' && Object.hasOwn(ACCOUNT_REASONS, code) ? code as MeterReasonCode : undefined
+}
+
+/** A single account cannot explain a whole route if its peers report a different state.
+ * undefined = no codes (legacy), null = mixed accounts, otherwise a unanimous reason. */
+export function routeAccountReason(accounts: unknown, route: string): MeterReasonCode | null | undefined {
+  if (!Array.isArray(accounts)) return undefined
+  let reason: MeterReasonCode | undefined
+  let uncoded = false
+  for (const account of accounts) {
+    if (!isFields(account) || own(account, 'route') !== route) continue
+    const code = accountReasonCode(account)
+    if (!code) uncoded = true
+    else if (reason && code !== reason) return null
+    else reason = code
+  }
+  return reason && uncoded ? null : reason
+}
+
+export function normalizeMeterReason(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
-  const text = value.trim()
+  let text = value
+  if (text.length > MAX_METER_REASON_CHARS) {
+    let start = 0
+    if (/^\s/.test(text)) {
+      start = text.search(/\S/)
+      if (start === -1) return undefined
+    }
+    text = text.slice(start, start + MAX_METER_REASON_CHARS)
+  }
+  text = text.trim()
   if (text === '') return undefined
   if (CODE.test(text)) return text
   const serviceHttp = /额度服务返回 HTTP (\d{3})/.exec(text)
@@ -808,7 +563,7 @@ function normalizeMeterReason(value: unknown): string | undefined {
   return undefined
 }
 
-function meterView(value: unknown): LiveMeterView | undefined {
+function meterView(value: unknown, code?: MeterReasonCode): LiveMeterView | undefined {
   if (!isFields(value)) return undefined
   const eligible = own(value, 'eligible')
   if (typeof eligible !== 'boolean') return undefined
@@ -818,7 +573,8 @@ function meterView(value: unknown): LiveMeterView | undefined {
   if (own(value,'quotaUnknown')===true) out.quotaUnknown=true
   const lastAttempt=own(value,'lastAttemptAt')
   if(amount(lastAttempt))out.lastAttemptAt=lastAttempt
-  const reason = normalizeMeterReason(own(value, 'reason'))
+  const reasonCode = code ?? accountReasonCode(value)
+  const reason = reasonCode ? ACCOUNT_REASONS[reasonCode] : normalizeMeterReason(own(value, 'reason'))
   if (reason !== undefined) out.reason = reason
   const checkedAt = own(value, 'checkedAt')
   if (amount(checkedAt)) out.checkedAt = checkedAt
@@ -952,7 +708,7 @@ function safeAccountLabel(value: unknown): string | undefined {
   return text
 }
 
-/** Validate one per-account entry: only safe name (non-read-only), numbers, times and states; never account id, key ref or URL. */
+/** Validate one per-account entry: only safe name and endpoint IDs (non-read-only), numbers, times and states; never account id, key ref or URL. */
 function accountView(value: unknown, readOnly: boolean): LiveAccountView | undefined {
   if (!isFields(value)) return undefined
   const route = own(value, 'route')
@@ -966,27 +722,29 @@ function accountView(value: unknown, readOnly: boolean): LiveAccountView | undef
   if (!count(limit) || !count(inFlight) || typeof usable !== 'boolean' || limitSource === undefined) return undefined
   // The group ID is the owner's fallback name for an unnamed account: liveRoute gives a read-only peer an ordinal.
   const out: LiveAccountView = { route, group, limit, limitSource, inFlight, usable }
+  const code = accountReasonCode(value)
+  if (code) out.meterReasonCode = code
   if (!readOnly) {
     const name = safeAccountLabel(own(value, 'label'))
     if (name !== undefined) out.label = name
+    const rawEndpointIds = own(value, 'endpointIds')
+    if (Array.isArray(rawEndpointIds)) {
+      const seen = new Set<string>()
+      for (const item of rawEndpointIds) {
+        if (seen.size >= MAX_ENDPOINT_IDS) break
+        if (typeof item === 'string' && ACTIVE.test(item) && !ROUTE_SECRET.test(item) && !WAIT_ROUTE_SECRET_WORD.test(item)) {
+          seen.add(item)
+        }
+      }
+      if (seen.size > 0) out.endpointIds = [...seen]
+    }
   }
   const rawMeter = own(value, 'meter')
   if (rawMeter !== undefined) {
-    const meter = meterView(rawMeter)
+    const meter = meterView(rawMeter, code)
     if (meter !== undefined) out.meter = meter
   }
   if (own(value, 'autoNext') === true) out.autoNext = true
-  const rawEndpointIds = own(value, 'endpointIds')
-  if (Array.isArray(rawEndpointIds)) {
-    const seen = new Set<string>()
-    for (const item of rawEndpointIds) {
-      if (seen.size >= MAX_ENDPOINT_IDS) break
-      if (typeof item === 'string' && ACTIVE.test(item) && !ROUTE_SECRET.test(item) && !WAIT_ROUTE_SECRET_WORD.test(item)) {
-        seen.add(item)
-      }
-    }
-    if (seen.size > 0) out.endpointIds = [...seen]
-  }
   return out
 }
 
@@ -999,75 +757,69 @@ function label(dispatch: LiveDispatchView): string {
  * Project one live view for T3 and the owner's panel. Only allowlisted,
  * validated fields are rebuilt; anything else is dropped.
  * @param view - what the service's `view(sessionId)` returned: the stable
- *   projection (marked `apiVersion: 1`) or a legacy view.
- * @returns the session's pick as `mode`, what is in flight (stable projection
- *   only), what was used last and per-route meters.
- * @throws `LIVE_VIEW_INVALID` when `view` carries no valid pick.
+ *   projection, marked `apiVersion: 1`.
+ * @returns the session's pick as `mode`, what is in flight, what was used last
+ *   and per-route meters.
+ * @throws `LIVE_VIEW_INVALID` when `view` is not that projection or carries no valid pick.
  */
 export function liveRoute(view: unknown, options?: { readOnly?: boolean }): LiveRouteView {
-  if (!isFields(view)) throw Error('LIVE_VIEW_INVALID')
+  if (!isFields(view) || own(view, 'apiVersion') !== 1) throw Error('LIVE_VIEW_INVALID')
   const mode = own(view, 'pick')
   if (!isLivePick(mode)) throw Error('LIVE_VIEW_INVALID')
   const pick: LivePick = mode
-  const stable = own(view, 'apiVersion') === 1
-  const out: LiveRouteView = { simulation: false, protocol: stable ? 1 : 0, mode: pick, meters: {} }
-  if (stable) {
-    const active = dispatchView(own(view, 'active'))
-    if (active !== undefined) {
-      out.active = label(active)
-      out.inFlight = active
-    }
-    const last = dispatchView(own(view, 'lastDispatch'))
-    if (last !== undefined) out.lastDispatch = last
-    const receipt = receiptView(own(view, 'lastReceipt'))
-    if (receipt !== undefined) out.lastReceipt = receipt
-    const used = last ?? receipt
-    if (used !== undefined) out.lastUsed = label(used)
-    const auxiliary = auxiliaryView(own(view, 'auxiliary'))
-    if (auxiliary !== undefined) out.auxiliary = auxiliary
-    // A wait is reported only while nothing is in flight: an admitted dispatch ends it.
-    const waiting = active === undefined ? waitView(own(view, 'waiting')) : undefined
-    if (waiting !== undefined) out.waiting = waiting
-    const picked = pickedView(own(view, 'picked'))
-    if (picked !== undefined) {
-      out.picked = picked
-      const sentence = pickedSentence(picked, pick)
-      if (sentence) out.changed = sentence
-    }
-    const rawAccounts = own(view, 'accounts')
-    if (Array.isArray(rawAccounts)) {
-      const readOnly = options?.readOnly === true
-      const list = rawAccounts.slice(0, MAX_ACCOUNTS)
-        .map(item => accountView(item, readOnly))
-        .filter((item): item is LiveAccountView => item !== undefined)
-        // Ordinals after filtering, so a read-only peer sees account-1..n with no gaps.
-        .map((item, i) => (readOnly ? { ...item, group: `account-${i + 1}` } : item))
-      if (list.length > 0) out.accounts = list
-    }
-    const rawSubRoutes = own(view, 'subscriptionRoutes')
-    if (Array.isArray(rawSubRoutes)) {
-      const subRoutes = [...new Set(rawSubRoutes.filter(isLiveRoute))].slice(0, MAX_METERS)
-      out.subscriptionRoutes = subRoutes
-    }
-    const lastFailure = publicFailureCodeOf(own(view, 'lastFailureCode'))
-    if (lastFailure !== undefined) out.lastFailureCode = lastFailure
-    const holdReason = speedHoldReasonOf(own(view, 'speedHoldReason'))
-    if (holdReason !== undefined) out.speedHoldReason = holdReason
-    const officialOn = own(view, 'officialBalanceEnabled')
-    if (typeof officialOn === 'boolean') out.officialBalanceEnabled = officialOn
-    const officialServesT3 = own(view, 'officialBalanceServesT3')
-    if (typeof officialServesT3 === 'boolean') out.officialBalanceServesT3 = officialServesT3
-  } else {
-    // A legacy view's `active` only names the endpoint used last.
-    const used = own(view, 'active')
-    if (typeof used === 'string' && ACTIVE.test(used)) out.lastUsed = used
+  const out: LiveRouteView = { simulation: false, protocol: 1, mode: pick, meters: {} }
+  copyLineSignals(view, out)
+  const active = dispatchView(own(view, 'active'))
+  if (active !== undefined) {
+    out.active = label(active)
+    out.inFlight = active
   }
+  const last = dispatchView(own(view, 'lastDispatch'))
+  if (last !== undefined) out.lastDispatch = last
+  const receipt = receiptView(own(view, 'lastReceipt'))
+  if (receipt !== undefined) out.lastReceipt = receipt
+  const used = last ?? receipt
+  if (used !== undefined) out.lastUsed = label(used)
+  const auxiliary = auxiliaryView(own(view, 'auxiliary'))
+  if (auxiliary !== undefined) out.auxiliary = auxiliary
+  // A wait is reported only while nothing is in flight: an admitted dispatch ends it.
+  const waiting = active === undefined ? waitView(own(view, 'waiting')) : undefined
+  if (waiting !== undefined) out.waiting = waiting
+  const picked = pickedView(own(view, 'picked'))
+  if (picked !== undefined) {
+    out.picked = picked
+    const sentence = pickedSentence(picked, pick)
+    if (sentence) out.changed = sentence
+  }
+  const rawAccounts = own(view, 'accounts')
+  if (Array.isArray(rawAccounts)) {
+    const readOnly = options?.readOnly === true
+    const list = rawAccounts.slice(0, MAX_ACCOUNTS)
+      .map(item => accountView(item, readOnly))
+      .filter((item): item is LiveAccountView => item !== undefined)
+      // Ordinals after filtering, so a read-only peer sees account-1..n with no gaps.
+      .map((item, i) => (readOnly ? { ...item, group: `account-${i + 1}` } : item))
+    if (list.length > 0) out.accounts = list
+  }
+  const rawSubRoutes = own(view, 'subscriptionRoutes')
+  if (Array.isArray(rawSubRoutes)) {
+    const subRoutes = [...new Set(rawSubRoutes.filter(isLiveRoute))].slice(0, MAX_METERS)
+    out.subscriptionRoutes = subRoutes
+  }
+  const lastFailure = publicFailureCodeOf(own(view, 'lastFailureCode'))
+  if (lastFailure !== undefined) out.lastFailureCode = lastFailure
+  const holdReason = speedHoldReasonOf(own(view, 'speedHoldReason'))
+  if (holdReason !== undefined) out.speedHoldReason = holdReason
+  const officialOn = own(view, 'officialBalanceEnabled')
+  if (typeof officialOn === 'boolean') out.officialBalanceEnabled = officialOn
+  const officialServesT3 = own(view, 'officialBalanceServesT3')
+  if (typeof officialServesT3 === 'boolean') out.officialBalanceServesT3 = officialServesT3
   const meters = own(view, 'meters')
   if (isFields(meters)) {
     let seen = 0
     for (const route of Object.keys(meters)) {
       if (!isLiveRoute(route)) continue
-      const meter = meterView(own(meters, route))
+      const meter = meterView(own(meters, route), routeAccountReason(out.accounts, route) ?? undefined)
       if (meter !== undefined) {
         out.meters[route] = meter
         if (++seen >= MAX_METERS) break
@@ -1094,8 +846,7 @@ export const FLASH_CAPABILITY = 'smart-flash.subscriptions'
 /** Every capability the bridge may ever report, in report order. Nothing else is listed. */
 export const HOST_CAPABILITIES: readonly string[] = [FLASH_CAPABILITY, ...NATIVE_CAPABILITY_IDS]
 
-/** One reported host capability. `version` is a validated semantic version, only when known. */
-export type HostCapability = { id: string; available: boolean; version?: string }
+export type { HostCapability }
 /** What a capability source reports when asked. */
 export type CapabilityState = { available: boolean; version?: string }
 /** A live, read-only, synchronous reading; it may throw, which reports the capability unavailable. */
@@ -1111,7 +862,7 @@ export type HostInspection = {
 const CAPABILITY_ID = /^[a-z][a-z0-9-]{0,31}(?:\.[a-z][a-z0-9-]{0,31}){0,3}$/
 
 type Declared = { id: string; idle?: () => string | undefined }
-type Registration = { probe: CapabilityProbe }
+type Registration = { probe: CapabilityProbe } | { native: typeof NATIVE_PROBES[number]; ctx: Context }
 
 /**
  * The bridge's explicit capability registry. Only declared capability ids are
@@ -1144,10 +895,30 @@ export class CapabilityRegistry {
    * @returns revoke: idempotent, and it only ever removes this registration.
    */
   register(id: string, probe: CapabilityProbe): () => void {
+    return this.#register(id, { probe })
+  }
+
+  /** Native probes share the Loader walk within list(), never across reports. */
+  registerNatives(ctx: Context): () => void {
+    if (this.#closed) throw Error('CAPABILITIES_CLOSED')
+    for (const native of NATIVE_PROBES) {
+      if (!this.#declared.some(entry => entry.id === native.id)) throw Error('CAPABILITY_NOT_DECLARED')
+      if (this.#live.has(native.id)) throw Error('CAPABILITY_ALREADY_REGISTERED')
+    }
+    const revokes: (() => void)[] = []
+    try {
+      for (const native of NATIVE_PROBES) revokes.push(this.#register(native.id, { native, ctx }))
+    } catch (error) {
+      for (let i = revokes.length - 1; i >= 0; i--) revokes[i]()
+      throw error
+    }
+    return () => { for (const revoke of revokes) revoke() }
+  }
+
+  #register(id: string, registration: Registration): () => void {
     if (this.#closed) throw Error('CAPABILITIES_CLOSED')
     if (!this.#declared.some(entry => entry.id === id)) throw Error('CAPABILITY_NOT_DECLARED')
     if (this.#live.has(id)) throw Error('CAPABILITY_ALREADY_REGISTERED')
-    const registration: Registration = { probe }
     this.#live.set(id, registration)
     this.#changed()
     return () => {
@@ -1164,12 +935,21 @@ export class CapabilityRegistry {
 
   /** Every declared capability as it stands now. */
   list(): HostCapability[] {
+    let readers: Map<Context, ReturnType<typeof createNativeReader>> | undefined
     return this.#declared.map(({ id, idle }) => {
       const registration = this.#live.get(id)
       if (registration === undefined) return withVersion({ id, available: false }, read(idle))
       let state: CapabilityState
       try {
-        state = registration.probe()
+        if ('native' in registration) {
+          readers ??= new Map()
+          let readNative = readers.get(registration.ctx)
+          if (!readNative) {
+            readNative = createNativeReader(registration.ctx)
+            readers.set(registration.ctx, readNative)
+          }
+          state = readNative(registration.native)
+        } else state = registration.probe()
       } catch {
         return { id, available: false }
       }
@@ -1216,6 +996,10 @@ function withVersion(capability: HostCapability, version: unknown): HostCapabili
   return capability
 }
 
+function installedFlash(ctx: Context): string | undefined {
+  return FLASH_PACKAGES.map(name => pluginVersion(ctx, name)).find(version => version !== undefined)
+}
+
 /** Smart Flash's own reported version, when its service states one. */
 function serviceVersion(service: unknown): string | undefined {
   if (!isObjectLike(service)) return undefined
@@ -1234,7 +1018,7 @@ function serviceVersion(service: unknown): string | undefined {
 export function flashState(ctx: Context): CapabilityState {
   const service = lookup(ctx)
   const available = shaped(service)
-  const version = (available ? serviceVersion(service) : undefined) ?? pluginVersion(ctx, FLASH_PACKAGE)
+  const version = (available ? serviceVersion(service) : undefined) ?? installedFlash(ctx)
   return version === undefined ? { available } : { available, version }
 }
 
@@ -1248,20 +1032,16 @@ const registries = new WeakMap<object, CapabilityRegistry>()
  * when the fiber unloads.
  * @param ctx - the live host's plugin context.
  */
-export function attachCapabilities(ctx: Context): CapabilityRegistry {
+export function attachCapabilities(ctx: Context, owner = ctx.fiber): CapabilityRegistry {
   const registry = new CapabilityRegistry()
-  registry.declare(FLASH_CAPABILITY, () => pluginVersion(ctx, FLASH_PACKAGE))
+  registry.declare(FLASH_CAPABILITY, () => installedFlash(ctx))
   for (const id of NATIVE_CAPABILITY_IDS) registry.declare(id)
-  const fiber = ctx.fiber
   ctx.effect(() => {
-    registries.set(fiber, registry)
-    const revokes = NATIVE_CAPABILITY_IDS.map(id => registry.register(id, () => {
-      const found = inspectNative(ctx, [id])[0]
-      return found === undefined ? { available: false } : found
-    }))
+    registries.set(owner, registry)
+    const revokeNatives = registry.registerNatives(ctx)
     return () => {
-      for (const revoke of revokes) revoke()
-      if (registries.get(fiber) === registry) registries.delete(fiber)
+      revokeNatives()
+      if (registries.get(owner) === registry) registries.delete(owner)
       registry.close()
     }
   }, 'harness-bridge: host capability registry')
@@ -1321,7 +1101,8 @@ export type ActivationPhase = 'ready' | 'closed'
  * gone, and `at` is when it was observed. Exactly these fields; no identity,
  * session, command, message, path or credential.
  */
-export type ActivationRecord = HostInspection & { pid: number; at: number; phase: ActivationPhase }
+export type ActivationRecord = HostInspection & { pid: number; at: number } &
+  ({ phase: ActivationPhase } | ({ phase: 'incompatible' } & HostMismatch))
 
 /**
  * The record for `ctx` now.
@@ -1354,6 +1135,11 @@ export function parseActivation(value: unknown): ActivationRecord | undefined {
   if (typeof version !== 'string' || !BRIDGE_VERSION.test(version) || typeof flashAvailable !== 'boolean') return undefined
   if (!Array.isArray(list) || list.length > MAX_CAPABILITIES) return undefined
   if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0 || !amount(at)) return undefined
+  if (phase === 'incompatible') {
+    const mismatch = parseMismatch(own(value, 'hostVersion'), own(value, 'missingCapabilities'))
+    if (!mismatch || flashAvailable || list.length) return undefined
+    return { bridgeVersion: version, flashAvailable, capabilities: [], pid, at, phase, ...mismatch }
+  }
   if (phase !== 'ready' && phase !== 'closed') return undefined
   const capabilities: HostCapability[] = []
   for (const item of list) {

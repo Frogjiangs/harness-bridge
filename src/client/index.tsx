@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
@@ -7,7 +7,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { BridgePanel, ReadDiscardedError, UNCONFIRMED, bridgeStatusSummary, describeError, notSaved, parallelChoices, parallelLabel, parallelNow, parallelUpTo, taskLoad, type BridgeView, type PanelAction, type SubagentSummary } from './BridgePanel.tsx'
-import { getUiLocale, localize, subscribeUiLocale, t, toggleUiLocale, type UiLocale } from './i18n.ts'
+import { createDshClientCaps, type ClientCapsContext, type DshClientCaps } from './dsh-client-caps.ts'
+import { getUiLocale, localize, setHostUiLocale, subscribeUiLocale, t, toggleUiLocale, type UiLocale } from './i18n.ts'
+import { ACTIVE_STATES, connectedSessionProfiles, endedLink, hasSessionProfiles, isSessionName } from './panel-jobs.ts'
 import {
   DEVICE_DIR_LINK_TEXT, DEVICE_UNREADABLE_TEXT, INVALID_FOLDERS_TEXT, STALE_REMEMBER_TEXT, STALE_REVIEW_TEXT,
 } from './panel-errors.ts'
@@ -21,6 +23,8 @@ export const inject = ['slots', 'remote', 'sessions']
 
 /** Refresh pairing, connection expiry and recent jobs while the panel is visible. */
 export const BRIDGE_POLL_MS = 2000
+/** Leading+trailing throttle for DSH session catalog notifications while the panel is open. */
+const SESSION_TICK_THROTTLE_MS = 250
 
 type Channel = (action: PanelAction, stillWanted?: () => boolean, signal?: AbortSignal) => Promise<BridgeView>
 type ParallelSave = { action: Extract<PanelAction, { kind: 'parallel' }>; reply: Promise<BridgeView> }
@@ -30,15 +34,18 @@ type OpenSettings = () => boolean | Promise<boolean>
 type SessionTitleLookup = (sessionId: string) => string | undefined
 type SubagentLookup = (sessionId: string) => SubagentSummary | undefined
 type SessionsSubscribe = (listener: () => void) => () => void
-type ActiveDock = { sessionId: string; reopen: () => void }
+const noSessionUpdates: SessionsSubscribe = () => () => {}
+type ActiveDock = { sessionId: string; reopen: () => void; toggle: () => void }
 type SettingsHub = {
+  caps: DshClientCaps
   currentDock: () => ActiveDock | undefined
   subscribe: (listener: () => void) => () => void
-  registerDock: (sessionId: string, reopen: () => void) => () => void
+  registerDock: (sessionId: string, reopen: () => void, toggle: () => void) => () => void
   call: (sessionId: string, action: PanelAction, stillWanted?: () => boolean, signal?: AbortSignal) => Promise<BridgeView>
   saves: Map<string, ParallelSave>
 }
 type Seat = {
+  caps: DshClientCaps
   sessionId: string; readOnly: boolean; channel: Channel
   openSession?: OpenSession; openSettings?: OpenSettings
   sessionTitle?: SessionTitleLookup; subagentsOf?: SubagentLookup; subscribeSessions?: SessionsSubscribe
@@ -51,9 +58,9 @@ const NOT_RUNNING = '桥接插件没在运行，可能正在重新加载，请�
 const HOST_ERRORS = new Map([
   ['REVIEW_NOT_READY', '任务还在跑，等它停下再点。'],
   ['ALREADY_REVIEWED', '这笔早就解除了，不用再点。'],
-  ['STALE_PAIR', '这个配对请求已失效。要连接就让 T3 重新发起配对。'],
-  ['PAIR_EXPIRED', '授权已失效或到期。请复制连接名让 T3 重新配对，并用原任务号查状态。'],
-  ['UNPAIRED', '当前未配对。请复制连接名发给 T3，T3 给出 6 位数字后由你本人输入。'],
+  ['STALE_PAIR', '这个配对请求已失效。要连接请让工具重新发起配对。'],
+  ['PAIR_EXPIRED', '授权已失效或到期。请复制连接名让工具重新配对，并用原任务号查状态。'],
+  ['UNPAIRED', '当前未配对。请复制连接名发给工具，工具给出 6 位数字后由你本人输入。'],
   ['READ_ONLY', '当前连接权限为「只能查看」。如需发送，请断开后重新配对并勾选发送权限。'],
   ['ACTION_NOT_ALLOWED', '当前权限不允许此操作。请核对发送权限与会话限制后再试。'],
   ['SESSION_BUSY', '会话正忙，请等当前回合空闲后再试。'],
@@ -173,6 +180,14 @@ function rememberedOf(view: BridgeView | undefined): boolean {
   return view?.enabled === true && view.remembered === true
 }
 
+/** Whether a named tool is connected while the manual/T3 bridge itself is idle (no alerts or active tasks). */
+function hasIdleLinkedProfile(view: BridgeView | undefined): boolean {
+  if (view === undefined || view.connected || view.remembered === true || connectedSessionProfiles(view).length === 0) return false
+  if (view.jobs.some(j => (j.profile === undefined && ACTIVE_STATES.has(j.state)) || (j.state === 'uncertain' && j.needsReview === true))) return false
+  const reason = endedLink(view)?.reason
+  return reason !== 'expired' && reason !== 'link-lost'
+}
+
 /**
  * The trigger's words. Nothing is refreshed while the dialog is closed, and a failed refresh
  * leaves only the last confirmed state: neither is ever presented as a live connection.
@@ -182,22 +197,24 @@ function label(view: BridgeView | undefined, failed: boolean, open: boolean, loc
   if (view === undefined) return failed ? t('桥接 · 不可用', 'Bridge · Unavailable', locale) : t('桥接', 'Bridge', locale)
   if (failed) return t('桥接 · 状态未确认', 'Bridge · Unconfirmed', locale)
   if (view.pending !== undefined) return t('桥接 · 待确认配对', 'Bridge · Pair pending', locale)
-  if (!view.enabled) return t('桥接', 'Bridge', locale)
-  if (view.connected) return t('桥接 · 已连接', 'Bridge · Connected', locale)
+  const linked = hasIdleLinkedProfile(view)
+  if (!view.enabled && !linked) return t('桥接', 'Bridge', locale)
+  if (view.connected || linked) return t('桥接 · 已连接', 'Bridge · Connected', locale)
   return view.remembered === true ? t('桥接 · 已记住本机', 'Bridge · Remembered', locale) : t('桥接 · 等待配对', 'Bridge · Awaiting pair', locale)
 }
 
 function triggerClass(view: BridgeView | undefined, failed: boolean, open: boolean): string {
   const parts = ['hb-open']
-  // The green dot means "T3 is connected right now"; the view is only fresh while the panel is open.
-  if (open && !failed && view?.simulation === false && view.connected === true) parts.push('hb-open--live')
+  const linked = hasIdleLinkedProfile(view)
+  // The green dot means a live client is connected right now; the view is only fresh while the panel is open.
+  if (open && !failed && view?.simulation === false && (view.connected === true || linked)) parts.push('hb-open--live')
   if (!open) {
     if (rememberedOf(view)) parts.push('hb-open--connected')
   } else if (failed) {
     parts.push('hb-open--err')
   } else if (view?.pending !== undefined) {
     parts.push('hb-open--pending')
-  } else if (view?.enabled && (view.connected || view.remembered === true)) {
+  } else if (linked || (view?.enabled && (view.connected || view.remembered === true))) {
     parts.push('hb-open--connected')
   }
   return parts.join(' ')
@@ -211,7 +228,7 @@ function triggerClass(view: BridgeView | undefined, failed: boolean, open: boole
 function triggerTitle(text: string, locale: UiLocale): string {
   const prefix = t('桥接 · ', 'Bridge · ', locale)
   const state = text.startsWith(prefix) ? text.slice(prefix.length) : t('点开查看或启用', 'Click to view or enable', locale)
-  return t('T3 任务桥接：让 T3 往这个会话派活 · ', 'T3 Task Bridge: let T3 dispatch tasks to this session · ', locale) + state
+  return t('任务桥接：让外部工具往这个会话派活 · ', 'Task Bridge: let external tools send tasks to this session · ', locale) + state
 }
 
 function triggerExtras(view: BridgeView | undefined, text: string, locale: UiLocale): string[] {
@@ -238,17 +255,21 @@ function hideDialog(dialog: HTMLDialogElement): void {
 }
 
 function SessionDock({
-  sessionId, channel, openSession, openSettings, sessionTitle, subagentsOf, subscribeSessions, registerDock,
-}: {
-  sessionId: string; channel: Channel; openSession?: OpenSession; openSettings?: OpenSettings
-  sessionTitle?: SessionTitleLookup; subagentsOf?: SubagentLookup; subscribeSessions?: SessionsSubscribe
-  registerDock?: SettingsHub['registerDock']
-}) {
+  sessionId, channel, openSession, openSettings, sessionTitle, subagentsOf, subscribeSessions, registerDock, caps,
+}: Omit<Seat, 'readOnly'>) {
   const locale = useSyncExternalStore(subscribeUiLocale, getUiLocale, getUiLocale)
+  const pending = useSyncExternalStore(caps.subscribeSessionStatus,
+    () => caps.readNativePendingInteraction(sessionId) !== undefined, () => false)
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<BridgeView>()
   const [error, setError] = useState('')
-  const [, setSessionTick] = useState(0)
+  const [sessionTick, setSessionTick] = useState(0)
+  const liveSubagentsOf = useMemo<SubagentLookup | undefined>(() => {
+    if (!subagentsOf) return undefined
+    // Incorporate the throttled session catalog tick so memoized JobsSection refreshes subagent badges immediately.
+    void sessionTick
+    return (id: string) => subagentsOf(id)
+  }, [subagentsOf, sessionTick])
   const dialog = useRef<HTMLDialogElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const pointerDownInside = useRef(false)
@@ -278,15 +299,17 @@ function SessionDock({
     }
   }, [])
 
-  const read = useCallback(async (): Promise<BridgeView> => {
+  const read = useCallback(async (force = false): Promise<BridgeView> => {
     if (!live.current || !opened.current || document.visibilityState === 'hidden' || acting.current) {
       throw new Error('面板可见且没有其他操作时才能刷新。')
     }
-    return start(async (wanted, signal) => link.current({ kind: 'read' }, wanted, signal), next => {
+    if (force) discard()
+    const action: PanelAction = force ? { kind: 'read', refresh: true } : { kind: 'read' }
+    return start(async (wanted, signal) => link.current(action, wanted, signal), next => {
       setView(next)
       setError('')
     }, setError)
-  }, [start])
+  }, [discard, start])
 
   const refresh = useCallback(() => {
     if (acting.current || reading.current !== null || document.visibilityState === 'hidden') return
@@ -296,7 +319,7 @@ function SessionDock({
 
   const send = useCallback(async (action: PanelAction): Promise<BridgeView> => {
     if (acting.current) throw new Error('另一个操作正在进行。')
-    if (action.kind === 'read') return read()
+    if (action.kind === 'read') return read(action.refresh === true)
     acting.current = true
     const ticket = ++revision.current
     // The old snapshot can no longer update this view. Do not let a stalled
@@ -323,6 +346,9 @@ function SessionDock({
       if (live.current && opened.current && revision.current !== ticket) refresh()
     }
   }, [discard, read, refresh])
+
+  // Not through `send`: looking for tools neither blocks an action nor touches the view.
+  const scanClients = useCallback(async () => (await link.current({ kind: 'client-scan' })).installedClients, [])
 
   const restoreFocusOnClose = useRef(true)
   const close = useCallback((restoreFocus?: boolean | unknown) => {
@@ -359,12 +385,47 @@ function SessionDock({
     refresh()
   }, [discard, refresh])
 
-  useEffect(() => registerDock?.(sessionId, reopen), [registerDock, sessionId, reopen])
+  useEffect(() => registerDock?.(sessionId, reopen, () => opened.current ? close() : reopen()),
+    [registerDock, sessionId, reopen, close])
+
+  // Job ticks also refresh titles. Without a job list consumer, only a missing
+  // worker or grant label needs the catalog (including the Manage connection page).
+  const worker = view?.enabled ? undefined : view?.workerOf
+  const grant = view?.remember?.grant
+  const watchJobs = open && !worker && !!subagentsOf && !!view?.jobs.some(job => ACTIVE_STATES.has(job.state))
+  const labelFromHost = worker ? worker.mainTitle : grant?.sessionLabel
+  const titleId = open && subscribeSessions && sessionTitle && !isSessionName(labelFromHost?.trim())
+    ? worker?.mainSessionId ?? grant?.sessionId : undefined
+  const catalogTitle = useSyncExternalStore(!watchJobs && titleId && subscribeSessions ? subscribeSessions : noSessionUpdates,
+    () => titleId && sessionTitle?.(titleId), () => undefined)
+  // The footer and narrow Manage page are memoized. Pass a new lookup when the title changes.
+  const liveSessionTitle = useCallback((id: string) => id === titleId ? catalogTitle : sessionTitle?.(id),
+    [titleId, catalogTitle, sessionTitle])
 
   useEffect(() => {
-    if (!open || !subscribeSessions) return
-    return subscribeSessions(() => setSessionTick(t => t + 1))
-  }, [open, subscribeSessions])
+    if (!watchJobs || !subscribeSessions) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let pending = false
+    const onChange = () => {
+      if (timer === undefined) {
+        setSessionTick(t => t + 1)
+        timer = setTimeout(() => {
+          timer = undefined
+          if (pending) {
+            pending = false
+            setSessionTick(t => t + 1)
+          }
+        }, SESSION_TICK_THROTTLE_MS)
+      } else {
+        pending = true
+      }
+    }
+    const unsubscribe = subscribeSessions(onChange)
+    return () => {
+      unsubscribe()
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [watchJobs, subscribeSessions])
 
   useEffect(() => {
     if (!open) return
@@ -379,7 +440,8 @@ function SessionDock({
     return () => document.removeEventListener('visibilitychange', visible)
   }, [open, discard, refresh])
 
-  const polling = open && view?.enabled === true
+  const polling = open && view !== undefined && (view.enabled || hasSessionProfiles(view)
+    || view.jobs.some(job => ACTIVE_STATES.has(job.state)))
   useEffect(() => {
     if (!polling) return
     const timer = setInterval(refresh, BRIDGE_POLL_MS)
@@ -460,12 +522,13 @@ function SessionDock({
   // The real bridge (not the simulation) is marked on the trigger as well as in the panel.
   const failed = error !== ''
   const baseWord = t('桥接', 'Bridge', locale)
-  const text = label(view, failed, open, locale)
+  const state = label(view, failed, open, locale)
+  const text = pending ? state + ' · ' + localize('当前会话正在等待你回应', locale) : state
   const textTail = text.startsWith(baseWord) ? text.slice(baseWord.length) : ''
   const extras = triggerExtras(view, text, locale)
   return <div className="hb-dock" data-session={sessionId}>
     <button ref={trigger} type="button" className={triggerClass(view, failed, open)} data-hb="trigger" aria-haspopup="dialog" aria-expanded={open}
-      onClick={reopen}>
+      data-hb-interaction={pending || undefined} onClick={reopen}>
       {/* The tooltip sits on the label, not the button, so it never repeats the button's name. The icon
           carries it too: when DSH folds the composer row to icons, only the icon and state dot remain. */}
       <span className="hb-open-icon" aria-hidden="true" title={triggerTitle(text, locale)}>
@@ -477,7 +540,7 @@ function SessionDock({
       <span className="hb-open-text" title={triggerTitle(text, locale)}>{baseWord}<span className="hb-sr-only">{textTail}</span></span>
       {extras.length > 0 && <span className="hb-sr-only">{locale === 'en' ? ` (${extras.join(', ')})` : `（${extras.join('，')}）`}</span>}
     </button>
-    <dialog ref={dialog} className="hb-modal"
+    <dialog ref={dialog} className="hb-modal" data-shortcut-modal="harness-bridge"
       role={open ? 'dialog' : undefined}
       aria-modal={open ? 'true' : undefined}
       aria-label={t('Harness Bridge · 当前会话', 'Harness Bridge · This session', locale)} tabIndex={-1}
@@ -510,9 +573,10 @@ function SessionDock({
       }}>
       {open && (view === undefined
         ? <LoadingFrame failed={failed} error={error} retry={read} close={close}/>
-        : <BridgePanel view={view} send={send} close={close} refreshError={failed ? error : undefined}
+        : <BridgePanel view={view} send={send} scanClients={scanClients} close={close} refreshError={failed ? error : undefined}
+            connectorCliPath={view.connectorCliPath} connectorNodePath={view.connectorNodePath}
             openSession={openSession} openSettings={openSettings}
-            sessionTitle={sessionTitle} subagentsOf={subagentsOf}/>)}
+            sessionTitle={liveSessionTitle} subagentsOf={liveSubagentsOf}/>)}
     </dialog>
   </div>
 }
@@ -536,7 +600,7 @@ function LoadingFrame({ failed, error, retry, close }: { failed: boolean; error:
   return <section className="hb-frame" lang={locale === 'en' ? 'en' : 'zh-CN'} aria-labelledby={titleId} aria-busy={!showError}>
     <header className="hb-header">
       <div className="hb-heading">
-        <h2 className="hb-title" id={titleId}>{t('T3 任务桥接', 'T3 Task Bridge', locale)}</h2>
+        <h2 className="hb-title" id={titleId}>{t('任务桥接', 'Task Bridge', locale)}</h2>
         <p className="hb-status">
           <span role="status" className={showError ? 'hb-chip hb-tone--err' : 'hb-chip hb-tone--muted'}>
             {showError ? t('读取失败', 'Read failed', locale) : retrying ? t('重试中', 'Retrying', locale) : t('正在读取', 'Loading', locale)}
@@ -549,8 +613,8 @@ function LoadingFrame({ failed, error, retry, close }: { failed: boolean; error:
           type="button"
           className="hb-lang-btn"
           data-hb="lang-toggle"
-          aria-label={locale === 'en' ? '切换到中文' : 'Switch to English'}
-          title={locale === 'en' ? '切换到中文' : 'Switch to English'}
+          aria-label={locale === 'en' ? 'Switch to Chinese' : 'Switch to English'}
+          title={locale === 'en' ? 'Switch to Chinese' : 'Switch to English'}
           onClick={() => { toggleUiLocale() }}
         >
           {locale === 'en' ? '中文' : 'EN'}
@@ -579,14 +643,11 @@ function LoadingFrame({ failed, error, retry, close }: { failed: boolean; error:
   </section>
 }
 
-function Dock({ sessionId, readOnly, channel, openSession, openSettings, sessionTitle, subagentsOf, subscribeSessions, registerDock }: Seat) {
+function Dock({ readOnly, ...seat }: Seat) {
   // Subagent sessions are driven by their parent; the bridge never reaches past the open session.
   if (readOnly) return null
   // A new session is a new dock: no view, dialog or timer carries across sessions.
-  return <SessionDock key={sessionId} sessionId={sessionId} channel={channel}
-    openSession={openSession} openSettings={openSettings}
-    sessionTitle={sessionTitle} subagentsOf={subagentsOf} subscribeSessions={subscribeSessions}
-    registerDock={registerDock}/>
+  return <SessionDock key={seat.sessionId} {...seat}/>
 }
 
 function settingsStatusOf(view: BridgeView): { label: string; tone: 'ok' | 'warn' | 'err' | 'muted' } {
@@ -621,6 +682,10 @@ function parallelMatches(view: BridgeView, action: ParallelSave['action']): bool
 
 function SessionSettings({ hub, dock, close }: { hub?: SettingsHub; dock?: ActiveDock; close?: () => void }) {
   const locale = useSyncExternalStore(subscribeUiLocale, getUiLocale, getUiLocale)
+  const [pluginUpdating, setPluginUpdating] = useState(false)
+  useEffect(() => {
+    if (!dock) return hub?.caps.observePluginUpdating(bridgePackage, setPluginUpdating)
+  }, [hub, dock])
   const maxId = useId()
   const [view, setView] = useState<BridgeView | null>(null)
   const [loading, setLoading] = useState(false)
@@ -732,8 +797,8 @@ function SessionSettings({ hub, dock, close }: { hub?: SettingsHub; dock?: Activ
         type="button"
         className="hb-lang-btn"
         data-hb="lang-toggle"
-        aria-label={locale === 'en' ? '切换到中文' : 'Switch to English'}
-        title={locale === 'en' ? '切换到中文' : 'Switch to English'}
+        aria-label={locale === 'en' ? 'Switch to Chinese' : 'Switch to English'}
+        title={locale === 'en' ? 'Switch to Chinese' : 'Switch to English'}
         onClick={() => { toggleUiLocale() }}
       >
         {locale === 'en' ? '中文' : 'EN'}
@@ -741,8 +806,9 @@ function SessionSettings({ hub, dock, close }: { hub?: SettingsHub; dock?: Activ
     </div>
     <div className="hb-settings-card" data-hb="settings-live">
       {!dock ? (
-        <p className="hb-settings-note" data-hb="settings-unavailable">
-          {t('打开一个普通对话会话后，可在这里查看当前桥接状态、开关并行或打开桥接面板。', 'Open a regular conversation session to view bridge status, toggle parallel dispatch, or open the bridge panel here.', locale)}
+        <p className="hb-settings-note" role="status" data-hb="settings-unavailable">
+          {pluginUpdating ? localize('插件正在更新或重载，完成后会自动恢复。', locale)
+            : t('打开一个普通对话会话后，可在这里查看当前桥接状态、开关并行或打开桥接面板。', 'Open a regular conversation session to view bridge status, toggle parallel dispatch, or open the bridge panel here.', locale)}
         </p>
       ) : !view ? (
         hostError !== '' ? (
@@ -836,11 +902,15 @@ function SessionSettings({ hub, dock, close }: { hub?: SettingsHub; dock?: Activ
     </p>
     <h4>{t('首次手动连接', 'First-time manual pairing', locale)}</h4>
     <ol>
-      <li>{t('在模型选择中选「Flash 1214 · 智能订阅」；若未加载 Smart Flash，仍可查看宿主只读诊断。', 'Choose "Flash 1214 · Smart Subscription" in the model picker; if Smart Flash is not loaded, read-only host diagnostics remain available.', locale)}</li>
-      <li>{t('在当前根会话输入栏右侧点“桥接”，启用后把完整连接名交给 T3。', 'Click "Bridge" on the right side of the root session input bar, enable it, and share the full connection name with T3.', locale)}</li>
-      <li>{t('T3 发起配对后，面板里会出现输码框（等待码约 10 分钟有效），由你本人输入 6 位数字；T3、助手或脚本都不能代为确认。', 'After T3 requests pairing, a code box appears in the panel (valid for ~10 min). Enter the 6-digit code yourself—neither T3, assistants, nor scripts can confirm on your behalf.', locale)}</li>
+      <li>{t('在模型选择中选「Flash 1214 · 智能订阅」；若未加载 Smart Flash，仍可查看宿主只读诊断。', 'Choose "Flash 1214 · 智能订阅" (Smart Subscription) in the model picker; if Smart Flash is not loaded, read-only host diagnostics remain available.', locale)}</li>
+      <li>{t('在当前根会话输入栏右侧点“桥接”，启用后把完整连接名交给 T3、Cursor 等工具。', 'Click "Bridge" on the right side of the root session input bar, enable it, and share the full connection name with T3, Cursor, or another tool.', locale)}</li>
+      <li>{t('工具发起配对后，面板里会出现输码框（等待码约 10 分钟有效），由你本人输入 6 位数字；外部工具、助手或脚本都不能代为确认。', 'After your tool requests pairing, a code box appears in the panel (valid for ~10 min). Enter the 6-digit code yourself—neither tools, assistants, nor scripts can confirm on your behalf.', locale)}</li>
     </ol>
-    <p>{t('真实订阅 · 仅当前会话：连接默认只能查看。你勾选发送权限后，T3 才能向这个会话发送真实任务，会消耗你已有的订阅额度；Smart Flash 开启官方余额时，T3 任务也可能按量扣费。勾选不代表替你批准工具调用或审批。', 'Live subscription · This session only: connections start read-only. Only after you check send permission can T3 dispatch real tasks using your subscription quota; if Official Balance is enabled in Smart Flash, T3 tasks may also incur pay-as-you-go charges. Checking this does not approve tool calls or confirmations.', locale)}</p>
+    <p>
+      {localize('真实订阅 · 仅当前会话：连接默认只能查看。你勾选发送权限后，外部工具才能向这个会话发送真实任务，会消耗你已有的订阅额度；', locale)}
+      {localize('桥接任务只用订阅额度，不扣官方余额。', locale)}
+      {localize('勾选不代表替你批准工具调用或审批。', locale)}
+    </p>
     <p>{t('手动配对默认空闲 5 分钟或累计 30 分钟自动断开。勾选「本次保持连接 12 小时」后不再因空闲断开，最长 12 小时，断开、停用或重启即失效。断开不等于任务完成；待核实时先在 DSH 核对，不要重发。', 'Manual pairings disconnect automatically after 5 min idle or 30 min total. Checking "Keep connected for 12 hours" prevents idle disconnects for up to 12 hours and expires on disconnect, disable, or restart. Disconnecting does not mean tasks finished; verify pending tasks in DSH instead of resending.', locale)}</p>
     <p>{t('仅本机 DSH 所有者通过本地连接可用；远程浏览器、匿名访问与共享会话一律拒绝。面板只读取和控制当前打开的会话，子代理会话不显示入口。', 'Available only to the local DSH owner over a local connection; remote browsers, anonymous access, and shared sessions are rejected. The panel only inspects and controls the currently open session; subagent sessions hide the entry.', locale)}</p>
   </section>
@@ -888,6 +958,26 @@ function sessionTitleInDsh(ctx: Context, sessionId: string): string | undefined 
   return raw
 }
 
+const subagentChildrenCache = new WeakMap<object, Map<string, string[]>>()
+
+function childrenByParentOf(byId: NonNullable<SessionListSnap['byId']>): Map<string, string[]> {
+  const cached = subagentChildrenCache.get(byId)
+  if (cached !== undefined) return cached
+  const index = new Map<string, string[]>()
+  for (const row of Object.values(byId)) {
+    if (typeof row?.parentId === 'string' && row.parentId !== '' && typeof row.id === 'string' && row.origin !== 'side' && row.origin !== 'rewind') {
+      let children = index.get(row.parentId)
+      if (children === undefined) {
+        children = []
+        index.set(row.parentId, children)
+      }
+      children.push(row.id)
+    }
+  }
+  subagentChildrenCache.set(byId, index)
+  return index
+}
+
 function subagentsInDsh(ctx: Context, sessionId: string): SubagentSummary | undefined {
   const snap = readSessionList(ctx)
   if (!snap) return undefined
@@ -898,10 +988,9 @@ function subagentsInDsh(ctx: Context, sessionId: string): SubagentSummary | unde
     for (const entry of catalog) if (typeof entry?.id === 'string' && entry.id !== '') ids.add(entry.id)
   }
   if (snap.byId) {
-    for (const row of Object.values(snap.byId)) {
-      if (row?.parentId === sessionId && typeof row.id === 'string' && row.origin !== 'side' && row.origin !== 'rewind') {
-        ids.add(row.id)
-      }
+    const children = childrenByParentOf(snap.byId).get(sessionId)
+    if (children) {
+      for (const childId of children) ids.add(childId)
     }
   }
   if (ids.size === 0) return undefined
@@ -990,6 +1079,8 @@ async function openModelSettingsInDsh(doc: Document): Promise<boolean> {
 }
 
 export function apply(ctx: Context) {
+  const caps = createDshClientCaps(ctx as unknown as ClientCapsContext)
+  const localeToken = Symbol('harness-bridge:host-locale')
   const saves = new Map<string, ParallelSave>()
   async function invoke(sessionId: string, action: PanelAction, stillWanted?: () => boolean, signal?: AbortSignal) {
     const value = action.kind === 'read'
@@ -1016,6 +1107,7 @@ export function apply(ctx: Context) {
   const dockListeners = new Set<() => void>()
   const notifyDocks = () => { for (const fn of dockListeners) fn() }
   const hub: SettingsHub = {
+    caps,
     currentDock: () => {
       let last: ActiveDock | undefined
       for (const item of docks.values()) last = item
@@ -1025,8 +1117,8 @@ export function apply(ctx: Context) {
       dockListeners.add(listener)
       return () => { dockListeners.delete(listener) }
     },
-    registerDock: (sessionId, reopen) => {
-      const entry: ActiveDock = { sessionId, reopen }
+    registerDock: (sessionId, reopen, toggle) => {
+      const entry: ActiveDock = { sessionId, reopen, toggle }
       docks.delete(sessionId)
       docks.set(sessionId, entry)
       notifyDocks()
@@ -1049,7 +1141,12 @@ export function apply(ctx: Context) {
     sheet.dataset.harnessBridge = ''
     sheet.textContent = __BRIDGE_CSS__
     document.head.appendChild(sheet)
+    const stopLocale = caps.observeHostLocale(next => setHostUiLocale(next, localeToken))
+    const stopShortcut = caps.registerToggleShortcut('harness-bridge.toggle-panel', () => hub.currentDock()?.toggle())
     return () => {
+      stopShortcut()
+      stopLocale()
+      setHostUiLocale(undefined, localeToken)
       sheet.remove()
       docks.clear()
       dockListeners.clear()
@@ -1058,11 +1155,12 @@ export function apply(ctx: Context) {
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'harness-bridge', order: 96,
     inject: sessionId => ({
+      caps,
       sessionId: String(sessionId),
       readOnly: ctx.sessions.subagentAddress(sessionId) !== undefined,
       channel: (action, stillWanted, signal) => call(String(sessionId), action, stillWanted, signal),
       openSession: id => openInDsh(ctx, id),
-      openSettings: () => openModelSettingsInDsh(document),
+      openSettings: async () => (await caps.openSettingsSection('models')) || openModelSettingsInDsh(document),
       sessionTitle: id => sessionTitleInDsh(ctx, id),
       subagentsOf: id => subagentsInDsh(ctx, id),
       subscribeSessions: subscribeSessionList(ctx),

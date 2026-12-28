@@ -1,5 +1,5 @@
 allowBuilds:
-  esbuild: true
+  esbuild: false
   koffi: false
   protobufjs: false
 overrides:

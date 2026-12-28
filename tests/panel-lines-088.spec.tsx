@@ -3,12 +3,12 @@
  * 0.4.88 · panel-lines：桥接面板同一屏文字不打架、不重复。
  * 1. 已记住本机未连接且未开并行时，会话忙碌顶部标橙「已记住本机 · 忙碌中」；开了并行顶部仍「随时可用」。
  * 2. 只有一笔待核实时，同一屏只出现一个「去对话查看」（刷新失败时任务行兜底保留）。
- * 3. 全面板与 docs/LIVE-BRIDGE.md 统一「可发单」（不再混用「可以派任务」），配对复选框保持「允许 T3 发送和取消任务」。
+ * 3. 面板与中英文操作指南的授权状态、配对复选框用词一致。
  * 4. 「规则」按并行 / 自己选文件夹的实际状态写；同一屏里「仅当前会话」最多出现一次。
  * 5. 未启用桥接且没有历史任务时，不露空「任务」区；有历史任务或已启用后正常显示。
  * 6. 点「刷新状态」拿到新状态后，收掉「已复制…」等非错误提示；出错提示留着。
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -19,7 +19,7 @@ import {
 import {
   T0, buttonNamed, enabledLiveView, fieldLabelled, kvValue, liveView, mountRealDock, openManage,
   press, settleMicrotasks, textOf,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 const ID = 'panel-lines-088'
 const INTRO_KEY = 'harness-bridge:parallel-intro-0219'
@@ -252,16 +252,23 @@ describe('3. 全面板与说明书统一「可发单」，配对复选框保持�
     expect(textOf(dlg)).not.toContain('可以派任务')
   })
 
-  it('配对输码框保留「允许 T3 发送和取消任务」，说明书与面板一致', () => {
+  it('配对输码框的复选框默认不勾选', () => {
     const { host } = mountDirect(enabledLiveView({ sessionId: ID, pending: { id: 'p-1', code: '482913' } }))
-    expect(fieldLabelled(host, '允许 T3 发送和取消任务').checked).toBe(false)
-    expect(textOf(host)).toContain('勾选后可发单')
+    expect(fieldLabelled(host, '允许这个工具发送和取消任务').checked).toBe(false)
+    expect(textOf(host)).toContain('勾选后这个工具可发单')
 
-    const zhGuide = resolve(process.cwd(), 'docs/LIVE-BRIDGE.zh-CN.md')
-    const fallbackGuide = resolve(process.cwd(), 'docs/LIVE-BRIDGE.md')
-    const guide = readFileSync(existsSync(zhGuide) ? zhGuide : fallbackGuide, 'utf8')
+  })
+
+  it('English guide names the connection status and the pairing checkbox', () => {
+    const guide = readFileSync(resolve(process.cwd(), 'docs/LIVE-BRIDGE.md'), 'utf8')
+    expect(guide).toContain('Can send jobs')
+    expect(guide).toContain('Allow this tool to send and cancel tasks')
+  })
+
+  it('中文操作指南区分授权状态和配对复选框', () => {
+    const guide = readFileSync(resolve(process.cwd(), 'docs/LIVE-BRIDGE.zh-CN.md'), 'utf8')
     expect(guide).toContain('可发单')
-    expect(guide).toContain('允许 T3 发送和取消任务')
+    expect(guide).toContain('允许这个工具发送和取消任务')
     expect(guide).not.toContain('可以派任务')
   })
 })
@@ -421,7 +428,7 @@ describe('6. 点「刷新状态」拿到新状态后收掉复制等非错误提�
     await dock.openModal()
     const dlg = dock.dialog()
     await openManage(dlg)
-    await press(buttonNamed(dlg, '停用桥接'))
+    await press(buttonNamed(dlg, '停用并撤销全部授权'))
     await press(buttonNamed(dlg, '确认停用'))
     expect(textOf(dlg.querySelector('[role="alert"]')!)).toContain('停用桥接：桥接插件没在运行')
 

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
 import { BridgePanel, bridgeStatusSummary, type BridgeView } from '../src/client/BridgePanel.tsx'
 import { parseView } from '../src/client/remote.ts'
-import { T0, enabledLiveView, kvValue, textOf } from './r6/first-run/harness.tsx'
+import { T0, enabledLiveView, kvValue, textOf } from './suites/first-run/harness.tsx'
 
 type Access = NonNullable<BridgeView['sessionLinks']>['manual']
 const sessionId = 'links-summary-079'
@@ -43,17 +43,18 @@ function header(input: BridgeView) {
 }
 
 it.each([
-  { manual: 'read', saved: 'off', online: false, permission: '只能查看' },
-  { manual: 'write', saved: 'off', online: false, permission: '可发单' },
-  { manual: 'read', saved: 'write', online: false, permission: '可发单' },
-  { manual: 'read', saved: 'write', online: true, permission: '可发单' },
-  { manual: 'write', saved: 'read', online: true, permission: '可发单' },
-  { manual: 'read', saved: 'read', online: true, permission: '只能查看' },
-] as const)('手动 $manual，已记住 $saved，自动在线 $online 时，摘要、顶栏和权限栏均为 $permission', ({
-  manual, saved, online, permission,
+  { manual: 'read', saved: 'off', online: false, permission: '只能查看', chipPermission: '只能查看' },
+  { manual: 'write', saved: 'off', online: false, permission: '可发单', chipPermission: '可发单' },
+  { manual: 'read', saved: 'write', online: false, permission: '可发单', chipPermission: '只能查看' },
+  // 两路都在线但权限不同：顶栏只说权限不同，权限栏分开写。
+  { manual: 'read', saved: 'write', online: true, permission: '记住本机可发单手动配对只能查看', chipPermission: '' },
+  { manual: 'write', saved: 'read', online: true, permission: '记住本机只能查看手动配对可发单', chipPermission: '' },
+  { manual: 'read', saved: 'read', online: true, permission: '只能查看', chipPermission: '只能查看' },
+] as const)('手动 $manual，已记住 $saved，自动在线 $online 时，顶栏按在线连接显示 $chipPermission，权限栏为 $permission', ({
+  manual, saved, online, permission, chipPermission,
 }) => {
   const { panel, label } = header(links(manual, saved, online))
-  expect(label).toBe(`已连接 T3 · ${permission}`)
+  expect(label).toBe(chipPermission ? `${online ? '已连接 T3' : '已连接'} · ${chipPermission}` : '已连接 · 权限不同')
   expect(kvValue(panel, '权限')).toContain(permission)
 })
 
@@ -70,19 +71,19 @@ it('两路都没连，只记住查看权限时不能提示可以发单', () => {
 })
 
 it.each([
-  { manual: 'write', saved: 'read', online: true, status: '忙碌中' },
-  { manual: 'read', saved: 'write', online: true, status: '可继续派' },
-  // 自动连接派出主会话任务后离线，desktop 的 onDisconnect 只移除连接，授权和任务仍在。
-  { manual: 'read', saved: 'write', online: false, status: '可继续派' },
-] as const)('主会话在跑一笔，手动 $manual，已记住 $saved，自动在线 $online 时显示 $status', ({
-  manual, saved, online, status,
+  { manual: 'write', saved: 'read', online: true, expected: '已连接 · 忙碌中' },
+  { manual: 'read', saved: 'write', online: true, expected: '已连接 · 权限不同' },
+  // 自动连接派出主会话任务后离线，当前仅手动只读在线，顶栏按在线连接显示。
+  { manual: 'read', saved: 'write', online: false, expected: '已连接 · 只能查看' },
+] as const)('主会话在跑一笔，手动 $manual，已记住 $saved，自动在线 $online 时显示 $expected', ({
+  manual, saved, online, expected,
 }) => {
   const view = links(manual, saved, online)
   const { panel, label } = header({
     ...view, available: false, busy: true, reason: 'busy',
     jobs: [{ id: 'SF-ccf4d5ab', sessionId, state: 'running', updatedAt: Date.now() }, ...view.jobs],
   })
-  expect(label).toBe(`已连接 T3 · ${status}`)
+  expect(label).toBe(expected)
   expect(textOf(panel.querySelector('.hb-status-load')!)).toBe('在跑 1')
-  expect(textOf(panel).includes('新任务会继续走独立工作会话')).toBe(saved === 'write')
+  expect(textOf(panel).includes('T3 可另开工作会话派新任务')).toBe(saved === 'write')
 })

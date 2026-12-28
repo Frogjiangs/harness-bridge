@@ -1,20 +1,21 @@
 /**
  * Pure data model, public error catalog, redaction helpers, and timeline builder for TraceView.
  *
- * Zero runtime or type dependencies on `@deepseek-ai/*`, React, the DOM, CSS, or Node built-ins:
+ * Imports only `../protocol.ts`; no `@deepseek-ai/*`, React, DOM, CSS or Node built-ins:
  * - Only reads own properties `id`, `state`, `steps` (`phase`, `at`), `error`, `gap`, and `endpoint`.
  * - Whitelists canonical phases and known public error codes (Smart Flash 0.6.11 + Bridge 0.4.96);
  *   arbitrary unmapped strings (prompts, reasoning, paths, credentials) are never echoed.
  * - Separates waiting (`queued`, pre-start `waiting`) from execution (`running`, post-start `waiting`,
  *   `first-output`, terminal).
- * - Missing or invalid timestamps (`<= 0`, `NaN`, non-finite, clock skew) are explicitly marked as
+ * - Missing or invalid timestamps (`<= 0`, `NaN`, beyond what `Date` can hold, clock skew) are explicitly marked as
  *   unknown and never shown as `0`.
  * - Timeouts are never presented as success, even when paired with `completed`.
  * - Uncertain or unknown states never encourage resending; users are directed to verify in DSH first.
  */
 
-// Keep the standalone trace reader dependency-free. The panel installs its
-// translator once. Each call reads the current locale, including after a toggle.
+import { safeEndpoint as isEndpointId } from '../protocol.ts'
+
+// The panel installs its translator once. Each call reads the current locale, including after a toggle.
 let translate = (text: string): string => text
 export function setTraceLocalizer(fn: (text: string) => string): void {
   translate = fn
@@ -57,7 +58,7 @@ export interface ReadonlyJobTrace {
 export type Tone = 'ok' | 'info' | 'warn' | 'err' | 'muted'
 export type NormalizedState = TracePhase | 'timeout' | 'unknown'
 export type TerminalPhase = 'completed' | 'failed' | 'uncertain' | 'cancelled'
-export type StepKind = 'done' | 'ok' | 'active' | 'warn' | 'err' | 'muted' | 'pending' | 'missing' | 'skipped'
+export type StepKind = 'done' | 'ok' | 'active' | 'warn' | 'err' | 'muted' | 'missing' | 'skipped'
 export type ExecPresence = 'entered' | 'never-entered' | 'unknown'
 
 export interface ErrorSpec {
@@ -85,55 +86,36 @@ interface Milestone {
 export interface TimelineRow {
   readonly key: string
   readonly title: string
-  readonly bucket: string
   readonly kind: StepKind
   readonly at: number | null
-  readonly timeLabel: string
   readonly detail: string
-}
-
-export interface MetricItem {
-  readonly key: string
-  readonly label: string
-  readonly value: string
-  readonly tone?: Tone
-}
-
-export interface SummaryChip {
-  readonly label: string
-  readonly tone: Tone
 }
 
 export interface TraceModel {
   readonly safeId: string | null
-  readonly state: NormalizedState
   readonly effectiveState: NormalizedState
-  readonly statusLabel: string
   readonly tone: Tone
   readonly gap: boolean
   readonly isTimeout: boolean
   readonly hasConflict: boolean
-  readonly digest: readonly string[]
-  readonly metrics: readonly MetricItem[]
   readonly rows: readonly TimelineRow[]
-  readonly errorStage: string | null
   readonly errorFact: ErrorFact | null
   readonly nextStep: string
   readonly nextTone: Tone
-  readonly badges: readonly SummaryChip[]
-  readonly compactFacts: readonly string[]
+  /** Key durations for the one-line row. */
+  readonly facts: readonly string[]
   readonly stuckKey: string | null
   readonly stuckStage: string | null
 }
 
 export const MAX_STEPS = 512
-const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/
+/** Job ids are UUIDs. Without dots and colons an address cannot pass for one. */
+const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/
 const SECRET_PREFIX_RE = /^(?:(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abprs]|hf|npm|whsec)[-_]|(?:AKIA|ASIA|AIDA|AROA|AIza|eyJ|LTAI|AKLT))/i
-/** Shorter wording for the compact details, per the 0.2.16 copy table. */
-export const COMPACT_CAUSE: ReadonlyMap<string, string> = new Map([
+/** Shorter wording for the details, per the 0.2.16 copy table. */
+export const SHORT_CAUSE: ReadonlyMap<string, string> = new Map([
   ['CANCEL_NOT_CONFIRMED', '取消没有得到确认'],
 ])
-const ENDPOINT_RE = /^[A-Za-z0-9][A-Za-z0-9._:\/@-]{0,63}$/
 const HTTP_CODE_RE = /^(?:SERVICE_)?HTTP_(\d{3})$/
 
 const VALID_PHASES: ReadonlySet<TracePhase> = new Set([
@@ -163,8 +145,8 @@ const TIMEOUT_STATES: ReadonlySet<string> = new Set([
 ])
 
 const SPEC_AUTH: ErrorSpec = {
-  label: '密钥失效',
-  next: '该线路密钥无效或已失效，已暂停。请到 DSH「设置 → 模型」检查并更新密钥，改好后点 ↻ 刷新恢复。',
+  label: '密钥无效',
+  next: '该线路密钥无效，已暂停。请到 DSH「设置 → 模型」检查并更新密钥，改好后点 ↻ 刷新恢复。',
   preExec: true,
 }
 
@@ -181,14 +163,14 @@ const SPEC_PERMISSION: ErrorSpec = {
 }
 
 const SPEC_MODEL_NOT_FOUND: ErrorSpec = {
-  label: '模型名不对',
-  next: '该线路模型名不对，已暂停。请到 DSH「设置 → 模型」核对模型名，改好后点 ↻ 刷新恢复。',
+  label: '找不到模型',
+  next: '该线路找不到模型，已暂停。请到 DSH「设置 → 模型」核对模型名，改好后点 ↻ 刷新恢复。',
   preExec: true,
 }
 
 const SPEC_QUOTA: ErrorSpec = {
-  label: '订阅额度已用完',
-  next: '当前线路额度已用完，桥接不会自动扣费；请等恢复后再试。',
+  label: '额度用完',
+  next: '当前线路额度用完，桥接不会自动扣费；请等恢复后再试。',
   preExec: true,
 }
 
@@ -435,6 +417,10 @@ export const ERROR_CATALOG: ReadonlyMap<string, ErrorSpec> = new Map<string, Err
     next: 'DSH 没能新建工作会话，这笔没有发出。不要往主会话补发需要上文的活；可以另开新的工作会话，把需要的上文写进去，换新请求号再提交。',
     preExec: true,
   }],
+  ['REMOTE_EXEC_HOST_UNSUPPORTED', {
+    label: '会话已切到远程主机，已拦下本地工作会话派单',
+    next: '请在 DSH 核对目标机器和已执行的步骤。只有要在本机运行时，才切回本机。',
+  }],
   ['PARALLEL_OFF', {
     label: '同时派多笔已关闭，这笔没有发出',
     next: '当前连接不能同时派多笔（开关已关闭，或仅限只能查看、临时配对），这笔没有发出。可以在 DSH 开启并行，或只发单笔任务。',
@@ -456,7 +442,7 @@ export const ERROR_CATALOG: ReadonlyMap<string, ErrorSpec> = new Map<string, Err
   }],
   ['OWNER_JOINED', {
     label: '已执行，用户中途加了话',
-    next: '用户在中途加了话，后面的回答不转给 T3。请到 DSH 对话里查看完整结果，不要自动重发。',
+    next: '用户在中途加了话，后面的回答不转给外部工具。请到 DSH 对话里查看完整结果，不要自动重发。',
   }],
   ['EMPTY_ANSWER', {
     label: '已执行，但没有给出正文',
@@ -637,12 +623,17 @@ export const ERROR_CATALOG: ReadonlyMap<string, ErrorSpec> = new Map<string, Err
   }],
   ['PERMISSION_BYPASS', {
     label: '会话权限为「完全权限」，已被拦截',
-    next: '请在 DSH 将本会话权限切回「只能查看」或「工作区内修改」后再试。',
+    next: '请在 DSH 将本会话权限切回「仅可查看」或「工作区内修改」后再试。',
     preExec: true,
   }],
   ['PERMISSION_UNVERIFIED', {
     label: '未能核实会话权限',
-    next: '请在 DSH 把会话权限设为「只能查看」或「工作区内修改」后再试。',
+    next: '请在 DSH 把会话权限设为「仅可查看」或「工作区内修改」后再试。',
+    preExec: true,
+  }],
+  ['BILLING_UNVERIFIED', {
+    label: '未能核实执行端的计费方式',
+    next: '请在 ACP 宿主确认使用本地或订阅模式。',
     preExec: true,
   }],
   ['EFFORT_NOT_SUPPORTED', {
@@ -682,7 +673,7 @@ export const ERROR_CATALOG: ReadonlyMap<string, ErrorSpec> = new Map<string, Err
   }],
   ['INVALID_ROUTE', {
     label: '指定的线路无效',
-    next: 'T3 只能指定订阅线路或自动模式。只想用订阅，请确认 Smart Flash 的官方余额已关闭。',
+    next: '外部工具只能指定订阅线路或自动模式。',
     preExec: true,
   }],
   ['LIVE_VIEW_INVALID', {
@@ -705,8 +696,8 @@ export const ERROR_CATALOG: ReadonlyMap<string, ErrorSpec> = new Map<string, Err
     next: 'Smart Flash 在执行期间重载，请先在 DSH 按原任务号核对结果，不要重发。',
   }],
   ['SUBSCRIPTION_EXHAUSTED', {
-    label: '订阅额度已用完',
-    next: '订阅额度已用完，请等待额度窗口恢复或在 DSH 换用其他订阅线路；如前面已有步骤执行，请先在 DSH 核对。',
+    label: '订阅额度用完',
+    next: '订阅额度用完，请等待额度窗口恢复或在 DSH 换用其他订阅线路；如前面已有步骤执行，请先在 DSH 核对。',
   }],
   ['MODE_NARROWED', {
     label: '权限中途调低，任务已停下',
@@ -714,7 +705,16 @@ export const ERROR_CATALOG: ReadonlyMap<string, ErrorSpec> = new Map<string, Err
   }],
   ['SUBSCRIPTION_ONLY', {
     label: '当前线路不能用于这笔任务',
-    next: '请先在 DSH 核对任务进度。只用订阅时，在 Smart Flash 关闭官方余额并选用订阅线路。',
+    next: '请先在 DSH 核对任务进度，再到 Smart Flash 选用订阅线路。',
+  }],
+  ['SMART_FLASH_OUTDATED', {
+    label: 'Smart Flash 需要升级',
+    next: '桥暂不派单：请把 Smart Flash 升级到 0.6.13 或更新；已是新版就重开 DSH。前面的步骤可能已经执行，请先到 DSH 核对，不要直接重提。',
+  }],
+  ['WORK_ROUTES_RESTRICTED', {
+    label: '工作线路受限',
+    next: '当前工作线路过滤未放行任何订阅线路，请检查工作线路设置。',
+    preExec: true,
   }],
   ['SUBSCRIPTION_NOT_CONFIGURED', {
     label: '还没接入订阅账号',
@@ -793,8 +793,8 @@ export const ERROR_CATALOG: ReadonlyMap<string, ErrorSpec> = new Map<string, Err
     preExec: true,
   }],
   ['METER_UNAVAILABLE', {
-    label: '读取失败 · 点 ↻ 重试',
-    next: '订阅用量暂时读不到，请点 ↻ 重试后再操作。',
+    label: '没读到用量，会自动再查',
+    next: '订阅用量暂时没读到，会自动再查，也可点 ↻ 刷新。',
     preExec: true,
   }],
   ['INCLUDED_USAGE_UNKNOWN', {
@@ -803,8 +803,8 @@ export const ERROR_CATALOG: ReadonlyMap<string, ErrorSpec> = new Map<string, Err
     preExec: true,
   }],
   ['INSUFFICIENT_INCLUDED_ALLOWANCE', {
-    label: '订阅额度已用完',
-    next: '请等额度恢复或换用其他订阅线路。只用订阅时，请保持 Smart Flash 的官方余额关闭。',
+    label: '订阅额度用完',
+    next: '请等额度恢复或换用其他订阅线路。',
     preExec: true,
   }],
   ['QUOTA_EXCEEDED', SPEC_QUOTA],
@@ -830,26 +830,11 @@ export const ERROR_CATALOG: ReadonlyMap<string, ErrorSpec> = new Map<string, Err
     next: '该线路尚未填写密钥或格式有误，已暂停。请到 DSH「设置 → 模型」核对密钥，改好后点 ↻ 刷新恢复。',
     preExec: true,
   }],
-  ['ACCOUNT_SIGN_IN_REQUIRED', {
-    label: 'DeepSeek 登录已过期',
-    next: 'DeepSeek 账号登录已过期，官方余额已暂停。请重新登录 DeepSeek 账号后再试。',
-    preExec: true,
-  }],
-  ['ACCOUNT_SIGNED_OUT', {
-    label: 'DeepSeek 账号已退出登录',
-    next: 'DeepSeek 账号已退出登录，官方余额暂不可用。请重新登录 DeepSeek 账号后再试。',
-    preExec: true,
-  }],
   ['HTTP_402', SPEC_BILLING],
   ['SERVICE_HTTP_402', SPEC_BILLING],
   ['INSUFFICIENT_BALANCE', SPEC_BILLING],
   ['PAYMENT_REQUIRED', SPEC_BILLING],
   ['BILLING', SPEC_BILLING],
-  ['OFFICIAL_BALANCE_INSUFFICIENT', {
-    label: '官方余额不足',
-    next: 'DeepSeek 官方余额不足，已暂停。请在官方账户充值或在 DSH 切换其他可用订阅线路。',
-    preExec: true,
-  }],
   ['PAYG_NOT_APPROVED', {
     label: '按量付费未启用',
     next: '该按量付费线路未启用，桥接不会自动扣费。请改用订阅线路，或在 DSH 核对 Smart Flash 设置。',
@@ -921,6 +906,11 @@ export const ERROR_CATALOG: ReadonlyMap<string, ErrorSpec> = new Map<string, Err
     next: '本次请求在执行过程中被中止。请勿重发，先在 DSH 核对已有输出与状态。',
   }],
   ['CONTEXT_WINDOW_EXCEEDED', {
+    label: '输入超出模型上下文长度上限',
+    next: '当前输入超过模型上下文上限。请精简任务文本或新开会话后再提交。',
+    preExec: true,
+  }],
+  ['CONTEXT_TOO_LONG', {
     label: '输入超出模型上下文长度上限',
     next: '当前输入超过模型上下文上限。请精简任务文本或新开会话后再提交。',
     preExec: true,
@@ -1014,7 +1004,8 @@ export function own(record: Record<string, unknown>, key: string): unknown {
 }
 
 function validTimestamp(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+  // Beyond this, Date cannot represent the time and formatting it throws.
+  return typeof value === 'number' && value > 0 && value <= 8.64e15 ? value : null
 }
 
 export function safeId(value: unknown): string | null {
@@ -1024,14 +1015,12 @@ export function safeId(value: unknown): string | null {
   return trimmed
 }
 
+/** The plugin's own rule for a public endpoint id: never an address, a path or a label. */
 export function safeEndpoint(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  const trimmed = value.trim()
-  if (trimmed === '' || !ENDPOINT_RE.test(trimmed) || SECRET_PREFIX_RE.test(trimmed)) return null
-  return trimmed
+  return isEndpointId(value) && !SECRET_PREFIX_RE.test(value) ? value : null
 }
 
-export function resolveCompactEndpoint(endpoint: unknown, trace: unknown): string | null {
+export function resolveEndpoint(endpoint: unknown, trace: unknown): string | null {
   return safeEndpoint(endpoint) ?? (isRecord(trace) ? safeEndpoint(own(trace, 'endpoint')) : null)
 }
 
@@ -1141,17 +1130,12 @@ export function classifyError(raw: unknown): ErrorFact | null {
   }
 }
 
-export function formatClock(at: number): string {
+export function formatClockShort(at: number): string {
   const date = new Date(at)
   const hh = String(date.getHours()).padStart(2, '0')
   const mm = String(date.getMinutes()).padStart(2, '0')
   const ss = String(date.getSeconds()).padStart(2, '0')
-  const ms = String(date.getMilliseconds()).padStart(3, '0')
-  return `${hh}:${mm}:${ss}.${ms}`
-}
-
-export function formatClockShort(at: number): string {
-  return formatClock(at).slice(0, 8)
+  return `${hh}:${mm}:${ss}`
 }
 
 export function formatDuration(ms: number): string {
@@ -1174,16 +1158,13 @@ export function formatDuration(ms: number): string {
   return seconds > 0 ? translate(`${minutes} 分 ${seconds} 秒`) : translate(`${minutes} 分`)
 }
 
-type DiffResult =
-  | { kind: 'ok'; ms: number; text: string }
-  | { kind: 'skew'; text: string }
-  | { kind: 'missing'; text: string }
+type DiffResult = { kind: 'ok'; text: string } | { kind: 'skew' } | { kind: 'missing' }
 
 function diffMs(start: number | null, end: number | null): DiffResult {
-  if (start === null || end === null) return { kind: 'missing', text: '未知' }
+  if (start === null || end === null) return { kind: 'missing' }
   const delta = end - start
-  if (!Number.isFinite(delta) || delta < 0) return { kind: 'skew', text: '未知（时间异常）' }
-  return { kind: 'ok', ms: delta, text: formatDuration(delta) }
+  if (!Number.isFinite(delta) || delta < 0) return { kind: 'skew' }
+  return { kind: 'ok', text: formatDuration(delta) }
 }
 
 function pickEarliest(current: Milestone, at: number | null): Milestone {
@@ -1299,147 +1280,50 @@ export function buildTraceModel(raw: unknown, now = Date.now(), stopConfirmed = 
 
   const isActive = state === 'queued' || state === 'running' || state === 'first-output' || state === 'cancelling'
 
-  // 1. Effective status label & tone (timeout is never ok / success)
-  let statusLabel: string
-  let tone: Tone
-  if (isTimeout) {
-    if (state === 'completed' || terminalByPhase.has('completed')) {
-      statusLabel = '已超时（不计为成功）'
-      tone = 'warn'
-    } else if (state === 'uncertain') {
-      statusLabel = '超时 · 结果不确定'
-      tone = 'warn'
-    } else if (state === 'failed') {
-      statusLabel = '超时失败'
-      tone = 'err'
-    } else if (state === 'cancelled') {
-      statusLabel = '超时已停止'
-      tone = 'warn'
-    } else {
-      statusLabel = '已超时（待核实）'
-      tone = 'warn'
-    }
-  } else if (state === 'completed') {
-    if (hasConflict) {
-      statusLabel = '已结束（含异常，待核实）'
-      tone = 'warn'
-    } else {
-      statusLabel = '已完成'
-      tone = 'ok'
-    }
-  } else if (state === 'failed') {
-    statusLabel = '失败'
-    tone = 'err'
-  } else if (state === 'cancelled') {
-    statusLabel = '已取消'
-    tone = 'muted'
-  } else if (state === 'uncertain') {
-    statusLabel = '结果不确定'
-    tone = 'warn'
-  } else if (state === 'cancelling') {
-    statusLabel = '正在停'
-    tone = 'warn'
-  } else if (state === 'first-output') {
-    statusLabel = '已出首字'
-    tone = 'info'
-  } else if (state === 'running') {
-    statusLabel = firstOutput.seen ? '执行中 · 已出首字' : '执行中'
-    tone = 'info'
-  } else if (state === 'queued') {
-    statusLabel = '排队中'
-    tone = 'muted'
-  } else {
-    statusLabel = '状态未知'
-    tone = 'warn'
-  }
+  // 1. Tone (a timeout is never ok / success)
+  const tone: Tone = isTimeout
+    ? (state === 'failed' && !terminalByPhase.has('completed') ? 'err' : 'warn')
+    : state === 'completed'
+      ? (hasConflict ? 'warn' : 'ok')
+      : state === 'failed'
+        ? 'err'
+        : state === 'cancelled' || state === 'queued'
+          ? 'muted'
+          : state === 'first-output' || state === 'running'
+            ? 'info'
+            : 'warn'
 
-  // 2. Duration metrics (strictly separating queue wait vs execution; missing is never 0)
+  // 2. Durations (strictly separating queue wait vs execution; missing is never 0)
   const queueDiff = queued.at !== null && running.at !== null
     ? diffMs(queued.at, running.at)
     : execPresence === 'never-entered' && !isActive && queued.at !== null && terminal.at !== null
       ? diffMs(queued.at, terminal.at)
-      : { kind: 'missing' as const, text: '未知' }
-
-  const queueMetricValue = queueDiff.kind !== 'missing'
-    ? queueDiff.text
-    : state === 'queued' && execPresence === 'never-entered'
-      ? '排队中'
-      : '未知'
+      : { kind: 'missing' as const }
 
   const firstOutputDiff = diffMs(running.at, firstOutput.at)
-  const firstOutputMetricValue = firstOutputDiff.kind !== 'missing'
-    ? firstOutputDiff.text
-    : firstOutput.seen
-      ? '已到达（耗时未知）'
-      : execPresence === 'never-entered'
-        ? (state === 'queued' ? '未开始' : '未进入')
-        : (state === 'running' || state === 'cancelling')
-          ? (gap ? '未知（有空缺）' : '尚未输出')
-          : (gap ? '未知（有空缺）' : '未知')
-
   const execDiff = diffMs(running.at, terminal.at)
-  const execMetricValue = execDiff.kind !== 'missing'
-    ? execDiff.text
-    : execPresence === 'never-entered'
-      ? (state === 'queued' ? '未开始' : '未进入')
-      : (state === 'running' || state === 'first-output' || state === 'cancelling')
-        ? '执行中'
-        : '未知'
 
-  const totalDiff = diffMs(queued.at, terminal.at)
-  const totalMetricValue = totalDiff.kind !== 'missing'
-    ? totalDiff.text
-    : isActive
-      ? '进行中'
-      : '未知'
-
-  const metrics: MetricItem[] = [
-    { key: 'queue', label: '排队等待', value: queueMetricValue, tone: queueDiff.kind === 'skew' ? 'warn' : undefined },
-    { key: 'first-output', label: '首个输出', value: firstOutputMetricValue, tone: firstOutputDiff.kind === 'skew' ? 'warn' : undefined },
-    { key: 'exec', label: '执行耗时', value: execMetricValue, tone: execDiff.kind === 'skew' ? 'warn' : undefined },
-    { key: 'total', label: '全程总计', value: totalMetricValue, tone: totalDiff.kind === 'skew' ? 'warn' : undefined },
-  ]
-
-  // 3. Compact summary digest shown on collapsed toggle bar
-  const digest: string[] = []
-  if (queueDiff.kind === 'ok') digest.push(`排队 ${queueDiff.text}`)
-  else if (state === 'queued') digest.push('尚未开始执行')
-  else digest.push('排队 未知')
-
-  if (firstOutputDiff.kind === 'ok') digest.push(`首响 ${firstOutputDiff.text}`)
-  else if (state === 'running' && !firstOutput.seen) digest.push('等待首个输出')
-  else if (execPresence === 'never-entered' && !isActive) digest.push('未进入执行')
-
-  if (execDiff.kind === 'ok') digest.push(`执行 ${execDiff.text}`)
-  else if (isTimeout) digest.push('不计为成功')
-  else if (state === 'uncertain' || state === 'unknown') digest.push(confirmed ? '已确认停止' : '勿重发 · 待核实')
-  else if (state === 'cancelling') digest.push('等待取消确认')
-
-  // 3b. Compact row facts: key durations only; missing reads 未记录, never 0
-  const compactFacts: string[] = []
-  if (queueDiff.kind === 'ok') compactFacts.push(`排队 ${queueDiff.text}`)
+  // 3. Row facts: key durations only; missing reads 未记录, never 0
+  const facts: string[] = []
+  if (queueDiff.kind === 'ok') facts.push(`排队 ${queueDiff.text}`)
   else if (state === 'queued' && execPresence === 'never-entered') {
-    if (queued.at === null) compactFacts.push('排队 未记录')
+    if (queued.at === null) facts.push('排队 未记录')
     else {
       const waitMs = now - queued.at
-      compactFacts.push(Number.isFinite(waitMs) && waitMs >= 0 ? formatWait(waitMs) : '排队 时间有误')
+      facts.push(Number.isFinite(waitMs) && waitMs >= 0 ? formatWait(waitMs) : '排队 时间有误')
     }
-  } else if (queueDiff.kind === 'skew') compactFacts.push('排队 时间有误')
-  else compactFacts.push('排队 未记录')
+  } else if (queueDiff.kind === 'skew') facts.push('排队 时间有误')
+  else facts.push('排队 未记录')
 
-  if (execDiff.kind === 'ok') compactFacts.push(`执行 ${execDiff.text}`)
-  else if (isActive && firstOutputDiff.kind === 'ok') compactFacts.push(`首字 ${firstOutputDiff.text}`)
+  if (execDiff.kind === 'ok') facts.push(`执行 ${execDiff.text}`)
+  else if (isActive && firstOutputDiff.kind === 'ok') facts.push(`首字 ${firstOutputDiff.text}`)
   else if (execPresence === 'never-entered') {
-    if (!isActive) compactFacts.push('未开始执行')
-  } else if (isActive) compactFacts.push(firstOutput.seen ? '已出首字' : '等待首字')
-  else if (execDiff.kind === 'skew') compactFacts.push('执行 时间有误')
-  else compactFacts.push('执行 未记录')
+    if (!isActive) facts.push('未开始执行')
+  } else if (isActive) facts.push(firstOutput.seen ? '已出首字' : '等待首字')
+  else if (execDiff.kind === 'skew') facts.push('执行 时间有误')
+  else facts.push('执行 未记录')
 
-  // 4. Badges beside status
-  const badges: SummaryChip[] = []
-  if (gap) badges.push({ label: '记录有空缺', tone: 'warn' })
-
-  // 5. Chronological timeline rows
+  // 4. Chronological timeline rows: what happened, or should have and left no record
   const rows: TimelineRow[] = []
 
   const waitingBeforeRunning = waiting.seen && (
@@ -1454,21 +1338,17 @@ export function buildTraceModel(raw: unknown, now = Date.now(), stopConfirmed = 
     rows.push({
       key: 'queued',
       title: '排队',
-      bucket: '等待',
       kind: state === 'queued' && !waitingBeforeRunning && !running.seen && !terminal.seen ? 'active' : 'done',
       at: queued.at,
-      timeLabel: queued.at !== null ? formatClock(queued.at) : '时间未知',
       detail: state === 'queued' && !waitingBeforeRunning ? '排队等空位，还没开始执行' : '已进入等待队列',
     })
   } else {
     rows.push({
       key: 'queued',
       title: '排队',
-      bucket: '等待',
       kind: 'missing',
       at: null,
-      timeLabel: gap ? '未知（记录空缺）' : '未记录',
-      detail: '缺少排队时间戳，不按 0 计',
+      detail: '',
     })
   }
 
@@ -1477,10 +1357,8 @@ export function buildTraceModel(raw: unknown, now = Date.now(), stopConfirmed = 
     rows.push({
       key: 'waiting',
       title: '等会话空闲',
-      bucket: '等待',
       kind: state === 'queued' && !running.seen && !terminal.seen ? 'active' : 'done',
       at: waiting.at,
-      timeLabel: waiting.at !== null ? formatClock(waiting.at) : '时间未知',
       detail: '这一阶段在等用户当前这一轮结束，等待时间不算卡住。',
     })
   }
@@ -1495,31 +1373,27 @@ export function buildTraceModel(raw: unknown, now = Date.now(), stopConfirmed = 
     rows.push({
       key: 'running',
       title: '开始执行',
-      bucket: '执行',
       kind: state === 'running' && !(waiting.seen && !waitingBeforeRunning) && !firstOutput.seen && !cancelling.seen && !terminal.seen ? 'active' : 'done',
       at: running.at,
-      timeLabel: running.at !== null ? formatClock(running.at) : '时间未知',
       detail: runningDetail,
     })
   } else if (execPresence === 'never-entered') {
-    rows.push({
-      key: 'running',
-      title: '开始执行',
-      bucket: '执行',
-      kind: state === 'queued' ? 'pending' : 'skipped',
-      at: null,
-      timeLabel: state === 'queued' ? '尚未开始' : '未进入',
-      detail: state === 'queued' ? '等待排队结束进入执行' : '任务在排队阶段终止，未进入模型执行',
-    })
+    if (state !== 'queued') {
+      rows.push({
+        key: 'running',
+        title: '开始执行',
+        kind: 'skipped',
+        at: null,
+        detail: '任务在排队阶段终止，未进入模型执行',
+      })
+    }
   } else {
     rows.push({
       key: 'running',
       title: '开始执行',
-      bucket: '执行',
       kind: 'missing',
       at: null,
-      timeLabel: gap ? '未知（记录空缺）' : '未记录',
-      detail: '缺少开始执行时间，等待与执行边界未知',
+      detail: '',
     })
   }
 
@@ -1528,10 +1402,8 @@ export function buildTraceModel(raw: unknown, now = Date.now(), stopConfirmed = 
     rows.push({
       key: 'waiting',
       title: '等线路',
-      bucket: '执行',
       kind: state === 'running' && !firstOutput.seen && !cancelling.seen && !terminal.seen ? 'active' : 'done',
       at: waiting.at,
-      timeLabel: waiting.at !== null ? formatClock(waiting.at) : '时间未知',
       detail: '这一阶段在等订阅线路空出、查完额度或解除限流，等待时间不算卡住。',
     })
   }
@@ -1546,41 +1418,27 @@ export function buildTraceModel(raw: unknown, now = Date.now(), stopConfirmed = 
     rows.push({
       key: 'first-output',
       title: '首个输出',
-      bucket: '执行',
       kind: (state === 'first-output' || (state === 'running' && !cancelling.seen && !terminal.seen)) ? 'active' : 'done',
       at: firstOutput.at,
-      timeLabel: firstOutput.at !== null ? formatClock(firstOutput.at) : '时间未知',
       detail: outputDetail,
     })
   } else if (execPresence === 'never-entered') {
+    if (state !== 'queued') {
+      rows.push({
+        key: 'first-output',
+        title: '首个输出',
+        kind: 'skipped',
+        at: null,
+        detail: '未进入执行，无输出阶段',
+      })
+    }
+  } else if (state !== 'running' && state !== 'cancelling') {
     rows.push({
       key: 'first-output',
       title: '首个输出',
-      bucket: '执行',
-      kind: state === 'queued' ? 'pending' : 'skipped',
-      at: null,
-      timeLabel: state === 'queued' ? '尚未开始' : '未进入',
-      detail: state === 'queued' ? '进入执行后等待首个有效输出' : '未进入执行，无输出阶段',
-    })
-  } else if (state === 'running' || state === 'cancelling') {
-    rows.push({
-      key: 'first-output',
-      title: '首个输出',
-      bucket: '执行',
-      kind: 'pending',
-      at: null,
-      timeLabel: gap ? '未知（记录空缺）' : '尚未输出',
-      detail: '等待首个有效模型输出（心跳不计为输出）',
-    })
-  } else {
-    rows.push({
-      key: 'first-output',
-      title: '首个输出',
-      bucket: '执行',
       kind: 'missing',
       at: null,
-      timeLabel: gap ? '未知（记录空缺）' : '未记录',
-      detail: '缺少首个有效输出记录，不按 0 计',
+      detail: '',
     })
   }
 
@@ -1591,10 +1449,8 @@ export function buildTraceModel(raw: unknown, now = Date.now(), stopConfirmed = 
     rows.push({
       key: 'cancelling',
       title: '请求取消',
-      bucket: '取消',
       kind: state === 'cancelling' && !terminal.seen ? 'active' : 'warn',
       at: cancelling.at,
-      timeLabel: cancelling.at !== null ? formatClock(cancelling.at) : '时间未知',
       detail: cancelDelta.kind === 'ok'
         ? `距上一阶段 ${cancelDelta.text} 发起取消，等 DSH 确认停下`
         : '已请求取消，等 DSH 确认停下',
@@ -1617,10 +1473,8 @@ export function buildTraceModel(raw: unknown, now = Date.now(), stopConfirmed = 
     rows.push({
       key: 'terminal',
       title,
-      bucket: '异常结束',
       kind: state === 'failed' ? 'err' : 'warn',
       at: terminal.at,
-      timeLabel: terminal.at !== null ? formatClock(terminal.at) : terminal.seen || confirmed ? '时间未知' : '待核实',
       detail: `${tailText}已记录超时，不计为成功`,
     })
   } else if (state === 'completed' && !hasConflict) {
@@ -1632,20 +1486,16 @@ export function buildTraceModel(raw: unknown, now = Date.now(), stopConfirmed = 
     rows.push({
       key: 'terminal',
       title: '已完成',
-      bucket: '结束',
       kind: 'ok',
       at: terminal.at,
-      timeLabel: terminal.at !== null ? formatClock(terminal.at) : '时间未知',
       detail,
     })
   } else if (state === 'completed' && hasConflict) {
     rows.push({
       key: 'terminal',
       title: '结束（含异常记录）',
-      bucket: '待核实',
       kind: 'warn',
       at: terminal.at,
-      timeLabel: terminal.at !== null ? formatClock(terminal.at) : '时间未知',
       detail: '同时存在结束与错误/冲突记录，不直接视作成功',
     })
   } else if (state === 'failed') {
@@ -1660,10 +1510,8 @@ export function buildTraceModel(raw: unknown, now = Date.now(), stopConfirmed = 
     rows.push({
       key: 'terminal',
       title: '失败',
-      bucket: '结束',
       kind: 'err',
       at: terminal.at,
-      timeLabel: terminal.at !== null ? formatClock(terminal.at) : '时间未知',
       detail: `${where}${tailText}`,
     })
   } else if (state === 'cancelled') {
@@ -1675,10 +1523,8 @@ export function buildTraceModel(raw: unknown, now = Date.now(), stopConfirmed = 
     rows.push({
       key: 'terminal',
       title: '已取消',
-      bucket: '结束',
       kind: 'muted',
       at: terminal.at,
-      timeLabel: terminal.at !== null ? formatClock(terminal.at) : '时间未知',
       detail,
     })
   } else if (state === 'uncertain') {
@@ -1688,51 +1534,21 @@ export function buildTraceModel(raw: unknown, now = Date.now(), stopConfirmed = 
     rows.push({
       key: 'terminal',
       title: '结果不确定',
-      bucket: confirmed ? '已确认停止' : '待核实',
       kind: 'warn',
       at: terminal.at,
-      timeLabel: terminal.at !== null ? formatClock(terminal.at) : '时间未知',
       detail,
     })
   } else if (state === 'unknown') {
     rows.push({
       key: 'terminal',
       title: '状态未知',
-      bucket: '待核实',
       kind: 'warn',
       at: terminal.at,
-      timeLabel: terminal.at !== null ? formatClock(terminal.at) : '时间未知',
       detail: '状态未在已知清单内，请勿重发，先在 DSH 核对',
     })
-  } else {
-    rows.push({
-      key: 'terminal',
-      title: '结束',
-      bucket: '结束',
-      kind: 'pending',
-      at: null,
-      timeLabel: '尚未结束',
-      detail: state === 'cancelling' ? '等 DSH 确认停下' : '任务尚未到达终态',
-    })
   }
 
-  // 6. Error stage (when an error or timeout is present)
-  let errorStage: string | null = null
-  if (errorFact !== null || isTimeout || hasConflict) {
-    if (cancelling.seen || state === 'cancelling') {
-      errorStage = '取消确认阶段'
-    } else if (firstOutput.seen) {
-      errorStage = '执行收尾阶段（已收到首个输出后）'
-    } else if (running.seen || state === 'running') {
-      errorStage = '执行阶段（尚未收到首个输出）'
-    } else if (execPresence === 'never-entered') {
-      errorStage = '排队/受理阶段（未进入执行）'
-    } else {
-      errorStage = '阶段未知（记录不足）'
-    }
-  }
-
-  // 7. Next-step guidance — never encourages resending on unknown/uncertain/timeout/active states
+  // 5. Next-step guidance — never encourages resending on unknown/uncertain/timeout/active states
   let nextStep: string
   let nextTone: Tone
   if (confirmed) {
@@ -1784,7 +1600,7 @@ export function buildTraceModel(raw: unknown, now = Date.now(), stopConfirmed = 
     nextStep = errorFact?.next ?? '任务执行失败，桥接不会自动重发。请先在 DSH 核对原因与会话记录，再手动决定是否重新提交。'
   }
 
-  // 8. Where a failed or unresolved task stopped, for the compact details
+  // 6. Where a failed or unresolved task stopped
   let stuckKey: string | null = null
   let stuckStage: string | null = null
   if (state === 'failed' || state === 'uncertain' || state === 'unknown' || isTimeout || hasConflict) {
@@ -1813,20 +1629,14 @@ export function buildTraceModel(raw: unknown, now = Date.now(), stopConfirmed = 
 
   return {
     safeId: id,
-    state,
     effectiveState,
-    statusLabel: translate(statusLabel),
     tone,
     gap,
     isTimeout,
     hasConflict,
-    digest: digest.map(translate),
-    metrics: metrics.map(m => ({ ...m, label: translate(m.label), value: translate(m.value) })),
     rows: rows.map(row => ({
-      ...row, title: translate(row.title), bucket: translate(row.bucket),
-      timeLabel: translate(row.timeLabel), detail: translate(row.detail),
+      ...row, title: translate(row.title), detail: translate(row.detail),
     })),
-    errorStage: errorStage && translate(errorStage),
     errorFact: errorFact ?? (isTimeout
       ? {
           known: true,
@@ -1848,8 +1658,7 @@ export function buildTraceModel(raw: unknown, now = Date.now(), stopConfirmed = 
         : null),
     nextStep: translate(nextStep),
     nextTone,
-    badges: badges.map(b => ({ ...b, label: translate(b.label) })),
-    compactFacts: compactFacts.map(translate),
+    facts: facts.map(translate),
     stuckKey,
     stuckStage: stuckStage && translate(stuckStage),
   }

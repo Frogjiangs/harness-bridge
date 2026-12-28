@@ -6,7 +6,7 @@ import { BridgePanel, type BridgeView, type PanelAction } from '../src/client/Br
 import { parseView } from '../src/client/remote.ts'
 import {
   T0, buttonNamed, enabledLiveView, hasButton, liveView, press, textOf,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 const main = 'main-075'
 const worker = 'worker-075'

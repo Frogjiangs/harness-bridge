@@ -1,289 +1,186 @@
-[English](DEPLOY.md) · **简体中文**
+# 安装、升级与卸载 Harness Bridge
 
-# 部署、升级、回退与卸载手册
+[English](DEPLOY.md) · **简体中文** · [概览](../README.zh-CN.md) · [操作指南](LIVE-BRIDGE.zh-CN.md) · [客户端接入](MULTI-HARNESS-GUIDE.zh-CN.md)
 
-**适用范围**：使用发行目录中的 `deploy-desktop.mjs`，在 **Windows、macOS 与 Linux** 上离线安装、升级、回退 **Smart Flash** 与 **Harness Bridge** 插件，并同步 T3 连接器。
+| 你手头有什么 | 从哪里开始 |
+| --- | --- |
+| 插件安装包 `personal-harness-bridge-<版本>.tgz` | [安装桌面插件](#安装桌面插件) |
+| 含两个插件包、连接器目录和部署脚本的完整离线包 | [离线维护](#离线维护) |
+| 只有源码 | [从源码预览](#从源码预览) |
 
-- **支持的 DSH 版本**：Windows / macOS / Linux 版 **DeepSeek Harness Desktop `0.3.0-rc.2` 及以上（0.3 系列）或 `0.4.0-rc.1` 及以上（0.4 系列）**。工具直接使用 DSH 自带的 Node 24 与本地已有的 pnpm 离线缓存，不需要项目源码、联网或系统 PATH 里的 `node`。
-- **macOS / Linux 说明**：`deploy-desktop.mjs` 已原生支持 macOS（`DeepSeek Harness.app` 或 `DeepSeek Harness.app/Contents`）与 Linux（含 `deepseek-harness` 或 `DeepSeek Harness` 的解压/安装目录），默认 `DSH_HOME` 为 `~/.dsh`，推荐默认固定连接器目录为 `~/.local/share/dsh-bridge/connector/current`；简要命令见[macOS 与 Linux 快速部署](#macos-与-linux-快速部署)。
-- **常用入口**：
-  - Windows 从未装过这两款插件：做完[准备](#准备退出-dsh-并定位目录) → 看[首次安装](#首次安装)。
-  - Windows 已经装着旧版：做完[准备](#准备退出-dsh-并定位目录) → 看[升级已有版本](#升级已有版本)；出问题看[回退到上一版](#回退到上一版)。
-  - macOS / Linux 用户：看[macOS 与 Linux 快速部署](#macos-与-linux-快速部署)。
-  - 不再使用：看[卸载](#卸载)。
+本文对应 **0.6.4**。更早的[已发布安装包](https://github.com/Frogjiangs/harness-bridge/releases)安装方法不同，请先核对手头的版本。
 
-## 准备：退出 DSH 并定位目录
+## 安装桌面插件
 
-每次安装、升级、回退前都先做好下面三步（后续命令均在**同一个 PowerShell 窗口**里运行）：
+[插件清单](../package.json)声明的 DSH 版本范围是 `^0.3.0-rc.2 || ^0.4.0-rc.1`，对应的两个参考版本为 `0.3.0-rc.2` 和 `0.4.0-rc.1`。DSH 0.4 会迁移工作区记录，回退桥接器无法撤销这次迁移。桥接器还没有在真的 Mac 上运行过。
 
-### 1. 彻底退出 DSH
+1. **准备 DSH。** 安装 [DeepSeek Harness 桌面端](https://www.deepseek.com/en/harness/)。启用 [Smart Flash](https://github.com/Frogjiangs/dsh-smart-flash) **0.6.13 或更新版本**，并添加一个它支持的付费订阅账号，例如 OpenCode Go 或 Ollama Cloud（[完整名单](https://github.com/Frogjiangs/dsh-smart-flash#readme)）。版本更旧时桥接器不派单，面板会提示升级。0.6.14 及以上版本还会报告空闲名额和线路限制。
+2. **准备插件安装包。** 把 `personal-harness-bridge-<版本>.tgz` 放在一个不会删掉的文件夹里。附有校验值时请核对。升级的话，先看[切换版本前](#切换版本前)。
+3. **安装。** 在 DSH 选择「插件 → 添加插件 → 安装第三方插件」，选中 `.tgz` 并启用 Harness Bridge。
+4. **接上一个工具。** 打开一个项目对话，按[快速开始](../README.zh-CN.md#怎么装)操作，或查看[在 DSH 面板添加工具](PROFILE-REMEMBER-GUIDE.zh-CN.md#在-dsh-面板添加工具)。
 
-等所有会话空闲并处理完「待核实」，从 DSH 左上角 **「应用 → 退出」** 退出。**只点窗口右上角 × 只是缩到托盘**——缩到托盘后要从 Windows 系统托盘右键选 **「退出 DeepSeek Harness」**，等十几秒确认进程完全结束。维护期间不要打开 DSH。
+**连接器不用自己装。** 连接器是你的工具用来连接 DSH 的小程序。它随插件一起提供，首次启动时，插件会把四个脚本放进 `DSH_HOME/connector/current`。`DSH_HOME` 指 DSH 的数据目录，默认是 `~/.dsh`。
 
-### 2. 找到 DSH 程序目录与 `DSH_HOME`
-
-在发行目录（含 `deploy-desktop.mjs` 与 `.tgz` 的文件夹）打开 PowerShell，运行：
-
-```powershell
-$AppDir = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
-    ForEach-Object { Get-ItemProperty $_.PSPath } |
-    Where-Object { $_.DisplayName -eq 'DeepSeek Harness' -and $_.InstallLocation } |
-    Select-Object -First 1 -ExpandProperty InstallLocation
-$AppDir = "$AppDir".Trim('"')
-$DshHome = Join-Path $env:USERPROFILE '.dsh'
-$DshNode = "$AppDir\resources\runtime\primary-runtime\dependencies\node\bin\node.exe"
-Test-Path -LiteralPath $DshNode, "$DshHome\profiles\desktop"
+```text
+~/.dsh/connector/current/
+  dsh-bridge.mjs
+  doctor.mjs
+  owner-device.mjs
+  peer-bridge.mjs
 ```
 
-两行都输出 `True` 再继续：
-- 第一行 `False`：右键桌面 DeepSeek Harness 快捷方式 →「属性」，把「目标」里 `DeepSeek Harness.exe` 所在的文件夹赋给 `$AppDir = '该文件夹'`，重跑上面最后两行。
-- 第二行 `False`：把你实际使用的目录赋给 `$DshHome = '该目录'`（它下面应有 `profiles\desktop`，不要填到 `profiles\desktop` 里面），重跑最后一行。
+- 如果已有同版或更新的连接器，插件会直接用它。依次检查离线安装时记录的目录、你用 `DSH_BRIDGE_CONNECTOR_DIR` 指定的目录、`DSH_HOME/connector`、已安装 `.tgz` 旁边的 `connector` 目录，以及 Windows 上的 `%LOCALAPPDATA%\DSH-Bridge\connector\current`。`DSH_BRIDGE_CONNECTOR_DIR` 要写绝对路径，在启动 DSH 前设好。
+- 放在别处的旧版连接器会原样保留，已经用它配置好的工具照常工作。面板会把这些工具标为「要更新」，点「更新配置」即可换到新位置。
+- 面板提示找不到连接器时，先确认 `DSH_HOME/connector/current` 可以写入，再重启 DSH。如果那个目录里有插件没见过的文件，插件不会去动它。
 
-### 3. 确认本地 pnpm 离线缓存
+## 找到 Node 和连接器
 
-离线安装和回退依赖本机已有的 pnpm 离线存储与元数据缓存，不要改为联网安装。先确认 Desktop profile 的离线存储路径有效（若全新 DSH 尚未生成 `.modules.yaml`，请先打开一次 DSH 初始化插件环境后再彻底退出）：
+从面板复制的命令已经带好两个完整路径，只有自己敲命令时才需要看这一节。DSH 自带 Node 24。终端里没有 `node` 或版本太旧时，请换成下表对应的完整路径。PowerShell 中，带引号的程序路径前要加 `&`。
 
-```powershell
-$Modules = Get-Content -LiteralPath (Join-Path $DshHome 'profiles\desktop\node_modules\.modules.yaml') -Raw -Encoding utf8 | ConvertFrom-Json
-$Modules.storeDir
-Test-Path -LiteralPath $Modules.storeDir
+| 系统 | 相对 DSH 应用目录的 Node 路径 |
+| --- | --- |
+| Windows | `resources/runtime/primary-runtime/dependencies/node/bin/node.exe` |
+| macOS，从 `.app` 开始 | `Contents/Resources/runtime/primary-runtime/dependencies/node/bin/node` |
+| Linux，从应用目录开始 | `resources/runtime/primary-runtime/dependencies/node/bin/node` |
+
+进入连接器目录试一条命令。面板命令里 `dsh-bridge.mjs` 所在的文件夹就是连接器目录，通常是 `~/.dsh/connector/current`。
+
+DSH 用了自定义数据目录时，连接器在那个目录的 `connector/current` 里。先把 `DSH_HOME` 设为数据目录，也就是包含 `profiles/desktop` 的那一层，再把下面第一行换成 `cd "$DSH_HOME/connector/current"`，PowerShell 用 `cd "$env:DSH_HOME\connector\current"`。
+
+```sh
+cd ~/.dsh/connector/current
+node dsh-bridge.mjs --version
+node dsh-bridge.mjs init --detect
 ```
 
-最后一行输出 `True` 后，把本机 `pnpm-cache` 复制到一个独立目录（避开 `DSH_HOME`、备份目录和发行目录）：
+`init --detect` 列出这台电脑上找到的工具，不改任何东西。已配置的显示配置文件在哪里，其余的附一条可以直接复制的命令。命令行跟随系统语言，也可以加 `--lang zh` 或 `--lang en`，或设置 `HB_LANG`。工具里的 AI 读到的文字也一样。Mac 或 Linux 上某个工具的语言不对时，在它的桥接配置里设 `HB_LANG=zh`。
 
-```powershell
-$PnpmCache = Join-Path $env:LOCALAPPDATA 'pnpm-cache'
-if (-not (Test-Path -LiteralPath $PnpmCache)) { $PnpmCache = Join-Path $env:USERPROFILE '.pnpm-cache' }
-Test-Path -LiteralPath $PnpmCache
-$OfflineData = Join-Path $env:LOCALAPPDATA 'DSH-Bridge\offline-data'   # 可改为任意盘符下的独立目录
-New-Item -ItemType Directory -Path (Join-Path $OfflineData 'pnpm-cache') -Force | Out-Null
-Copy-Item -Path (Join-Path $PnpmCache '*') -Destination (Join-Path $OfflineData 'pnpm-cache') -Recurse -Force
+要检查配置文件，请在项目根目录运行下面这条，这样也能查到项目里的配置。
+
+```sh
+node "<CONNECTOR_DIR>/doctor.mjs" --clients
 ```
 
-如果第三行输出 `False`，运行 `Get-ChildItem -LiteralPath $env:LOCALAPPDATA, $env:USERPROFILE -Directory -Filter '*pnpm-cache'` 找到实际缓存目录赋给 `$PnpmCache` 后再复制。升级和回退可共用这一份 `$OfflineData`。
+这条会列出全部 55 项，只查一款就加 `--client cursor`。这项只读检查会查找 48 项的配置文件，另外 7 项（含 T3）提示手动核对。想手动配置，请看[客户端指南](MULTI-HARNESS-GUIDE.zh-CN.md#选择客户端)和[手动配对](LIVE-BRIDGE.zh-CN.md#手动配对)。
 
-## 首次安装
+## 从源码预览
 
-适用前提：Desktop profile 中这两款插件都未声明、未启用、未安装。请把发行目录放在本机固定位置，不要删移里面的两个 `.tgz` 和 `connector\`。
+适合在安装之前先看看会生成什么配置。需要 Node.js `^24.22.3 || >=26.13.1` 和 `pnpm@11.21.0`。依赖包都在公共 npm 上，包括 `@deepseek-ai/*`。没装 `pnpm` 时，把下面的 `pnpm install` 换成 `npx pnpm@11.21.0 install`。Node 24 也可以先运行一次 `corepack enable`。在仓库根目录运行：
 
-### 固定连接器目录与自定义目录说明
-
-- **默认推荐路径**：Windows 为 `%LOCALAPPDATA%\DSH-Bridge\connector\current`（PowerShell 中写作 `Join-Path $env:LOCALAPPDATA 'DSH-Bridge\connector\current'`）；macOS / Linux 为 `~/.local/share/dsh-bridge/connector/current`。
-- **为什么推荐传入 `--connector-dir`**：安装、升级或回退成功时，工具会自动原子替换其中的 4 个同版连接器文件（`dsh-bridge.mjs`、`doctor.mjs`、`owner-device.mjs`、`desktop-session.mjs`）、写入 `<DSH_HOME>/state/harness-bridge/connector-dir.json` 并打印可直接粘贴的 T3 MCP 配置，以后换版不用再改 T3 路径。
-- **`--backup-dir` 自动创建**：只要备份目录通过独立位置与非符号链接校验，在 `--apply` 时目录尚不存在也会自动创建，不再需要先手动新建空目录。
-- **如何配置自定义连接器目录**：可以把 `$ConnectorDir` 改成任意独立于 `DSH_HOME`、发行目录和备份目录的本机盘符目录（例如 `C:\Tools\dsh-bridge-connector`；其上级目录须存在）。如果面板在「记住这台电脑」时未自动探测到你的自定义目录，只需在 T3 MCP 设置里直接填写自定义目录中的 `dsh-bridge.mjs`，或在启动 DSH 前设置环境变量 `DSH_BRIDGE_CONNECTOR_DIR` 指向该目录即可。
-
-### 执行预检与安装
-
-1. 设置路径与参数：
-
-```powershell
-$Target = (Get-Location).Path
-$Backup = Join-Path $env:LOCALAPPDATA 'DSH-Bridge\backup'                # 须独立于 DSH_HOME 和发行目录
-$ConnectorDir = Join-Path $env:LOCALAPPDATA 'DSH-Bridge\connector\current' # 推荐默认路径，也可改为自定义独立目录
-$Deploy = Join-Path $Target 'deploy-desktop.mjs'
-New-Item -ItemType Directory -Path $Backup -Force | Out-Null
-$DeployArgs = @('--app-dir', $AppDir, '--dsh-home', $DshHome,
-    '--backup-dir', $Backup, '--connector-dir', $ConnectorDir,
-    '--offline-local-data', $OfflineData)
+```sh
+pnpm install
+node scripts/build-connector.mjs
+cd dist/subscription
+node dsh-bridge.mjs --version
+node dsh-bridge.mjs init --client hermes
 ```
 
-2. 先做只读预检，再执行安装：
+构建会把四个脚本写入 `dist/subscription/`。版本号显示 `0.0.0-dev`，源码构建就是这样。这里的 `init` 只打印配置，不需要 DSH 会话或订阅。没有自定义过 `DSH_HOME` 时，Hermes 的配置里不会写这一项。
+
+**`pnpm run build` 生成的是模拟插件，请勿装进日用 DSH。** 它不会执行真实任务，版本号显示 `0.1.0-sim.2`。私有包清单标识的是源码版本 0.6.4。桌面端请使用正式发布的插件安装包。
+
+## 切换版本前
+
+- 保存结果和任务编号。等待运行中的任务结束，到原 DSH 会话处理「待核实」。
+- 妥善保管客户端配置和 `.bak` 备份。如果某个客户端用的连接器在你打算删除的目录里，先把原命令里的 `--write` 换成 `--remove`，其他参数不变，运行一次移除旧条目，安装后再重新添加。也可以在面板点「更新配置」来换。
+- 保留旧版插件安装包。离线升级还应保留旧版完整目录和安装报告。
+- 退出客户端，在 DSH 选择「应用 → 退出」。关闭窗口可能只是缩到托盘。macOS 和 Linux 上，共用同一账本的所有宿主都要正常退出。保留锁文件。
+- 手动升级或回退时，按上文步骤安装另一个版本的插件安装包，再重启 DSH。先确认它支持当前的 DSH。重启各个工具后，用原编号查询旧任务。
+- **要升级到 0.6.4？** Smart Flash 须为 0.6.13 或更新版本。连接器现在是四个文件，目录里若还留着 `desktop-session.mjs`，可以删掉。见[升级须知](../CHANGELOG.zh-CN.md#升级前先看)。
+
+## 离线维护
+
+仅在拿到**完整离线包**时使用。进入含同版双插件压缩包、`connector/` 和 `deploy-desktop.mjs` 的目录。单独下载的桥接器和另一个版本的 Smart Flash 无法直接拼成这种离线包。若使用仓库中的[源码脚本](../scripts/deploy-desktop.mjs)，还要传 `--version <TARGET_VERSION>`，安装预检和安装时另传 `--package-dir <BUNDLE_DIR>`。
+
+维护期间保持 DSH 退出。桌面配置、离线 pnpm 存储和元数据缓存应已就绪。需要另选缓存时，加 `--offline-local-data <DIR>`，指向 `pnpm-cache` 的父目录。备份和连接器各用一个独立目录，都放在安装包目录和 DSH 数据目录之外。备份目录不存在时，`--apply` 会自动创建。连接器目录建议用 Windows 的 `%LOCALAPPDATA%\DSH-Bridge\connector\current`，或 macOS 和 Linux 的 `~/.local/share/dsh-bridge/connector/current`。每次安装或回退都会替换其中的四个脚本，客户端配置不用改。把下方占位符换成本机绝对路径或相应版本号。
+
+### Windows PowerShell
+
+在新版离线包目录准备参数。若自定义过 DSH 数据目录，请改成实际位置。两项检查都应返回 `True`。
 
 ```powershell
-& $DshNode $Deploy preflight @DeployArgs
+$AppDir = '<DSH_APP_DIR>'
+$DshHome = Join-Path $HOME '.dsh'
+$DshNode = Join-Path $AppDir 'resources/runtime/primary-runtime/dependencies/node/bin/node.exe'
+$Common = @('--app-dir', $AppDir, '--dsh-home', $DshHome,
+  '--backup-dir', '<BACKUP_DIR>', '--connector-dir', '<CONNECTOR_DIR>', '--lang', 'zh')
+Test-Path -LiteralPath $DshNode, (Join-Path $DshHome 'profiles/desktop')
 ```
 
-看到 `preflight-ok`、确认 `current` 中两款插件都是 `null` 且 `version` 为目标版本后，执行：
+**仅升级时执行下一行。** 填入已安装的桥接器版本及其原离线包目录。首次安装和撤销首次安装时都不加这行。
 
 ```powershell
-& $DshNode $Deploy install @DeployArgs --apply
+$Common += @('--previous-version', '<OLD_BRIDGE_VERSION>', '--recovery-dir', '<OLD_BUNDLE_DIR>')
 ```
 
-3. 记下终端打印的 `backup` 路径。看到 `installed` 且两款均为目标版本后：
-   - 把工具打印的 T3 MCP JSON 配置粘贴到 T3 的 MCP 设置（详细配置示例见 [LIVE-BRIDGE.zh-CN.md](LIVE-BRIDGE.zh-CN.md)）。
-   - 打开 DSH，在左侧 **「插件」** 确认 Smart Flash 与 Harness Bridge 已载入，并在 Smart Flash 中配置好至少一个订阅账号。
+### macOS 或 Linux 的 Bash
 
-### 首次安装一键撤回
-
-保持 DSH 彻底退出，运行只读预检后再应用撤回（若备份目录里有多份备份，额外加上 `--upgrade-backup '<原安装输出的 backup 路径>'`）：
-
-```powershell
-& $DshNode $Deploy rollback @DeployArgs
-# 确认 preflight-ok 且 version 为 null 后执行：
-& $DshNode $Deploy rollback @DeployArgs --apply
-```
-
-撤回后会移除这两款插件并恢复安装前的包清单（其他插件不受影响）；如已在 T3 配置了 `dsh-bridge`，请顺手删除该条目并清理 `$ConnectorDir`。
-
-## 升级已有版本
-
-### 1. 升级前核对与留住退路
-
-- **先查费用开关与在途任务**：确认 Smart Flash 的「官方余额」开关处于预期状态（默认关闭；升级、回退和断电都不会自动开启它；搭配 Smart Flash 0.6.13 及以上时 T3 任务只走订阅、不走官方余额）；等待所有在途任务结束、处理完「待核实」并保存需要的答案。
-- **保留新旧发行目录**：新旧两个版本的发行目录（含各自两个 `.tgz` 与 `connector\`）都不要删移；记下 T3 里原 `dsh-bridge` 配置和一个**主会话里已完成的原任务号**。
-- **备份本地状态（可选但推荐）**：顺手把 `DSH_HOME\state\harness-bridge`（任务与授权）和 `DSH_HOME\state\smart-flash-subscriptions`（线路配置）复制一份留作本机私有备份，**切勿对外分享含授权文件的备份**。
-
-### 2. 准备参数并执行升级
-
-将 `$PreviousVersion` 设为当前实际已装的旧版本号，并让 `$Recovery` 指向对应旧版的发行目录：
-
-```powershell
-$Target = (Get-Location).Path
-$Manifest = Get-Content -LiteralPath .\release-manifest.json -Raw -Encoding utf8 | ConvertFrom-Json
-$PreviousVersion = '<当前已装的上一版本号>'
-$Recovery = Join-Path (Split-Path -Parent $Target) "desktop-$PreviousVersion"
-$Manifest.version, $PreviousVersion, $Recovery
-$Backup = Join-Path $env:LOCALAPPDATA 'DSH-Bridge\backup'
-$ConnectorDir = Join-Path $env:LOCALAPPDATA 'DSH-Bridge\connector\current'
-$Deploy = Join-Path $Target 'deploy-desktop.mjs'
-New-Item -ItemType Directory -Path $Backup -Force | Out-Null
-$DeployArgs = @('--app-dir', $AppDir, '--dsh-home', $DshHome,
-    '--previous-version', $PreviousVersion, '--recovery-dir', $Recovery,
-    '--backup-dir', $Backup, '--connector-dir', $ConnectorDir,
-    '--offline-local-data', $OfflineData)
-```
-
-先跑只读预检：
-
-```powershell
-& $DshNode $Deploy preflight @DeployArgs
-```
-
-看到 `preflight-ok` 并核对 `current` 和 `version` 无误后执行：
-
-```powershell
-& $DshNode $Deploy install @DeployArgs --apply
-```
-
-记下输出的 `backup`（升级前基线备份）。看到 `installed` 且两款插件均为目标版本即可继续。若中途报错：报 `CLI_FAILED` 时补齐离线缓存后可直接重跑同一条安装命令；其他错误请保持 DSH 退出并转到[回退到上一版](#回退到上一版)，不要重复安装覆盖基线。
-
-### 3. 同步 T3、重开并按原任务号复核
-
-1. **已用 `--connector-dir`**：工具已自动原子替换 `$ConnectorDir` 里的 4 个连接器文件，无需改 T3 路径；**已打开的 T3 会话必须重开**才会载入新连接器和新工具表（若已启用「记住本机」，保留 `args` 末尾原有的 `"--remembered"` 与 `"--workspace"`）。
-   - 未用 `--connector-dir` 时，把 T3 MCP 设置里 `dsh-bridge` 的首个参数手动改为新版 `connector\dsh-bridge.mjs`（回退时改回旧版），其余参数和 `DSH_HOME` 不变。
-2. 打开同一个 DSH 桌面，在左侧 **「插件」** 确认两款插件版本与载入状态，打开原会话确认授权与订阅配置均正常。
-3. 重开新 T3 会话，用 `doctor.mjs` 只读复核原任务号（`--remembered` 仅用于已记住的会话）：
-
-```powershell
-$ActiveConnector = $ConnectorDir   # 未用 --connector-dir 时改为 Join-Path $Target 'connector'（回退改为 $Recovery 下的 connector）
-$OriginalTask = '<刚才记下的原任务号>'
-$env:DSH_HOME = $DshHome
-& $DshNode (Join-Path $ActiveConnector 'doctor.mjs') --remembered --status $OriginalTask
-```
-
-> `doctor.mjs` 只查不发、不耗额度。同目录的 `desktop-session.mjs --send-once` 会**真的向模型发测试任务并消耗额度**，不要拿它做常规核对。
-
-4. 在 T3 中确认 `bridge_connection({})`、`bridge_health({})` 显示真实订阅模式，并用 `bridge_status({id, trace:true})` 核对原任务号；查不到先回 DSH 原会话对账，不要重发。
-
-## 回退到上一版
-
-### 回退前注意事项
-
-- **先关官方余额并正常退出**：如当前开启了 Smart Flash 的「官方余额」，回退前先在界面中显式关闭并确认保存（搭配 0.6.13 及以上时 T3 任务本就不走官方余额；若回退目标是更旧的 Smart Flash 或桥版本，务必先关闭）；在 DSH 停止活跃任务并彻底退出，**绝不强杀进程**。
-- **先处理在途任务与待核实**：回退前等待并行任务结束、处理完「待核实」并保存需要的答案。如果退回到不支持某项新功能的旧版，任务库数据会原样保留、不会重发，但旧版可能暂时看不到部分新记录（如报 `UNKNOWN_JOB`），升回新版即恢复，**切勿重发旧任务**。
-- **DSH 宿主版本兼容**：回退目标版本必须支持当前运行的 DSH Desktop 版本（例如 DSH 从 0.3 升到 0.4 后无法退回 DSH 0.3，也不能把插件退回不支持当前 DSH 版本的更旧包）。
-- **状态目录保留无损**：`deploy-desktop.mjs rollback` 仅恢复插件版本、T3 连接器与升级前备份记录的其他插件包清单，不会删除会话记录、`state/harness-bridge` 或 `state/smart-flash-subscriptions`。
-
-### 执行回退
-
-保持 DSH 彻底退出，用**新版发行目录**的 `deploy-desktop.mjs` 先做只读预检，再执行回退：
-
-```powershell
-$RollbackArgs = $DeployArgs
-# 若安装曾报错，或备份目录里有多份备份，取消下行注释并填入原安装输出的 backup 路径：
-# $RollbackArgs += @('--upgrade-backup', (Join-Path $Backup 'dsh-desktop-upgrade-<编号>'))
-& $DshNode $Deploy rollback @RollbackArgs
-```
-
-看到 `preflight-ok`、确认 `version` 为要退回的上一版且 `upgradeBackup` 是本轮安装前那份备份后，执行：
-
-```powershell
-& $DshNode $Deploy rollback @RollbackArgs --apply
-```
-
-看到 `rolled-back` 即完成，按「升级已有版本 → 第 3 步」重开 DSH 与 T3 会话并按原任务号复核。
-
-### 常见报错怎么处理
-
-| 报错 | 原因与处理 |
-|---|---|
-| `DESKTOP_RUNNING` | DSH 仍在运行（可能缩在托盘）。从「应用 → 退出」或托盘菜单彻底退出，等十几秒再重跑 |
-| `PROFILE_LOCK` | DSH 刚退出或原生插件操作未结束。等几秒确认进程全停后再试；若上次崩溃残留锁文件，打开再正常退出一次 DSH |
-| `BASELINE` | 实际已装版本与 `--previous-version` 对不上。按报错提示的实际版本改对 `$PreviousVersion` 与 `$Recovery` 再预检 |
-| `DSH_HOME` | 目录下找不到 `profiles\desktop`。核对 `$DshHome`（不要填到 `profiles\desktop` 里面） |
-| `HOST_VERSION` / `PACKAGE_INVALID` | DSH 版本不在支持范围，或目标包不兼容当前 DSH 版本 |
-| `PLUGIN_CONFLICT` | profile 中依赖、bundle 或已装插件记录不一致。先恢复一致状态或核对当前版本 |
-| `CONNECTOR_LOCATION` / `BACKUP_LOCATION` | 固定连接器目录或备份目录落进了 `DSH_HOME`、应用目录或包目录内部，或备份目录指向符号链接。改成完全独立的真实目录后重跑 |
-| `PLATFORM` | 当前操作系统不在 Windows / macOS / Linux 支持范围内 |
-| `CONNECTOR_BUSY` | 固定连接器目录中的文件正被已打开的 T3 会话占用。关闭相关 T3 会话后用同一命令重跑即可 |
-| 安装报 `CLI_FAILED` | 多为缺少离线存储或 `pnpm-cache`（如 `ERR_PNPM_NO_OFFLINE_META`）。补齐离线缓存后用同一条命令重跑，无需手删备份 |
-| 回退报 `CLI_FAILED`（提示已记录状态） | 保持 DSH 退出，补齐缓存或确认 `$Recovery` 中旧包齐全；用同一份 `--upgrade-backup` 重跑只读 `rollback`（看到 `resumeRollback: true`）再跑 `rollback --apply` |
-| `UPGRADE_BACKUP_AMBIGUOUS` / `UPGRADE_BACKUP_REQUIRED` | 备份目录中存在多份或找不到唯一基线。用 `--upgrade-backup` 显式指向原安装报告中的备份路径再预检 |
-| `ROLLBACK_CONFLICT` / `PRESERVATION` | 失败后 profile 里有额外改动。停止操作并保留报错原文与备份，勿手动删除失败回执绕过核对 |
-| 备份目录残留 `.dsh-desktop-staging-*` | 中断留下的临时半成品，工具会自动忽略；确认无部署命令在跑后可直接删除 |
-
-## macOS 与 Linux 快速部署
-
-在 macOS（`darwin`）与 Linux（`linux`）上，先彻底退出 DSH Desktop（macOS 按 `Cmd+Q` 或从「应用 → 退出」；Linux 从「应用 → 退出」或托盘菜单退出并确认无残留进程），再在发行目录打开终端运行以下命令。
-
-### 默认路径速查
-
-| 项目 | macOS | Linux |
-|---|---|---|
-| `--app-dir` | `/Applications/DeepSeek Harness.app`（也支持传入 `DeepSeek Harness.app/Contents`） | `<DSH 解压或安装目录>`（含 `deepseek-harness` 或 `DeepSeek Harness`） |
-| DSH 自带 Node 24 | `"$APP_DIR/Contents/Resources/runtime/primary-runtime/dependencies/node/bin/node"` | `"$APP_DIR/resources/runtime/primary-runtime/dependencies/node/bin/node"` |
-| `--dsh-home` | `~/.dsh` | `~/.dsh` |
-| 推荐默认 `--connector-dir` | `~/.local/share/dsh-bridge/connector/current` | `~/.local/share/dsh-bridge/connector/current` |
-| 推荐 `--backup-dir`（`--apply` 自动创建） | `~/.local/share/dsh-bridge/backup` | `~/.local/share/dsh-bridge/backup` |
-
-### 首次安装 / 升级 / 回退简要命令（bash / zsh）
+macOS 的 `APP_DIR` 填 `.app` 目录，Linux 填包含可执行文件和 `resources/` 的应用目录。使用 AppImage 时，先解压到固定目录。
 
 ```bash
-# macOS 示例（Linux 将 APP_DIR 改为解压目录，DSH_NODE 改为 "$APP_DIR/resources/runtime/primary-runtime/dependencies/node/bin/node"）
-APP_DIR="/Applications/DeepSeek Harness.app"
-DSH_NODE="$APP_DIR/Contents/Resources/runtime/primary-runtime/dependencies/node/bin/node"
+APP_DIR="<DSH_APP_DIR>"
 DSH_HOME="$HOME/.dsh"
-BACKUP_DIR="$HOME/.local/share/dsh-bridge/backup"
-CONNECTOR_DIR="$HOME/.local/share/dsh-bridge/connector/current"
-
-# 1. 首次安装：先只读预检，再 --apply（BACKUP_DIR 不存在会自动创建）
-"$DSH_NODE" ./deploy-desktop.mjs preflight \
-  --app-dir "$APP_DIR" --dsh-home "$DSH_HOME" \
-  --backup-dir "$BACKUP_DIR" --connector-dir "$CONNECTOR_DIR"
-
-"$DSH_NODE" ./deploy-desktop.mjs install --apply \
-  --app-dir "$APP_DIR" --dsh-home "$DSH_HOME" \
-  --backup-dir "$BACKUP_DIR" --connector-dir "$CONNECTOR_DIR"
-
-# 2. 升级已有版本时额外加上 --previous-version <旧版> --recovery-dir <旧版发行目录>
-#    如需指定离线 pnpm-cache 目录，可额外传入 --offline-local-data <含 pnpm-cache 的独立目录>
-# 3. 回退到上一版（或撤回首次安装）：先跑只读 rollback 预检，再加 --apply
-"$DSH_NODE" ./deploy-desktop.mjs rollback \
-  --app-dir "$APP_DIR" --dsh-home "$DSH_HOME" \
-  --backup-dir "$BACKUP_DIR" --connector-dir "$CONNECTOR_DIR"
+DSH_NODE="$APP_DIR/resources/runtime/primary-runtime/dependencies/node/bin/node"
+if [[ "$APP_DIR" == *.app ]]; then
+  DSH_NODE="$APP_DIR/Contents/Resources/runtime/primary-runtime/dependencies/node/bin/node"
+fi
+common=(--app-dir "$APP_DIR" --dsh-home "$DSH_HOME"
+  --backup-dir "<BACKUP_DIR>" --connector-dir "<CONNECTOR_DIR>" --lang zh)
 ```
 
-安装完成后，把终端打印的 T3 MCP 配置粘贴到 T3 设置中（详细说明见 [使用说明（LIVE-BRIDGE.zh-CN.md）](LIVE-BRIDGE.zh-CN.md)），再重新打开 DSH 与 T3 会话即可。
+**仅升级时执行下一行。** 填入已安装的桥接器版本及其原离线包目录。
 
-## 卸载
+```bash
+common+=(--previous-version "<OLD_BRIDGE_VERSION>" --recovery-dir "<OLD_BUNDLE_DIR>")
+```
 
-直接卸载插件**不会**删掉历史任务、订阅接入配置、记住本机的授权（以后重装 T3 不用配对就能连），也不会删并行新建的「T3 · …」工作会话。要彻底清掉，按顺序做：
+### 先预检再执行
 
-1. 等会话空闲，在桥接面板底部 **「管理连接」** 点 **「撤销记住本机」**，然后彻底退出 DSH。
-2. 确认 DSH 已完全退出后，使用 DSH 自带的 Node 24 清除本机授权（`$DshNode`、`$DshHome`、`$ConnectorDir` 见[准备](#准备退出-dsh-并定位目录)）：
+每一步只运行自己所用终端对应的命令。首次安装要求两款插件都不存在。若只有 Smart Flash，请按[安装桌面插件](#安装桌面插件)单独安装桥接器。
+
+**第一步，只预检。**
 
 ```powershell
-$env:DSH_HOME = $DshHome
-& $DshNode (Join-Path $ConnectorDir 'owner-device.mjs') forget
+& $DshNode ./deploy-desktop.mjs preflight @Common
 ```
 
-看到 `{"remembered":false}` 即已清除（未用固定连接器目录时，将上行路径改为发行目录下的 `.\connector\owner-device.mjs`）。
-3. 在 T3 项目 MCP 设置里删掉 `dsh-bridge`；如使用过固定连接器目录（默认 `%LOCALAPPDATA%\DSH-Bridge\connector\current`），一并删除该目录。
-4. 打开 DSH，把还在用 **「Flash 1214 · 智能订阅」** 的会话（包括并行新建的「T3 · …」工作会话）换回原生模型，不需要的工作会话归档或删除。接着到 DSH 左侧 **「插件」** 停用并卸载 Harness Bridge 和 Smart Flash。
-5. 如果连旧任务记录和接入配置也不要了：再次彻底退出 DSH，把下面两个目录移走备份或删除（删后无法再按原号查旧任务）：
-   - `DSH_HOME\state\harness-bridge`
-   - `DSH_HOME\state\smart-flash-subscriptions`（含 `logs/` 本地运行日志，可整个删除）
+```bash
+"$DSH_NODE" ./deploy-desktop.mjs preflight "${common[@]}"
+```
 
-相关文档：[使用说明（LIVE-BRIDGE.zh-CN.md）](LIVE-BRIDGE.zh-CN.md) · [项目首页（README.zh-CN.md）](../README.zh-CN.md)
+确认 `status` 为 `preflight-ok`，核对 `current` 和 `version`。若 `updateScope.mode` 为 `bridge-only`，检查 `preservedFlash` 是否为要保留的独立 Smart Flash 版本。`--previous-version` 始终填已安装的**桥接器**版本。
 
+**第二步，核对报告后再安装。**
+
+```powershell
+& $DshNode ./deploy-desktop.mjs install --apply @Common
+```
+
+```bash
+"$DSH_NODE" ./deploy-desktop.mjs install --apply "${common[@]}"
+```
+
+保存状态为 `installed` 的报告和其中的 `backup` 路径。核对连接器版本，重开 DSH 和客户端，用原编号查询已有任务。
+
+### 回退离线安装
+
+再次正常退出相关进程。使用**新版离线包**的脚本，沿用原参数和备份目录。若存在多份备份，下面的回退预检和实际回退都要加 `--upgrade-backup <ORIGINAL_BACKUP_PATH>` 指定原备份。
+
+```powershell
+& $DshNode ./deploy-desktop.mjs rollback @Common
+```
+
+```bash
+"$DSH_NODE" ./deploy-desktop.mjs rollback "${common[@]}"
+```
+
+确认 `preflight-ok`、`upgradeBackup` 和目标 `version`。目标为 `null` 表示撤销首次安装，会移除两款插件。确认后在同一条 `rollback` 命令末尾加 `--apply` 执行，等待 `rolled-back`。升级回退恢复受管插件的包状态和指定的连接器，不还原会话、任务数据库或设备授权。
+
+若看到 `RECEIPT_UNVERIFIED`、`PACKAGE_MISMATCH` 或离线缺包，保持 DSH 退出，找回原安装包、回执或缓存后，沿用原备份重新预检。重新安装会另建备份基准。
+
+## 卸载桥接器
+
+1. 在「桥接 → 管理连接」点「停用桥接」。如果有其他工具保存过授权，按钮会显示「停用并撤销全部授权」或「停用并撤销其他工具的授权」，确认框会列出这些工具。这一步会关闭本会话的桥接，并撤销这台电脑上所有单独授权的工具，包括连到其他会话的。T3 正用记住的授权连着本会话时，也会一起撤销。请到 DSH 核对运行中的任务是否已停止。然后运行 `node owner-device.mjs status --all-profiles`，仍列出的名称用 `node owner-device.mjs forget --profile <名称>` 逐个撤销，再运行 `node owner-device.mjs forget` 撤销 T3。[核对已保存的授权](PROFILE-REMEMBER-GUIDE.zh-CN.md#卸载之前)，另行撤回[互桥方向](MULTI-HARNESS-GUIDE.zh-CN.md#可选的本机互桥)。
+2. 趁连接器还在，逐个移除客户端条目。在面板写入或用 `--write` 加入的条目，把原命令里的 `--write` 换成 `--remove` 来移除，`--config`、`--remembered`、`--profile`、`--project` 等其他参数都照旧。要用条目里 `command` 写的那个 Node 来运行，面板写入的条目用的是 [DSH 自带的 Node](#找到-node-和连接器)。手动改过的条目，按 `init --client <ID>` 输出的移除说明处理。重启客户端，停止互桥接收端。
+3. 在 DSH 停用并卸载 Harness Bridge。仍在使用 Smart Flash 时可保留它。确认没有客户端再用连接器后，就可以删掉它的目录。
+4. 卸载会保留会话和本地历史。请妥善保管 `DSH_HOME/state/harness-bridge`，删除后将无法按原编号查询历史任务。

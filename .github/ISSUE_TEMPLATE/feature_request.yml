@@ -1,5 +1,5 @@
 name: Feature Request
-description: Propose an improvement grounded in a real T3 + DSH Desktop workflow pain point.
+description: Propose an improvement for a problem you met while using a coding tool with DSH Desktop.
 title: "[Feature]: "
 labels:
   - enhancement
@@ -7,7 +7,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for sharing an idea for Harness Bridge. We prioritize **real pain points hit in everyday T3 + DSH workflows** over hypothetical edge cases, and we keep the design simple.
+        Thanks for sharing an idea for Harness Bridge. We prioritize **real problems met in everyday work with a coding tool and DSH** over hypothetical edge cases, and we keep the design simple.
 
         Proposals are welcome when they stay compatible with the existing security boundaries: local-only IPC (no TCP listener), read-only by default, the manual 6-digit confirmation code confirmed by the owner in the DSH panel, explicit authorization for send / cancel / parallel / folder selection, the Pending-Review resend gate, path and symlink validation, and diagnostic redaction.
 
@@ -27,9 +27,9 @@ body:
     id: pain-point
     attributes:
       label: Real workflow pain point
-      description: What were you trying to do in T3 + DSH Desktop? What went wrong or got in the way, and how often does it happen? Describe the observed impact, not a speculative scenario.
+      description: Which coding tool were you using with DSH Desktop (for example T3 Code, Cursor or Codex CLI), and what were you trying to do? What went wrong or got in the way, and how often does it happen? Describe the observed impact, not a speculative scenario.
       placeholder: |
-        When I run parallel work sessions from T3, I cannot tell at a glance ...
+        When I send a task from Cursor, I cannot tell at a glance ...
         This happens every time I ...
     validations:
       required: true
@@ -40,8 +40,9 @@ body:
       label: Related area
       description: Which part of Harness Bridge does this concern?
       options:
-        - Single task dispatch from T3
-        - Parallel work sessions
+        - Sending a task and getting its result
+        - Setting up a coding tool
+        - Parallel work sessions (T3 Code)
         - Pairing and authorization
         - DSH panel UI or readability
         - Pending-Review resend gate

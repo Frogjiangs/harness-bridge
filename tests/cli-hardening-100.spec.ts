@@ -30,6 +30,9 @@ import {
 } from '../src/device-maintenance.ts'
 import { deviceRecordPath, saveDevice } from '../src/remembered-device.ts'
 
+// 命令行默认跟随系统语言。下面核对的是中文，所以在这里写明，不看机器碰巧用什么语言。
+process.env.HB_LANG = 'zh'
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let buildConnector: any
 let VERSION_PATTERN: RegExp
@@ -44,23 +47,24 @@ beforeAll(async () => {
   VERSION_PATTERN = connMod.VERSION_PATTERN
   const deployMod = await import(/* @vite-ignore */ new URL('../scripts/deploy-desktop.mjs', import.meta.url).href)
   deployDesktop = deployMod.deployDesktop
-  const sessMod = await import(/* @vite-ignore */ new URL('../scripts/desktop-session.mjs', import.meta.url).href)
+  const sessMod = await import(/* @vite-ignore */ new URL('../scripts/doctor-probe.mjs', import.meta.url).href)
   DesktopProbe = sessMod.DesktopProbe
 })
 
 const PROJECT = fileURLToPath(new URL('..', import.meta.url))
 const SCRIPTS = join(PROJECT, 'scripts')
 const DEPLOY_SCRIPT = join(SCRIPTS, 'deploy-desktop.mjs')
-const SESSION_SCRIPT = join(SCRIPTS, 'desktop-session.mjs')
+const DOCTOR_SCRIPT = join(SCRIPTS, 'doctor.mjs')
 const OWNER_SCRIPT = join(SCRIPTS, 'owner-device.mjs')
 const SUB_CLI = join(PROJECT, 'src', 'subscription-cli.ts')
-const RC3_TEST = join(PROJECT, 'tests', 'r6', 'deploy', 'deploy-desktop-rc3.test.mjs')
+const RC3_TEST = join(PROJECT, 'tests', 'suites', 'deploy', 'deploy-desktop-rc3.test.mjs')
 
 const HOST = '@deepseek-ai/dsh-desktop-host'
 const FLASH = '@personal/dsh-smart-flash'
 const BRIDGE = '@personal/harness-bridge'
 const PLUGINS = [FLASH, BRIDGE]
-const CONNECTOR_FILES = ['dsh-bridge.mjs', 'desktop-session.mjs', 'doctor.mjs', 'owner-device.mjs']
+const LEGACY_CONNECTOR_FILES = ['dsh-bridge.mjs', 'desktop-session.mjs', 'doctor.mjs', 'owner-device.mjs']
+const CONNECTOR_FILES = ['dsh-bridge.mjs', 'doctor.mjs', 'owner-device.mjs', 'peer-bridge.mjs']
 const FUSE_SENTINEL = 'dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX'
 const IS_WIN = platform() === 'win32'
 const TAR = IS_WIN ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
@@ -207,7 +211,7 @@ function makeDeployFixture(opts: DeployFixtureOpts = {}) {
     for (const f of CONNECTOR_FILES) writeFileSync(join(candidate, 'connector', f), `// ${f} @ ${version}\n`, 'utf8')
     if (previous) {
       mkdirSync(join(recovery, 'connector'), { recursive: true })
-      for (const f of CONNECTOR_FILES) writeFileSync(join(recovery, 'connector', f), `// ${f} @ ${previous}\n`, 'utf8')
+      for (const f of LEGACY_CONNECTOR_FILES) writeFileSync(join(recovery, 'connector', f), `// ${f} @ ${previous}\n`, 'utf8')
     }
   }
 
@@ -267,7 +271,7 @@ function runNode(args: string[], options: { cwd?: string; env?: NodeJS.ProcessEn
     execFile(
       process.execPath,
       args,
-      { cwd: options.cwd ?? PROJECT, env: options.env ?? process.env, timeout: 25_000, windowsHide: true },
+      { cwd: options.cwd ?? PROJECT, env: { HB_LANG: 'zh', ...options.env ?? process.env }, timeout: 25_000, windowsHide: true },
       (err, stdout, stderr) => {
         if (err && typeof (err as { code?: unknown }).code !== 'number') {
           reject(err)
@@ -307,6 +311,13 @@ describe('P0-1 · 版本上限放开与双插件独立版本兼容', () => {
     const built = await buildConnector({ version: '0.6.8', out })
     expect(built.version).toBe('0.6.8')
     expect(built.entries.map((e: { file: string }) => e.file)).toEqual(CONNECTOR_FILES)
+    const entry = join(out, 'dsh-bridge.mjs')
+    expect(readFileSync(entry, 'utf8')).not.toMatch(/^\s*import\s+[^;\n]*['"]node:sqlite['"]/m)
+    expect(built.entries[0].inputs).not.toContain('src/peer-coordinator.ts')
+    expect(built.entries[0].inputs).not.toContain('src/peer-cli.ts')
+    const help = await runNode([entry, 'peer', '--help', '--lang', 'en'], { cwd: out })
+    expect(help.code, help.stderr).toBe(0)
+    expect(help.stdout).toContain('node dsh-bridge.mjs peer <command>')
     // Bundled owner-device.mjs must not statically import node:sqlite at top level (so Node < 24 guard runs first).
     const ownerBundle = readFileSync(join(out, 'owner-device.mjs'), 'utf8')
     expect(ownerBundle).not.toMatch(/^\s*import\s+[^;\n]*['"]node:sqlite['"]/m)
@@ -443,7 +454,7 @@ describe('P0-1 · 版本上限放开与双插件独立版本兼容', () => {
 
 describe('P0-3 · 去掉裸 import.meta.main 并加 Node 24 友好报错守卫', () => {
   it('三个 CLI 脚本均不使用裸 import.meta.main，且 owner-device.mjs 含 shebang', () => {
-    for (const file of [DEPLOY_SCRIPT, SESSION_SCRIPT, OWNER_SCRIPT]) {
+    for (const file of [DEPLOY_SCRIPT, DOCTOR_SCRIPT, OWNER_SCRIPT]) {
       const src = readFileSync(file, 'utf8')
       expect(src, file).not.toMatch(/\bimport\.meta\.main\b/)
     }
@@ -462,7 +473,7 @@ describe('P0-3 · 去掉裸 import.meta.main 并加 Node 24 友好报错守卫',
 
     for (const [script, extraArgs] of [
       [DEPLOY_SCRIPT, ['--help']],
-      [SESSION_SCRIPT, ['--help']],
+      [DOCTOR_SCRIPT, ['--help']],
       [OWNER_SCRIPT, ['status']],
       [bundledOwner, ['status']],
     ] as const) {
@@ -476,6 +487,18 @@ describe('P0-3 · 去掉裸 import.meta.main 并加 Node 24 友好报错守卫',
 })
 
 describe('P1-1 · deploy-desktop 打通 connector-dir.json 落盘', () => {
+  it('新连接器缺少 peer 子命令模块时在预检阶段拒绝同步', async () => {
+    const f = makeDeployFixture({ version: '0.5.0', previous: '0.4.98', withConnector: true })
+    const source = join(f.candidate, 'connector')
+    writeFileSync(join(source, 'dsh-bridge.mjs'), 'const peer = () => import("./peer-bridge.mjs")')
+    rmSync(join(source, 'peer-bridge.mjs'))
+    const fixedDir = join(f.root, 'fixed-connector')
+    await expect(deployDesktop(['preflight', ...f.baseArgs, '--connector-dir', fixedDir], {
+      inspectProcesses: () => [], scratchRoot: f.scratch,
+    })).rejects.toMatchObject({ code: 'CONNECTOR_MISSING', message: expect.stringContaining('peer-bridge.mjs') })
+    expect(existsSync(fixedDir)).toBe(false)
+  })
+
   it('成功同步 --connector-dir 后原子写入 <DSH_HOME>/state/harness-bridge/connector-dir.json 并可被 T3 配置生成器自动发现', async () => {
     const f = makeDeployFixture({ version: '0.5.0', previous: '0.4.98', withConnector: true })
     const fixedDir = join(f.root, 'fixed-connector')
@@ -523,7 +546,7 @@ describe('P1-1 · deploy-desktop 打通 connector-dir.json 落盘', () => {
     const outside = join(f.root, 'outside-target')
     mkdirSync(outside, { recursive: true })
     mkdirSync(join(f.home, 'state'), { recursive: true })
-    symlinkSync(outside, join(f.home, 'state', 'harness-bridge'), 'dir')
+    symlinkSync(outside, join(f.home, 'state', 'harness-bridge'), process.platform === 'win32' ? 'junction' : 'dir')
 
     const installed = await deployDesktop(['install', '--apply', ...f.baseArgs, '--connector-dir', fixedDir], {
       inspectProcesses: () => [],
@@ -691,6 +714,8 @@ describe('P1-3 · deploy-desktop 缺 .modules.yaml、ASAR RunAsNode 熔丝与 CO
     })
     expect(installed.status).toBe('installed')
     expect(invokeCalls).toBe(1)
+    expect(installed.connectorFiles).toEqual(CONNECTOR_FILES)
+    expect(readFileSync(join(fixedDir, 'peer-bridge.mjs'), 'utf8')).toContain('0.5.0')
     expect(readFileSync(join(fixedDir, 'dsh-bridge.mjs'), 'utf8')).toContain('0.5.0')
     expect(readJson(join(f.home, 'state', 'harness-bridge', CONNECTOR_META_FILE))).toEqual({ connectorDir: fixedDir })
     // Still only one upgrade baseline directory, so rollback auto-discovers it without ambiguity.
@@ -707,6 +732,7 @@ describe('P1-3 · deploy-desktop 缺 .modules.yaml、ASAR RunAsNode 熔丝与 CO
       },
     })
     expect(rolled.status).toBe('rolled-back')
+    expect(rolled.connectorFiles).toEqual(LEGACY_CONNECTOR_FILES)
     expect(readFileSync(join(fixedDir, 'dsh-bridge.mjs'), 'utf8')).toContain('0.4.98')
   })
 })
@@ -715,8 +741,9 @@ describe('P1-4 · owner-device.mjs 与 device-maintenance.ts 排障体验', () =
   it('status 对损坏或 POSIX 权限过宽的记录暴露 unreadable: true 及修复建议，不漏密钥', async () => {
     const home = tempDir('hb-wf-owner-unreadable-')
     const dir = join(home, 'state', 'harness-bridge')
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(deviceRecordPath(dir), '{"format":1,"id":"broken', 'utf8')
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    writeFileSync(deviceRecordPath(dir), '{"format":1,"id":"broken', { encoding: 'utf8', mode: 0o600 })
+    if (!IS_WIN) chmodSync(deviceRecordPath(dir), 0o600)
 
     const st = readDeviceStatus(dir)
     expect(st).toMatchObject({ remembered: false, allowSend: false, unreadable: true })
@@ -785,17 +812,16 @@ describe('P1-4 · owner-device.mjs 与 device-maintenance.ts 排障体验', () =
   })
 })
 
-describe('P1-6 · desktop-session.mjs 帮助、扣费警告与脱敏子进程 stderr 尾部捕获', () => {
-  it('--help 输出中文帮助并明确标注 --send-once 会消耗额度及可能扣费', async () => {
+describe('P1-6 · doctor 帮助与脱敏子进程 stderr 尾部捕获', () => {
+  it('只保留只读诊断，拒绝真实发单参数', async () => {
     for (const flag of ['--help', '-h']) {
-      const res = await runNode([SESSION_SCRIPT, flag])
+      const res = await runNode([DOCTOR_SCRIPT, flag])
       expect(res.code, res.stderr).toBe(0)
-      expect(res.stdout).toContain('--send-once')
-      expect(res.stdout).toMatch(/额度/)
-      expect(res.stdout).toMatch(/扣费|官方余额/)
+      expect(res.stdout).not.toContain('--send-once')
       expect(res.stdout).toContain('--hold')
     }
-    const src = readFileSync(SESSION_SCRIPT, 'utf8')
+    expect((await runNode([DOCTOR_SCRIPT, '--send-once'])).code).toBe(2)
+    const src = readFileSync(DOCTOR_SCRIPT, 'utf8')
     expect(src).not.toContain('重新解压同一版本的 Bridge 工具包')
     expect(src).not.toContain("'0.2.16'")
   })

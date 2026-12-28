@@ -3,7 +3,7 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { BridgeView } from '../src/client/BridgePanel.tsx'
 import {
   FULL_HOST_READY, T0, buttonNamed, enabledLiveView, hasButton, mountRealDock, openManage, press,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 afterEach(() => { vi.useRealTimers() })
 
@@ -13,7 +13,7 @@ const remember = { hasCompletedJob: true, eligible: true, canReRemember: true, n
 const granted = { ...remember, grant: { sessionId, isCurrentSession: true, write: true, rememberedAt: T0 } }
 const revocations = [
   ['撤销记住本机', '确认撤销', 'forgetDevice'],
-  ['停用桥接', '确认停用', 'disable'],
+  ['停用并撤销全部授权', '确认停用', 'disable'],
 ]
 
 // .72 重启后只靠已保存的授权连上，既没有手动连接名，也没有 sessionLinks。

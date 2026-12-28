@@ -1,72 +1,64 @@
-# Security Policy
+# Security policy
 
-## Supported Versions
+## Report a vulnerability privately
 
-| Version | Security updates |
-|---|---|
-| `0.4.x` (current: `0.4.102`) | Yes |
-| Earlier versions | No — please upgrade to the latest release first |
+[Open a private GitHub security advisory](https://github.com/Frogjiangs/harness-bridge/security/advisories/new). Use this channel for unexpected charges, access outside the selected session or folder, failed stops or revocations, and disclosure of protected data. Keep sensitive details out of public issues, discussions and pull requests.
 
-## Reporting a Vulnerability
+Include the affected versions of Bridge, DSH Desktop, Smart Flash and Node.js, the operating system, client, permissions, reproduction steps with test data and observed impact. Review any diagnostic export before attaching it. Omit pairing material, connection names, account details, tokens, configuration files and conversations.
 
-Please **do not** disclose vulnerability details, exploit code, real credentials, or personal session content through public issues, discussions, or pull requests.
+Security updates cover the **0.6.x**, **0.5.x** and **0.4.x** lines. Upgrade older installations to a supported release. The setup commands below describe the 0.6.4 source. Check the version of your installed connector before applying them.
 
-Report privately via GitHub Security Advisories (**Security → Advisories → Report a vulnerability**):
+## Adding and removing a client
 
-- <https://github.com/Frogjiangs/harness-bridge/security/advisories/new>
+- **Preview.** The DSH panel shows the target file and the exact entry, or a command to copy. `node dsh-bridge.mjs init --client <ID>` prints settings in a terminal. Check the executable, connector path, profile and workspace before using them. The 55 catalog entries describe setup formats. Review the client and any adapter you install.
+- **Write from the panel.** For 37 clients, [**Write config**](docs/PROFILE-REMEMBER-GUIDE.md#write-the-settings-from-the-panel) edits one file in your user folder after you confirm. The panel sends only the client name, and the plugin decides the path. It refuses links, junctions, files with comments, conflicting entries and files that changed since the preview.
+- **Write from a terminal.** For 43 templates, [preview one file](docs/MULTI-HARNESS-GUIDE.md#edit-one-file) with `--config "<ABSOLUTE_FILE>" --dry-run`. Use a regular local file in an existing directory without symlinks or junctions. `--write` adds the entry or creates the file.
+- **Backups.** Both ways leave a sibling `.bak` when they change an existing file. It may include credentials for other servers. Keep it private and out of version control.
+- **Undo.** Use **Undo** in the panel, or repeat the command with `--remove` in place of `--write` and all other options unchanged. Removal needs an exact match. For manual or edited settings, compare the plain preview with the actual entry and remove only that server and its associated settings. Check Codex tool approvals or ZeroClaw bundle references when applicable. Reload the client. **Removing settings leaves its grant active.**
+- **Inspect.** [`doctor.mjs --clients`](docs/MULTI-HARNESS-GUIDE.md#check-client-settings) reads candidate files in the listed user and project locations for 48 entries and suggests manual checks for seven. The panel runs a similar read-only scan to list installed tools first. Neither connects to a service. A disabled entry can still be visible. Check the loaded tools in the client, then use `bridge_connection` and `bridge_health` before sending work.
 
-Please include as much of the following as possible:
+## Who can connect
 
-- Affected Harness Bridge version, DSH Desktop version, operating system, and Node version;
-- Conditions required to trigger the issue and minimal reproduction steps;
-- Potential impact (read-only bypass, unauthorized dispatch, path escape, symlink bypass, sensitive data disclosure, etc.);
-- If available, a redacted diagnostic report (generate one with `doctor.mjs --export`). **Do not include real pairing codes, connection names, subscription accounts, keys, tokens, or private conversation content.**
+**Local transport.** The connector and peers use Windows named pipes or Unix domain sockets. The Bridge transport opens no TCP listener. Ephemeral X25519 and transcript-bound HKDF-SHA256 derive separate AES-256-GCM keys for each direction. DSH, Smart Flash and enrolled agents may contact model providers when work runs.
 
-Maintainers will confirm the report, assess impact, and coordinate a fix and disclosure timeline through the private channel. Please keep details private until a fix is released.
+**Manual pairing.** Use a dedicated project conversation because work sent to the main session shares its context. Enter the client's six-digit code yourself in DSH and reject unexpected requests. Read-only access reveals status and quota. It withholds answers, worker titles, custom account labels and endpoint IDs. Send access adds result access, cancellation and route changes. Parallel work and custom folders have separate controls.
 
-## Security Model and Boundaries
+**Remembered access.** The DSH panel saves T3 and any [tool you add](docs/PROFILE-REMEMBER-GUIDE.md) under its own name. A tool added in the panel starts as **Read-only**, needs no pairing code and applies to the conversation shown. The panel shows whether it is connected and lists the tasks it sends, so you can cancel them. The command line can save a client too. Only T3 can start parallel workers. Use separate [named profiles](docs/MULTI-HARNESS-GUIDE.md#keep-pairings-separate) for independent grants. Clients using the same record can share history. `--workspace` limits automatic reconnection to the resolved directory and its descendants. A missing profile never inherits another profile's record. The host verifies the grant and session on job access.
 
-### 1. Local-Only IPC Channel
+| If you need to… | Action and remaining access |
+| --- | --- |
+| Stop a job | Use `bridge_cancel` and check the final state and any changes already made. |
+| End this connection | `bridge_disconnect` closes the connection. Dispatched work can continue and remembered access survives. |
+| Revoke T3’s default grant | Choose **Manage connection → Revoke remembered device** in DSH. Unsent jobs under that grant are discarded and active jobs receive stop requests. Manual pairing stays active. |
+| Stop one named client | Choose **Revoke** next to its name under **Connection & access**, or run `node owner-device.mjs forget --profile cursor` for Cursor. T3 and other profiles stay active. |
+| Close the session | **Disable bridge** also removes every named Desktop grant on this computer, even those linked to other conversations, and T3’s default grant if T3 is using it in this conversation. The confirmation lists them. Verify that work and descendants stopped. Revoke peer directions separately. |
 
-- The T3 connector and the DSH plugin communicate solely over local IPC: Windows named pipes, and user-private Unix domain sockets on macOS / Linux. **No TCP port is opened, and there is no public-network or LAN entry point.**
-- Every connection re-handshakes and verifies peer identity; no task frames reach business handlers before pairing is established.
-- Communication is limited to processes of the current operating-system user. If an attacker already controls the same OS account, DSH Desktop, T3, or your Node runtime, local isolation is no longer a security boundary.
+See [stop work or withdraw access](docs/LIVE-BRIDGE.md#stop-work-or-withdraw-access) and [remove Bridge](docs/DEPLOY.md#remove-bridge). Stopping work cannot undo changes already made.
 
-### 2. Read-Only by Default and Explicit Authorization
+## Execution and costs
 
-- First pairing is **read-only** by default: only connection status, health, task status, and history queries are allowed.
-- Sending tasks, cancelling tasks, parallel dispatch, switching subscription routes, and letting T3 choose a working folder each require explicit authorization by the owner in the DSH panel. Calls are rejected unless the corresponding permission is enabled.
-- "Remember this computer" only stores local authorization. Before revoking access, disabling the bridge, or uninstalling, revoke it as described in `docs/LIVE-BRIDGE.md` and `docs/DEPLOY.md`. On revoke or disable, the bridge requests cancellation of in-flight tasks and their subagents under the original authorization; tasks not yet dispatched are never sent.
-- Local authorization state, the task ledger, and subscription connection settings live under `DSH_HOME/state/harness-bridge` and `DSH_HOME/state/smart-flash-subscriptions`. Never commit or share backups of these directories.
+- **Session and folder.** Bridge rejects `danger-full-access` and references to `dsh-session:` or `dsh-plugin:` in submitted text. Only a new worker with folder permission can use a custom directory. The host checks the resolved path and rejects network, device, root and protected locations. Custom folders allow at most `workspace-write`. A worker taken over by the owner stops forwarding later replies.
+- **Host and tools.** Bridge refuses remote SSH execution hosts and stops worker creation if it cannot verify the execution host or directory. Bridge turns block desktop control, interactive terminal control and timeline writes. The DSH sandbox still determines which files an authorized task can change.
+- **Desktop billing.** Bridge sends work only when Smart Flash **0.6.13+** reports `officialBalanceServesT3: false`. Bridge work, including subagents, then uses subscription quota and not the pay-as-you-go balance. With an older version, or no clear answer, it sends nothing. An older Bridge plugin in DSH must give the same answer before the connector sends it a task. In a conversation that has taken bridge work, the titles and timeline reports DSH writes by itself also use only subscriptions. Plugins from before 0.6.4 do not control those requests, see [known limits](CHANGELOG.md#known-limits). Pay-as-you-go settings in Smart Flash apply only to your own DSH conversations.
+- **Conversation names.** Bridge names an untitled conversation from the first line of the task, up to 32 letters or 16 Chinese characters. If that part looks like it holds a password or key, the name is “Harness Bridge”. Otherwise DSH would send the task text to a model to get a title. Existing names stay.
+- **Interrupted work.** An `uncertain` outcome pauses new work in that session even with another `requestId`. [Inspect the original conversation](docs/LIVE-BRIDGE.md#recover-a-task-after-interruption), files and running subtasks before confirming a stop. Confirmation reopens the session without replaying the task or changing the receipt.
 
-### 3. Manual 6-Digit Confirmation Code
+## Optional local peering
 
-- In manual pairing, the 6-digit code is shown on the T3 side and must be **typed into the DSH panel by the owner** and confirmed. The code is **valid for 10 minutes**.
-- T3 can only initiate pairing and read status. It **cannot confirm on the owner's behalf**, nor enable "Allow T3 to send and cancel tasks" by itself.
-- Pairing takes effect only after the owner explicitly confirms it in the DSH panel. Rejected or timed-out pairings grant no authorization.
+Peering is experimental and starts off. Grants are directional and separate from Desktop pairing. Discovery can locate a peer, but authorization requires a verified pair. Compare the check code on both sides. Keep each pair's private directory outside the project and accessible only to your OS account.
 
-### 4. Pending-Review Resend Gate
+Run `node dsh-bridge.mjs peer help` for syntax. `peer check` inspects local readiness offline. It never contacts the receiver or starts the ACP program. `peer acp-template` prints instructions only. Without `--billing` it omits `pair`, `serve` and `send`. The full template includes a real send, so review commands individually.
 
-- When the bridge cannot determine whether a task was dispatched or executed, the task is marked `uncertain` (shown as Pending Review in the panel), and the affected session stops accepting new tasks. Unrelated sessions are unaffected.
-- Nothing is resent automatically while Pending Review. Changing `requestId` or any other retry from T3 will not release the gate; the owner must check the actual state of the original session in DSH and confirm lifting the pause.
-- Lifting the pause only resumes accepting tasks for that session. It **does not mean the task succeeded, and it neither resends the original task nor marks it complete.** If the work needs to be redone, submit it with a new `requestId` after the owner explicitly asks for it.
+**The standalone CLI records your billing declaration. It cannot verify the receiver's upstream charges.** Check the program's actual billing and any automatic fallback before declaring `--billing local` or `--billing subscription`. The standalone CLI blocks live sends for unknown or pay-as-you-go billing. Configure the trusted ACP program itself for read-only access to the intended workspace.
 
-### 5. Path and Symlink Hardening
+[Preview with `peer send --dry-run`](docs/MULTI-HARNESS-GUIDE.md#optional-local-peering) before sending. To withdraw access use `peer revoke` with the exact direction. Stopping a listener preserves its grant. `REVOKE_PENDING` means the local revocation still awaits confirmation from the peer.
 
-- Working folders are validated against the resolved canonical real path (after following symlinks) and can only be used with a newly created work session. Disk roots, the entire user home directory, temp directories, config directories such as `.claude`, DSH / system directories, and network locations are rejected.
-- Local authorization directories and files located at symlinks or junctions are refused for reading and writing; on POSIX, authorization files with overly permissive modes are also rejected.
-- The offline deploy script requires the fixed connector directory and the backup directory to be independent real directories, separate from `DSH_HOME`, the app directory, and the release directory, and rejects symlinked locations.
-- When the default Unix domain socket path exceeds the `sun_path` 103-byte limit, it falls back to a shorter private directory; socket directories and socket files use restricted permissions.
+Only a receiver started with `peer serve` accepts peer work. It checks the sender, visited peers, deadline and hop limit. DSH Desktop neither sends nor receives peer work, and a failed Desktop connection never switches to ACP.
 
-### 6. Sensitive-Field Redaction
+## Local data and diagnostics
 
-- `doctor.mjs --export` outputs whitelisted fields only — no task text, model answers, reasoning content, pairing codes, connection names, session IDs, absolute paths, or control characters. Error messages use fixed strings or screened enum values.
-- Read-only connections do not return work session titles; task lists omit answer bodies, and ordinary read-only queries do not expose request IDs.
-- Never paste unredacted `doctor` JSON, contents of `DSH_HOME`, connector configs, raw logs, or account credentials into public issues.
+Protect the OS account, authorized clients, enrolled processes, keys, backups and local state. The SQLite ledger can contain answers, working directories and task metadata. Keep `DSH_HOME/state/harness-bridge` and `DSH_HOME/state/smart-flash-subscriptions` private.
 
-## Out of Scope
+Use [`doctor.mjs --report`](docs/LIVE-BRIDGE.md#create-a-report-for-an-issue) to create a redacted report. It runs offline by default. A full connection name or `--remembered` adds [allowlisted connection diagnostics](src/diagnostics.ts). Add `--status` to check a job. If the extra section exceeds 64 KiB as UTF-8 JSON, no file is written. Reports omit keys, pairing codes, session IDs and chat text. Review reports before sharing. Never post raw logs, unfiltered JSON or state files.
 
-- Issues that require first compromising the same OS account, DSH Desktop, T3, or the local Node runtime;
-- Issues on explicitly unsupported DSH / Smart Flash / Node versions;
-- Tasks executing as intended, or incurring subscription quota / Official Balance charges, after the owner has deliberately granted send, parallel, or folder-selection permission in DSH;
-- Issues affecting only third-party modified builds, simulation builds, or non-release packages containing test fixtures.
+[Architecture](docs/ARCHITECTURE.md) · [中文架构](docs/ARCHITECTURE.zh-CN.md) · [Verification by version](docs/VERIFICATION.md)

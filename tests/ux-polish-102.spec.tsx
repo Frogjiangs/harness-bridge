@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 0.4.102 · UX 打磨（吸收 Opus 5.5 独立审阅剩余高价值项）：
+ * 0.4.102 · UX 打磨（吸收 独立审阅剩余高价值项）：
  * 1. 多账号常显线路标题（如「OpenCode Go · 2 个账号」），异常/用完在右侧附状态标签；
  * 2. 折叠行「另 N 个账号」全正常时展示「都可用 · 最少剩 XX%」（无百分比读数时展示「都可用」），过期不误报可用；
  * 3. 2 账号保持 Smart Flash 原始顺序不跳行，3+ 账号仍挑最紧账号置顶；列表项使用稳定 React key 保留展开态；
@@ -120,7 +120,7 @@ describe('1. 多账号常显线路标题（2+ 账号始终显示线路名与数�
     for (const h of headers) expect(h.querySelector('.hb-chip')).toBeNull()
   })
 
-  it('3 个账号有 1 个用完时标题右侧附「1/3 已用完」；无用完但有硬错误时右侧附红标状态', () => {
+  it('3 个账号有 1 个用完时标题右侧附「1/3 额度用完」；无用完但有硬错误时右侧附红标状态', () => {
     vi.spyOn(Date, 'now').mockReturnValue(T0)
     localStorage.setItem(INTRO_KEY, '1')
     const { host } = mountPanel(baseView({
@@ -140,9 +140,9 @@ describe('1. 多账号常显线路标题（2+ 账号始终显示线路名与数�
     const headers = [...host.querySelectorAll('.hb-usage .hb-meter--group')]
     expect(headers).toHaveLength(2)
     expect(textOf(headers[0]!.querySelector('.hb-meter-group-name'))).toBe('OpenCode Go · 3 个账号')
-    expect(textOf(headers[0]!.querySelector('.hb-chip'))).toBe('1/3 已用完')
+    expect(textOf(headers[0]!.querySelector('.hb-chip'))).toBe('1/3 额度用完')
     expect(textOf(headers[1]!.querySelector('.hb-meter-group-name'))).toBe('Ollama Cloud · 2 个账号')
-    expect(textOf(headers[1]!.querySelector('.hb-chip.hb-tone--err'))).toBe('1 个密钥失效')
+    expect(textOf(headers[1]!.querySelector('.hb-chip.hb-tone--err'))).toBe('1 个密钥无效')
   })
 })
 
@@ -200,7 +200,7 @@ describe('2. 折叠行「另 N 个账号」健康摘要', () => {
     }))
     const foldedStale = [...host.querySelectorAll('button.hb-meter-compact')].find(b => textOf(b).includes('另 2 个账号'))!
     expect(textOf(foldedStale)).not.toContain('都可用')
-    expect(textOf(foldedStale)).toContain('1 个待刷新')
+    expect(textOf(foldedStale)).toContain('1 个待更新')
   })
 })
 
@@ -350,7 +350,7 @@ describe('4. 撤销记住本机去重复 +「管理连接」说明归位 + 核�
     const manage = host.querySelector('.hb-manage')!
     const rememberBox = manage.querySelector('[data-hb-remember]')!
     const disableBtn = buttonNamed(manage, '停用桥接')
-    const disableHint = [...manage.querySelectorAll('.hb-hint')].find(el => textOf(el).includes('停用后，T3 无法再连接或配对本会话'))!
+    const disableHint = [...manage.querySelectorAll('.hb-hint')].find(el => textOf(el).includes('停用后，外部工具无法再连接或配对本会话'))!
     expect(disableHint).toBeTruthy()
     // 停用说明在记住框之后，与停用按钮同组相邻
     expect(rememberBox.compareDocumentPosition(disableHint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -405,7 +405,7 @@ describe('5. TraceView / trace-model 细节打磨（402/403 词表、代码前�
     cleanups.push(() => act(() => root.unmount()))
 
     act(() => root.render(
-      <TraceView compact trace={{
+      <TraceView trace={{
         id: 'job-code-prefix',
         state: 'failed',
         error: 'HTTP_502',
@@ -421,7 +421,7 @@ describe('5. TraceView / trace-model 细节打磨（402/403 词表、代码前�
 
     // 未归类原始错误：既不显示 <code>，也不多余显示「代码」
     act(() => root.render(
-      <TraceView compact trace={{
+      <TraceView trace={{
         id: 'job-raw-err',
         state: 'failed',
         error: 'internal raw exception message',
@@ -462,13 +462,13 @@ describe('5. TraceView / trace-model 细节打磨（402/403 词表、代码前�
       expiresAt: T0 - 1_000,
     }))
     const banner = host.querySelector('.hb-connection-section .hb-banner.hb-tone--err')!
-    expect(textOf(banner)).toContain('等 T3 断开')
+    expect(textOf(banner)).toContain('等工具断开')
     expect(textOf(banner)).not.toContain('请等待主控断开')
   })
 })
 
 describe('6. Smart Flash 0.6.13 面板联动（officialBalanceServesT3 / refresh / endpointIds）', () => {
-  it('officialBalanceServesT3=false 时隐藏官方余额扣费提示条，点击刷新发 { kind: "read", refresh: true }，routeLine 优先显示友好账号名', async () => {
+  it('没有官方余额扣费提示条，点击刷新发 { kind: "read", refresh: true }，routeLine 优先显示友好账号名', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(T0)
     localStorage.setItem(INTRO_KEY, '1')
     const sent: unknown[] = []

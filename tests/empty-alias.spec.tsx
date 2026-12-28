@@ -6,7 +6,7 @@
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import {
   LINK_NAME, T0, buttonNamed, hasButton, liveView, mountRealDock, openManage, press, textOf,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 type View = ReturnType<typeof liveView>
 type Remember = NonNullable<View['remember']>

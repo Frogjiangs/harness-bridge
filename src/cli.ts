@@ -3,6 +3,7 @@ import {tmpdir} from 'node:os'
 import {isAbsolute,join} from 'node:path'
 import {parseArgs} from 'node:util'
 import {createBroker} from './broker.ts'
+import {resolveCliLocale} from './cli-i18n.ts'
 import {serveMcp} from './mcp.ts'
 import {TERMINAL,type Handle} from './protocol.ts'
 
@@ -73,7 +74,7 @@ async function main(){
  const broker=createBroker({root:values.root,state:values.state,target:values.target==='desktop'?'desktop':'acp',parallel:Number(values.parallel??4)})
  const finish=()=>{void broker.close().finally(()=>process.exit(0))}
  process.once('SIGTERM',finish);process.once('SIGINT',finish)
- try{await serveMcp(broker.handle,broker.close)}
+ try{await serveMcp(broker.handle,broker.close,false,{locale:resolveCliLocale()})}
  finally{await broker.close()}
 }
 main().catch(e=>{

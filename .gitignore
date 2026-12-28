@@ -7,7 +7,6 @@ evidence/
 release/
 portable/
 tmp/
-.r6-host-*/
 *.tgz
 *.zip
 *.log

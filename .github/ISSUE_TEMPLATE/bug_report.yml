@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a reproducible problem with Harness Bridge in a real T3 + DSH Desktop workflow.
+description: Report a reproducible problem with Harness Bridge in a desktop or multi-client workflow.
 title: "[Bug]: "
 labels:
   - bug
@@ -9,9 +9,9 @@ body:
       value: |
         Thanks for helping improve Harness Bridge. Please keep reports factual, reproducible, and **fully redacted**.
 
-        > **Do not report security vulnerabilities here.** Follow [SECURITY.md](https://github.com/OWNER/REPO/blob/main/SECURITY.md) and use a private GitHub Security Advisory instead.
+        > **Do not report security vulnerabilities here.** Follow [SECURITY.md](https://github.com/Frogjiangs/harness-bridge/blob/main/SECURITY.md) and use a private GitHub Security Advisory instead.
 
-        > **Never paste** API keys, tokens, subscription credentials, pairing codes, connection names, `.npmrc` contents, `DSH_HOME` files, raw logs, or private conversation text. For diagnostics, use only the redacted output of `doctor.mjs --export` described below.
+        > **Never paste** API keys, tokens, subscription credentials, pairing codes, connection names, `.npmrc` contents, `DSH_HOME` files, raw logs, or private conversation text. For diagnostics, use only the redacted output of `doctor.mjs --report` described below.
 
   - type: checkboxes
     id: preflight
@@ -23,7 +23,7 @@ body:
           required: true
         - label: I am using a supported release version (not a simulation build such as `0.1.0-sim.2` or a test-fixture package).
           required: true
-        - label: This is not a security vulnerability; security reports go through SECURITY.md privately.
+        - label: I have checked SECURITY.md and this report is safe to share publicly.
           required: true
 
   - type: input
@@ -49,7 +49,7 @@ body:
     attributes:
       label: Smart Flash version
       description: The Smart Flash plugin version installed alongside DSH Desktop (skip only if Smart Flash is not installed).
-      placeholder: "v0.6.13"
+      placeholder: "v0.6.14"
     validations:
       required: false
 
@@ -57,8 +57,8 @@ body:
     id: bridge-version
     attributes:
       label: Harness Bridge version
-      description: The Harness Bridge / connector release version (for example, `v0.4.102`).
-      placeholder: "v0.4.102"
+      description: The Harness Bridge / connector release version (for example, `v0.6.4`).
+      placeholder: "v0.6.4"
     validations:
       required: true
 
@@ -71,14 +71,26 @@ body:
     validations:
       required: false
 
+  - type: input
+    id: client
+    attributes:
+      label: Client and version
+      description: Include the client name, version and connection mode. Omit profile names, folder paths and pairing information.
+      placeholder: "Cursor (version), added in the DSH panel"
+    validations:
+      required: false
+
   - type: dropdown
     id: component
     attributes:
       label: Affected area
       description: Where did the problem happen?
       options:
-        - MCP connector or T3 calls
+        - MCP connector or tool calls
         - DSH panel UI
+        - DSH 0.4 safeguards (desktop input, persistent terminals, timeline writes, plugin references or remote SSH)
+        - Client settings (Write config, configuration templates or profiles)
+        - Local peering, experimental (discovery, permissions, dispatch, stop or revocation)
         - Pairing and authorization
         - Task dispatch or parallel work sessions
         - Pending-Review resend gate
@@ -106,11 +118,11 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: List the exact steps in order, starting from a fresh DSH Desktop session. Say whether the task was sent from T3 or the DSH panel.
+      description: List the exact steps in order, starting with the client and connection mode. For peer links, identify the sending and receiving roles.
       placeholder: |
-        1. Pair the connector from T3 (read-only) and confirm the 6-digit code in the DSH panel.
-        2. Enable "Allow T3 to send and cancel tasks".
-        3. Send a task from T3 with a new requestId.
+        1. In DSH, add Cursor under "Add another tool" with "Can send" and write its settings.
+        2. Restart Cursor and have it call bridge_health.
+        3. Send a task from Cursor with a new requestId.
         4. Observe ...
     validations:
       required: true
@@ -127,7 +139,7 @@ body:
     id: actual
     attributes:
       label: Actual behavior
-      description: What actually happened? Include the exact visible error text or panel state if shown.
+      description: Include the public error code or a redacted description of the visible panel state.
     validations:
       required: true
 
@@ -136,12 +148,11 @@ body:
     attributes:
       label: Redacted diagnostics (optional)
       description: |
-        If available, run the read-only doctor script with DSH's Node runtime and attach or paste only the redacted export:
-        - Windows: `& $DshNode "$ConnectorDir\doctor.mjs" --remembered --export "doctor-report.json"`
-        - macOS / Linux: `"$DSH_NODE" "$CONNECTOR_DIR/doctor.mjs" --remembered --export "doctor-report.json"`
-        `--export` writes whitelisted fields only (no task text, answers, reasoning, pairing codes, connection names, session IDs, or absolute paths).
-        Review the file once before sharing, and **never** paste raw logs, API keys, tokens, pairing codes, `DSH_HOME` contents, or private conversation content.
-        Do not use `desktop-session.mjs --send-once` for troubleshooting: it sends a real task and consumes quota.
+        Run the read-only doctor script with DSH's Node runtime and paste the redacted report. It contains versions, connection state and client settings status, but no usernames, keys, session IDs or chat text.
+        The connector folder is usually `~/.dsh/connector/current`. If `node` is not Node 24 on your computer, use the full path to DSH's own copy.
+        - Windows, macOS and Linux: `node "<CONNECTOR_DIR>/doctor.mjs" --report --out doctor-report.md --lang en`
+        To diagnose a T3 connection, add `--remembered` to the command above. For a specific job, also add `--status "<JOB_ID>"`. For JSON, add `--json` and change the output name to `doctor-report.json`. Never paste a connection name or pairing code.
+        Review each file once before sharing, and **never** paste raw logs, API keys, tokens, pairing codes, `DSH_HOME` contents, or private conversation content.
       render: shell
     validations:
       required: false

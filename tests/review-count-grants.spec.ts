@@ -6,7 +6,7 @@ import type { BridgeView } from '../src/client/remote.ts'
 import { createDesktopHost, type DesktopPort } from '../src/desktop.ts'
 import { deviceRecordPath, enrollDevice } from '../src/remembered-device.ts'
 import { JobStore } from '../src/store.ts'
-import { closeAll, journal } from './r6/tasks/kit.ts'
+import { closeAll, journal } from './suites/tasks/kit.ts'
 
 vi.mock('../src/local-link.ts', async original => ({
   ...await original<typeof import('../src/local-link.ts')>(),

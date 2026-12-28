@@ -3,7 +3,7 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { BridgeView } from '../src/client/BridgePanel.tsx'
 import {
   T0, buttonNamed, enabledLiveView, hasButton, kvValue, mountRealDock, openManage, press, textOf,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 afterEach(() => { vi.useRealTimers() })
 

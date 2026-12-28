@@ -17,7 +17,7 @@ it('已收到输出并完成的任务展开后保留等待原因，不再把未�
     const host = document.createElement('div')
     const root = createRoot(host)
     try {
-      act(() => root.render(<TraceView compact trace={{ id: 'resumed-073', state: 'completed', steps }} />))
+      act(() => root.render(<TraceView trace={{ id: 'resumed-073', state: 'completed', steps }} />))
       const toggle = host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')
       expect(toggle).not.toBeNull()
       act(() => { toggle!.click() })

@@ -1,10 +1,11 @@
 import {assertCommand} from './commands.ts'
+import {belongs as belongsToBinding,canAccess} from './grant-scope.ts'
 import {diagnosticNextForCode,isShareableRequestId} from './diagnostics.ts'
 import {DESKTOP_TEXT_MAX,TERMINAL,isValidRouteName,safeEndpoint} from './protocol.ts'
 import {SPECIFIC_ERRORS,type Runner} from './runner.ts'
 import {fullResultHintOf,truncatedReasonsOf} from './safe-event.ts'
 import {journalBusy} from './store.ts'
-import type {BatchItem,BatchReply,JobTrace,Pick,TraceStep,WaitAnyReply,WaitAnyRunning,WaitInfo,WaitReason} from './protocol.ts'
+import type {BatchItem,BatchReply,JobTrace,Pick,TraceStep,WaitAnyReply,WaitAnyRunning,WaitInfo,WaitReason,WaitingForUserKind} from './protocol.ts'
 
 /** Called as route(pick) when no session is named, as before; route(pick, sessionId) otherwise.
  * A named-session reply must carry that same sessionId. */
@@ -25,6 +26,8 @@ export type WorkerAccess={
 
 export type JobsOptions={
   canWrite:boolean; desktop:boolean; sessionId?:string; route:RouteFn;live?:boolean
+  /** Exact scope of the authenticated binding. Never taken from a command. */
+  grantScope?:string
   /** Local authority of the submitting grant at dispatch, never a wire field. */
   mayDispatch?:()=>boolean
   /** Aborts when the caller's connection ends so parked waits release immediately. */
@@ -46,10 +49,27 @@ export const BATCH_RESULT_BYTES=512*1024
 export async function jobs(runner:Runner,value:unknown,opts:JobsOptions) {
   assertCommand(value)
   const c=value
+  if(!canAccess(runner.scope,opts.grantScope)){
+    if(c.kind==='list'&&c.beforeId===undefined&&c.afterId===undefined)return []
+    if((c.kind==='status'||c.kind==='cancel')&&c.ids)return batch(c.ids,()=>{throw Error('UNKNOWN_JOB')})
+    if(c.kind==='wait'&&c.ids)return {done:[],running:[],errors:c.ids.map(id=>({id,error:'UNKNOWN_JOB'}))}
+    throw Error('UNKNOWN_JOB')
+  }
   if(!opts.canWrite && (c.kind==='submit'||c.kind==='cancel'||c.kind==='route'&&c.pick!==undefined))throw Error('READ_ONLY')
+  const scoped=opts.grantScope!==undefined
   switch(c.kind){
     case 'submit':
       if(opts.desktop&&c.text.length>DESKTOP_TEXT_MAX)throw Error('TEXT_TOO_LONG')
+      if(scoped){
+        let target=opts.sessionId
+        if(c.sessionId!==undefined&&c.sessionId!==target){
+          if(c.sessionId!=='new'&&!ownsTarget(runner,c.sessionId,opts))throw Error('BOUND_SESSION_ONLY')
+          if(opts.workers)target=opts.workers.target(c.sessionId)
+          else if(opts.desktop||opts.sessionId!==undefined)throw Error('BOUND_SESSION_ONLY')
+          else target=c.sessionId==='new'?undefined:c.sessionId
+        }
+        return enrichJob(runner.submit(c.requestId,c.text,target,opts.mayDispatch,opts.from,c.cwd),true)
+      }
       if(opts.desktop&&c.sessionId!==undefined){
         // A 0.2.18 host has no workers: any sessionId stays BOUND_SESSION_ONLY, as before.
         if(!opts.workers)throw Error('BOUND_SESSION_ONLY')
@@ -60,7 +80,7 @@ export async function jobs(runner:Runner,value:unknown,opts:JobsOptions) {
     case 'route':{
       if(c.sessionId===undefined)return opts.route(c.pick)
       // A desktop pairing serves only the session its owner bound in the panel.
-      if(opts.desktop)throw Error('BOUND_SESSION_ONLY')
+      if(opts.desktop||scoped&&!ownsTarget(runner,c.sessionId,opts))throw Error('BOUND_SESSION_ONLY')
       const view=await opts.route(c.pick,c.sessionId)
       // Never present another session's route as the one that was asked for.
       if(!view||typeof view!=='object'||(view as {sessionId?:unknown}).sessionId!==c.sessionId)throw Error('SESSION_MISMATCH')
@@ -74,13 +94,13 @@ export async function jobs(runner:Runner,value:unknown,opts:JobsOptions) {
       return cancel(runner,c.id,opts)
     case 'list':{
       if(c.open){
-        if(c.afterId!==undefined)visible(runner,c.afterId,opts)
+        if(c.afterId!==undefined)visibleMeta(runner,c.afterId,opts)
         return runner.listOpen({afterId:c.afterId,limit:c.limit??20,visible:j=>belongs(runner,j,opts)})
           .map(job=>metadata(job,opts))
       }
       // A hidden ID must not become discoverable by testing possible values.
       if(!opts.canWrite&&c.requestId!==undefined&&!isShareableRequestId(c.requestId))return []
-      if(c.beforeId!==undefined)visible(runner,c.beforeId,opts)
+      if(c.beforeId!==undefined)visibleMeta(runner,c.beforeId,opts)
       const rows=c.requestId===undefined
         ?runner.list(c.limit,{beforeId:c.beforeId,visible:j=>belongs(runner,j,opts)})
         :runner.listByRequest(c.requestId).filter(job=>belongs(runner,job,opts))
@@ -89,17 +109,21 @@ export async function jobs(runner:Runner,value:unknown,opts:JobsOptions) {
     case 'status':{
       if(c.ids!==undefined)return batch(c.ids,id=>status(runner,id,opts))
       const s=status(runner,c.id,opts)
-      return c.trace===true?{...s,trace:readTrace(runner,c.id,s.state)}:s
+      if(!c.trace)return s
+      const trace=readTrace(runner,c.id,s.state)
+      if(scoped&&!opts.canWrite)delete trace.endpoint
+      return {...s,trace}
     }
     case 'events':
-      if(opts.desktop)visible(runner,c.id,opts)
-      return runner.events(c.id,c.after,c.limit)
+      if(opts.desktop||scoped)visibleMeta(runner,c.id,opts)
+      return visibleEvents(runner.events(c.id,c.after,c.limit),opts)
     case 'wait':{
       if(c.ids!==undefined)return waitAny(runner,c.ids,c.timeoutMs,opts)
-      if(opts.desktop)visible(runner,c.id,opts)
+      if(opts.desktop||scoped)visible(runner,c.id,opts)
       const reply=await runner.wait(c.id,c.after,c.timeoutMs,c.until,opts.signal)
       if(!belongs(runner,reply.job,opts))throw Error('UNKNOWN_JOB')
-      return opts.canWrite?{...reply,job:enrichJob(reply.job,true)}:{...reply,job:metadata(reply.job,opts)}
+      return opts.canWrite?{...reply,job:enrichJob(reply.job,true)}
+        :{...reply,...(scoped?{events:visibleEvents(reply.events,opts)}:{}),job:metadata(reply.job,opts)}
     }
     case 'health':return opts.live&&opts.desktop
       ?{simulation:false,ready:true,target:'desktop',write:opts.canWrite,mode:'subscription'}
@@ -108,21 +132,36 @@ export async function jobs(runner:Runner,value:unknown,opts:JobsOptions) {
   }
 }
 
+function visibleEvents(events:ReturnType<Runner['events']>,opts:JobsOptions){
+  if(opts.canWrite||opts.grantScope===undefined)return events
+  return events.map(event=>{
+    if(event.type!=='status.route'||!isFields(event.data))return event
+    const {endpoint:_,...data}=event.data
+    return {...event,data}
+  })
+}
+
+function ownsTarget(runner:Runner,id:string,opts:JobsOptions){
+  return id===opts.sessionId||opts.workers?.owns(id)===true||
+    (opts.sessionId===undefined&&!opts.workers&&runner.ownsSession(id))
+}
+
 function belongs(runner:Runner,job:{id:string;sessionId?:string},opts:JobsOptions){
-  if(!opts.desktop||opts.sessionId===undefined)return true
-  const target=job.sessionId??runner.pendingSession(job.id)
-  if(target!==undefined)return target===opts.sessionId||opts.workers?.owns(target)===true
-  // An unassigned worker can still have a receipt after cancellation or restart.
-  // Without an explicit main-session binding it must not reach a manual pairing.
-  if(!opts.workers&&runner.separatesWorkers)return false
-  // On a single-session runner the matching scope itself attests to ownership.
-  return runner.scope===(opts.live?'live:':'desktop:')+opts.sessionId
+  const target=job.sessionId??(opts.sessionId!==undefined?runner.pendingSession(job.id):undefined)
+  return belongsToBinding(runner.scope,target,opts,runner.separatesWorkers)
 }
 
 /** The job as this connection may see it. Absent, outside the runner's scope or recorded on
  * another session than a desktop pairing's bound one: the same UNKNOWN_JOB. */
 function visible(runner:Runner,id:string,opts:JobsOptions){
   const job=runner.status(id)
+  if(!belongs(runner,job,opts))throw Error('UNKNOWN_JOB')
+  return job
+}
+
+/** Visibility check without pulling large result bodies from the journal. */
+function visibleMeta(runner:Runner,id:string,opts:JobsOptions){
+  const job=typeof (runner as Partial<Runner>).summary==='function'?runner.summary(id):runner.status(id)
   if(!belongs(runner,job,opts))throw Error('UNKNOWN_JOB')
   return job
 }
@@ -139,7 +178,7 @@ const FAILED_EXTRA_GUIDANCE:ReadonlySet<string>=new Set([
 ])
 const CANCELLED_PRE_SEND_GUIDANCE:ReadonlySet<string>=new Set([
   'SESSION_BUSY','FOLDERS_OFF','FOLDER_NOT_FOUND','FOLDER_NOT_ALLOWED',
-  'PARALLEL_OFF','WORKER_UNAVAILABLE','BRIDGE_CLOSING',
+  'PARALLEL_OFF','WORKER_UNAVAILABLE','REMOTE_EXEC_HOST_UNSUPPORTED','BRIDGE_CLOSING',
 ])
 const CANCELLED_OWNER_JOINED_NEXT='用户已接手该工作会话，本任务未发出。请用 sessionId:"new" 另开工作会话，把需要的上文写进 text，换新请求号再交。'
 
@@ -256,10 +295,19 @@ function safeWaiting(raw:unknown):WaitInfo|undefined{
   if(typeof until==='number'&&Number.isSafeInteger(until)&&until>=since)out.until=until
   return out
 }
+const WAITING_FOR_USER_KINDS:ReadonlySet<string>=new Set(['approval','question','other'])
+function safeWaitingForUser(raw:unknown):WaitingForUserKind|undefined{
+  return typeof raw==='string'&&WAITING_FOR_USER_KINDS.has(raw)?raw as WaitingForUserKind:undefined
+}
 function runningEntry(id:string,job:BatchJob):WaitAnyRunning{
   const entry:WaitAnyRunning={id,state:job.state}
   const waiting=safeWaiting((job as {waiting?:unknown}).waiting)
   if(waiting)entry.waiting=waiting
+  const waitingForUser=safeWaitingForUser((job as {waitingForUser?:unknown}).waitingForUser)
+  if(waitingForUser){
+    entry.waitingForUser=waitingForUser
+    if((job as {waitingNoClient?:unknown}).waitingNoClient===true)entry.waitingNoClient=true
+  }
   const position=(job as {position?:unknown}).position
   if(typeof position==='number'&&Number.isSafeInteger(position)&&position>=1)entry.position=position
   const ahead=(job as {ahead?:unknown}).ahead
@@ -293,8 +341,8 @@ async function waitAny(runner:Runner,ids:readonly string[],timeoutMs=15_000,opts
   const first=read()
   // Unknown/foreign ids are reported immediately so neither until:"any" nor until:"all" wastes a wait round.
   if(first.done.length||first.errors?.length||!first.running.length||timeoutMs<=0||opts.signal?.aborted)return first
-  await runner.waitAny(first.running.map(({id})=>id),timeoutMs,opts.signal)
-  return read()
+  const wake=await runner.waitAny(first.running.map(({id})=>id),timeoutMs,opts.signal)
+  return wake?.interactionChanged?{...read(),interactionChanged:true}:read()
 }
 
 const TOKEN=/^[\w.:-]{1,100}$/

@@ -19,9 +19,14 @@
  *   logical request, naming that request's session, and on the subscription
  *   endpoint the service reports that session as holding right now (`owns`).
  *   A native request to the very same endpoint made anywhere else, a request
- *   without a session, another session's lease, the official pay-as-you-go
- *   route, simulated and other third-party routes are all failed before
- *   sending.
+ *   without a session, another session's lease, a lease not billed to a
+ *   subscription, DeepSeek's own providers, simulated and other third-party
+ *   routes are all failed before sending.
+ * - Subscription quota only: Smart Flash must say, right then, that official
+ *   balance never serves T3 (`officialBalanceServesT3: false`, 0.6.13+).
+ *   It is read afresh before a task is queued, before each step, before each
+ *   logical request and once more before the physical one leaves. Missing,
+ *   `true` or unreadable sends nothing (`smart-flash-outdated`).
  * - Service lifetime: each task is bound to the Smart Flash provision that
  *   admitted it. Once that provision is withdrawn or restarted, the task's
  *   later steps and requests fail before sending (`subscription-unavailable`,
@@ -41,8 +46,8 @@ import {
   DESKTOP_CODES, createDesktopAgent, type DesktopAgent, type DesktopHost, type DesktopSelection,
 } from './desktop-agent.ts'
 import {
-  KNOWN_PAYG_ROUTES, LIVE_MODEL, LIVE_PROVIDER, OFFICIAL_BALANCE_ROUTE, OFFICIAL_PROVIDERS,
-  isLiveRoute, isOfficialInsufficientMeter, officialBalanceSignal, publicFailureCodeOf,
+  LIVE_MODEL, LIVE_PROVIDER, OFFICIAL_PROVIDERS,
+  isLiveRoute, normalizeMeterReason, publicFailureCodeOf, routeAccountReason,
   type LivePublicFailureCode, type SmartFlashSubscriptions,
 } from './live-service.ts'
 
@@ -67,38 +72,24 @@ export const LIVE_CODES = {
   EXHAUSTED: 'subscription-exhausted',
   /** 0.2.21: every subscription route reports missing provider/credential (not configured, distinct from exhausted). */
   NOT_CONFIGURED: 'subscription-not-configured',
+  WORK_ROUTES_RESTRICTED: 'work-routes-restricted',
+  /** Smart Flash does not confirm that T3 tasks run on subscription quota alone (before 0.6.13 it cannot). */
+  OUTDATED: 'smart-flash-outdated',
 } as const
 
-/** Subscription routes a reading must cover before the bridge calls them all exhausted. */
-const QUOTA_ROUTES = ['go', 'ollama'] as const
 /** A short-of-quota reading is near the edge: Smart Flash trusts it this long (FRESH.edgeMs). */
 const QUOTA_FRESH_MS = 30_000
 const QUOTA_SKEW_MS = 5_000
 
-/**
- * Whether a view of the session reads, freshly, every subscription route as
- * short of quota. Stale, unknown, reset or partial readings never count: Smart
- * Flash re-checks those itself when it dispatches.
- */
-function subscriptionRoutesOf(view: Record<string, unknown>, map: Record<string, unknown>): readonly string[] | undefined {
-  // 0.2.21 Smart Flash explicitly reports enabled subscription routes (excluding payg/unknown).
-  if (Array.isArray(view.subscriptionRoutes)) {
-    return [...new Set(view.subscriptionRoutes.filter(isLiveRoute))]
-  }
-  // Legacy full view with channels: include only enabled subscription channels.
-  if (Array.isArray(view.channels)) {
-    const subs: string[] = []
-    for (const item of view.channels) {
-      if (item === null || typeof item !== 'object') continue
-      const ch = item as { id?: unknown; billing?: unknown; enabled?: unknown }
-      if (ch.billing === 'subscription' && ch.enabled === true && isLiveRoute(ch.id)) subs.push(ch.id)
-    }
-    if (subs.length > 0) return [...new Set(subs)]
-  }
-  // Older Smart Flash projection without subscriptionRoutes: ignore built-in pay-as-you-go routes.
-  const extra = Object.keys(map).filter(key =>
-    isLiveRoute(key) && !(QUOTA_ROUTES as readonly string[]).includes(key) && !KNOWN_PAYG_ROUTES.has(key))
-  return [...QUOTA_ROUTES, ...extra]
+/** The one answer that lets a T3 task be sent: official balance never serves it. */
+function subscriptionQuotaOnly(view: unknown): boolean {
+  return view !== null && typeof view === 'object' && Object.hasOwn(view, 'officialBalanceServesT3')
+    && (view as { officialBalanceServesT3?: unknown }).officialBalanceServesT3 === false
+}
+
+/** The enabled subscription routes Smart Flash names (pay-as-you-go excluded). */
+function subscriptionRoutesOf(view: Record<string, unknown>): readonly string[] {
+  return Array.isArray(view.subscriptionRoutes) ? [...new Set(view.subscriptionRoutes.filter(isLiveRoute))] : []
 }
 
 function notConfiguredView(view: unknown): boolean {
@@ -109,9 +100,10 @@ function notConfiguredView(view: unknown): boolean {
   const meters = obj.meters
   if (meters === null || typeof meters !== 'object') return false
   const map = meters as Record<string, unknown>
-  const routes = subscriptionRoutesOf(obj, map)
-  if (!routes || routes.length === 0) return false
+  const routes = subscriptionRoutesOf(obj)
+  if (routes.length === 0) return false
   return routes.every(route => {
+    if (routeAccountReason(obj.accounts, route) !== undefined) return false
     const meter: unknown = map[route]
     if (meter === null || typeof meter !== 'object') return false
     const { eligible, reason, windows, includedUsd, quotaUnknown } = meter as {
@@ -144,7 +136,10 @@ const NON_QUOTA_REASONS: ReadonlySet<string> = new Set([
 function isNonQuotaReason(reason: unknown): boolean {
   if (typeof reason !== 'string') return false
   const code = reason.trim().toUpperCase().replaceAll('-', '_')
-  return NON_QUOTA_REASONS.has(code)
+  if (NON_QUOTA_REASONS.has(code)) return true
+  // Legacy account errors may only have a translated label. Keep unrelated legacy readings unchanged.
+  const legacy = normalizeMeterReason(reason)
+  return legacy === 'HTTP_401' || legacy === 'MODEL_NOT_FOUND' || legacy === 'METER_UNAVAILABLE'
 }
 
 function windowFull(window: unknown): boolean {
@@ -167,14 +162,19 @@ function rateLimitedOnlyMeter(meter: { reason?: unknown; windows?: unknown; incl
   return windows.some(w => w !== null && typeof w === 'object' && (w as { status?: unknown }).status === 'rate-limited')
 }
 
+/**
+ * Whether a view of the session reads, freshly, every subscription route as
+ * short of quota. Stale, unknown, reset or partial readings never count: Smart
+ * Flash re-checks those itself when it dispatches.
+ */
 function exhaustedView(view: unknown, now: number): boolean {
   if (view === null || typeof view !== 'object' || typeof (view as { then?: unknown }).then === 'function') return false
   const obj = view as Record<string, unknown>
   const meters = obj.meters
   if (meters === null || typeof meters !== 'object') return false
   const map = meters as Record<string, unknown>
-  const routes = subscriptionRoutesOf(obj, map)
-  if (!routes || routes.length === 0) return false
+  const routes = subscriptionRoutesOf(obj)
+  if (routes.length === 0) return false
   return routes.every(route => {
     const meter: unknown = map[route]
     if (meter === null || typeof meter !== 'object') return false
@@ -184,75 +184,28 @@ function exhaustedView(view: unknown, now: number): boolean {
     }
     // A line without a quota API, a failed read, an old/invalidated reading, an unconfigured/auth/permission/region/model
     // error, a 5xx/network fault, or a transient rate limit with remaining quota never proves the quota ran out.
-    if (m.quotaUnknown === true || m.readFailed === true || m.stale === true
-      || isNonQuotaReason(m.reason) || rateLimitedOnlyMeter(m)) return false
+    if (m.quotaUnknown === true || m.readFailed === true || m.stale === true) return false
+    const code = routeAccountReason(obj.accounts, route)
+    if (code === undefined) {
+      if (isNonQuotaReason(m.reason) || rateLimitedOnlyMeter(m)) return false
+    } else if (code !== 'QUOTA_EXHAUSTED') return false
     if (m.eligible !== false || typeof m.checkedAt !== 'number' || !Number.isFinite(m.checkedAt)) return false
     if (m.checkedAt > now + QUOTA_SKEW_MS || now - m.checkedAt > QUOTA_FRESH_MS) return false
     const reset = Array.isArray(m.windows) && m.windows.some(window => {
-      const at = Date.parse(String((window as { resetsAt?: unknown } | null)?.resetsAt))
-      return !Number.isFinite(at) || at <= now
+      const value = (window as { resetsAt?: unknown } | null)?.resetsAt
+      if (typeof value !== 'string' || !value.trim()) return false
+      const at = Date.parse(value)
+      return Number.isFinite(at) && at <= now
     })
     return !reset
   })
-}
-
-function officialBalanceCanServe(
-  service: SmartFlashSubscriptions,
-  view: unknown,
-  sessionId: string,
-  now: number,
-): boolean {
-  if (view === null || typeof view !== 'object' || typeof (view as { then?: unknown }).then === 'function') return false
-  const obj = view as Record<string, unknown>
-  // Smart Flash 0.6.13+ (INV-04.3): official balance is owner-only and never serves T3.
-  if (obj.officialBalanceServesT3 === false) return false
-  // Only when this session's route pick permits DeepSeek official balance ('auto' or 'deepseek-api').
-  const pick = obj.pick
-  if (pick !== undefined && pick !== 'auto' && pick !== OFFICIAL_BALANCE_ROUTE) return false
-  // Explicit Smart Flash 0.2.25+ signal required; older Smart Flash or switch OFF/402 fails closed to false.
-  const signal = officialBalanceSignal(obj)
-  let enabled: boolean
-  if (signal !== undefined) {
-    enabled = signal
-  } else if (typeof service.isOfficialBalanceEnabled === 'function') {
-    try {
-      enabled = service.isOfficialBalanceEnabled(sessionId) === true
-    } catch {
-      enabled = false
-    }
-  } else {
-    enabled = false
-  }
-  if (!enabled) return false
-  const meters = obj.meters
-  if (meters !== null && typeof meters === 'object') {
-    const meter = (meters as Record<string, unknown>)[OFFICIAL_BALANCE_ROUTE]
-    if (meter !== null && typeof meter === 'object') {
-      if (isOfficialInsufficientMeter(meter)) return false
-      const { eligible, reason, readFailed, stale, quotaUnknown, checkedAt } = meter as {
-        eligible?: unknown; reason?: unknown; readFailed?: unknown; stale?: unknown
-        quotaUnknown?: unknown; checkedAt?: unknown
-      }
-      if (eligible === false && readFailed !== true && stale !== true && quotaUnknown !== true) {
-        if (reason === 'NOT_CONFIGURED' || reason === 'PROVIDER_NOT_CONFIGURED' || reason === 'PROVIDER_REMOVED') {
-          return false
-        }
-        if (typeof checkedAt === 'number' && Number.isFinite(checkedAt)
-          && checkedAt <= now + QUOTA_SKEW_MS && now - checkedAt <= QUOTA_FRESH_MS
-          && reason === undefined) {
-          return false
-        }
-      }
-    }
-  }
-  return true
 }
 
 /** Bridge/DSH internal failure codes that must never be replaced by an upstream failure code. */
 const PROTECTED_ERROR_CODES: ReadonlySet<string> = new Set([
   'OWNER_JOINED', 'EMPTY_ANSWER', 'SUBMIT',
   'SUBSCRIPTION_UNAVAILABLE', 'SUBSCRIPTION_RELOADED', 'SUBSCRIPTION_EXHAUSTED',
-  'BRIDGE_UNLOADED', 'SESSION_CLOSED', 'SECURITY_DISABLED',
+  'BRIDGE_UNLOADED', 'SESSION_CLOSED', 'SECURITY_DISABLED', 'SMART_FLASH_OUTDATED',
   'PERMISSION_BYPASS', 'PERMISSION_UNVERIFIED', 'EFFORT_NOT_SUPPORTED',
   'ROUTE_CHANGED', 'TURN_NOT_ENTERED', 'DISCARDED_BY_HOST',
   'DESKTOP_AGENT_ROUTE_BLOCKED', 'NOT_SIMULATION_ROUTE', 'SIMULATION_UNVERIFIED',
@@ -287,7 +240,7 @@ function liveSelection(selection: DesktopSelection | undefined): boolean | strin
   return effort === undefined || LIVE_EFFORTS.has(String(effort)) ? true : LIVE_CODES.EFFORT
 }
 
-function liveRegistered(host: DesktopHost): boolean {
+function liveRegistered(host: Pick<DesktopHost, 'llm'>): boolean {
   const info = host.llm.listProviders().find(provider => provider.id === LIVE_PROVIDER)
   return info !== undefined && typeof info.name === 'string' && !SIMULATED_NAME.test(info.name)
 }
@@ -332,7 +285,8 @@ export function permissionProblem(ctx: Context, session: Session): string | unde
  * @param ctx - host plugin context that owns the entry.
  * @param subscriptions - reads the Smart Flash subscription service as provided right now.
  */
-export function liveDesktopAgent(ctx: Context, subscriptions: () => SmartFlashSubscriptions | undefined): DesktopAgent {
+export function liveDesktopAgent(ctx: Context, subscriptions: () => SmartFlashSubscriptions | undefined,
+  workedIn?: (sessionId: string) => boolean): DesktopAgent {
   function provided(): SmartFlashSubscriptions | undefined {
     try {
       return subscriptions()
@@ -341,26 +295,34 @@ export function liveDesktopAgent(ctx: Context, subscriptions: () => SmartFlashSu
     }
   }
 
-  /** What serves the live selection right now: `undefined` when it is Smart Flash's real route. */
-  function serving(host: DesktopHost): string | undefined {
+  /** The session's view as it stands, never from a cache; `undefined` when it cannot be read. */
+  function viewOf(sessionId: string): unknown {
+    try {
+      return provided()?.view(sessionId)
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * What serves the live selection right now: `undefined` when it is Smart
+   * Flash's real route and Smart Flash keeps T3 tasks on subscription quota.
+   */
+  function serving(host: Pick<DesktopHost, 'llm'>, view: unknown): string | undefined {
     if (provided() === undefined) return LIVE_CODES.UNAVAILABLE
-    return liveRegistered(host) ? undefined : LIVE_CODES.UNVERIFIED
+    if (!liveRegistered(host)) return LIVE_CODES.UNVERIFIED
+    return subscriptionQuotaOnly(view) ? undefined : LIVE_CODES.OUTDATED
   }
 
   /** A task that could only fail on quota (or unconfigured subscriptions) is refused before it is queued. */
-  function quota(sessionId: string): string | undefined {
-    const service = provided()
-    if (service === undefined) return undefined
+  function quota(view: unknown): string | undefined {
     try {
-      const view = service.view(sessionId)
-      const now = Date.now()
       if (notConfiguredView(view)) {
-        return officialBalanceCanServe(service, view, sessionId, now) ? undefined : LIVE_CODES.NOT_CONFIGURED
+        const projection = view as { subscriptionRoutes?: unknown; workRoutesRestricted?: unknown }
+        return projection.workRoutesRestricted === true && Array.isArray(projection.subscriptionRoutes)
+          && projection.subscriptionRoutes.length === 0 ? LIVE_CODES.WORK_ROUTES_RESTRICTED : LIVE_CODES.NOT_CONFIGURED
       }
-      if (exhaustedView(view, now)) {
-        return officialBalanceCanServe(service, view, sessionId, now) ? undefined : LIVE_CODES.EXHAUSTED
-      }
-      return undefined
+      return exhaustedView(view, Date.now()) ? LIVE_CODES.EXHAUSTED : undefined
     } catch {
       return undefined
     }
@@ -373,47 +335,41 @@ export function liveDesktopAgent(ctx: Context, subscriptions: () => SmartFlashSu
       const owned = (purpose === undefined
         ? service.owns(provider, model, sessionId)
         : service.owns(provider, model, sessionId, purpose)) === true
-      if (!owned) return false
-      if (OFFICIAL_PROVIDERS.has(provider)) {
-        // DeepSeek official balance: ONLY when Smart Flash 0.2.25+ explicitly reports official switch ON
-        // (and not 402-disabled) and vouches for this active lease; older Smart Flash / switch OFF stay 0 sends.
-        return typeof service.isOfficialDispatch === 'function'
-          && service.isOfficialDispatch(provider, model, sessionId, purpose) === true
-      }
-      // Final billing gate: refuse any non-subscription lease, except a custom DeepSeek alias bound exclusively
-      // to an enabled 0.2.25+ official balance channel; third-party payg and older Smart Flash stay refused.
-      if (typeof service.isSubscriptionDispatch === 'function') {
-        if (service.isSubscriptionDispatch(provider, model, sessionId, purpose) === true) return true
-        return typeof service.isOfficialDispatch === 'function'
-          && service.isOfficialDispatch(provider, model, sessionId, purpose) === true
-      }
-      return true
+      // Final billing gate: a lease billed to a subscription, and never DeepSeek's own providers.
+      return owned && !OFFICIAL_PROVIDERS.has(provider)
+        && service.isSubscriptionDispatch?.(provider, model, sessionId, purpose) === true
     } catch {
       return false
     }
   }
 
+  /** What the latest `verify` read: {@link DesktopAgent.inspect} tells of the very reading it judged by. */
+  const judged: { view?: unknown } = {}
   const inner = createDesktopAgent(ctx, {
     admits: liveSelection,
     wrongRoute: LIVE_CODES.NOT_LIVE,
     verify(host, session) {
-      return serving(host) ?? permissionProblem(ctx, session) ?? quota(String(session.id))
+      const view = judged.view = viewOf(String(session.id))
+      return serving(host, view) ?? permissionProblem(ctx, session) ?? quota(view)
     },
     step(selection, session, host) {
       const live = liveSelection(selection)
       if (live !== true) return live === false ? DESKTOP_CODES.ROUTE_CHANGED : live
-      return serving(host) ?? permissionProblem(ctx, session)
+      return serving(host, viewOf(String(session.id))) ?? permissionProblem(ctx, session)
     },
-    request(options, _sessionId, host) {
+    request(options, sessionId, host) {
       // The logical selection itself: Smart Flash picks and leases the endpoint behind it.
       if (options.provider !== LIVE_PROVIDER || options.model !== LIVE_MODEL) return false
-      return serving(host) ?? true
+      return serving(host, viewOf(sessionId)) ?? true
     },
     dispatch(options) {
       // Only the live route's own dispatch: the session's current lease, named by that very session.
       const { provider, model } = options
       if (options.sessionId === undefined || provider === LIVE_PROVIDER) return false
-      return owns(provider, model, String(options.sessionId), options.purpose)
+      const sessionId = String(options.sessionId)
+      // The last look before the request leaves: Smart Flash may have changed since the step began.
+      if (!subscriptionQuotaOnly(viewOf(sessionId))) return LIVE_CODES.OUTDATED
+      return owns(provider, model, sessionId, options.purpose)
     },
     bind() {
       const admitted = provided()
@@ -422,13 +378,26 @@ export function liveDesktopAgent(ctx: Context, subscriptions: () => SmartFlashSu
         return provided() === undefined ? LIVE_CODES.UNAVAILABLE : LIVE_CODES.RELOADED
       }
     },
+    ...(workedIn === undefined ? {} : { workedIn }),
     blockedMessage: 'desktop agent: route outside the live subscription refused before sending',
   })
 
   return {
-    inspect: inner.inspect,
+    inspect(sessionId) {
+      delete judged.view
+      const info = inner.inspect(sessionId)
+      const served = ('view' in judged ? judged.view : viewOf(sessionId)) as { officialBalanceServesT3?: unknown } | undefined
+      return typeof served?.officialBalanceServesT3 === 'boolean'
+        ? { ...info, officialBalanceServesT3: served.officialBalanceServesT3 } : info
+    },
+    unopened(sessionId) {
+      const view = viewOf(sessionId)
+      return serving(ctx, view) ?? quota(view)
+    },
     delegated: (sessionId: string) => inner.delegated?.(sessionId) ?? false,
     working: () => inner.working?.(),
+    pendingInput: (sessionId: string) => inner.pendingInput?.(sessionId),
+    hasLiveClient: () => inner.hasLiveClient?.(),
     async run(sessionId, text, signal, emit, guard, register) {
       // 0.2.21 C6: DSH LlmError.fromFailure strips custom fields like `publicCode`.
       // Observe Smart Flash's closed public failure code for this turn without touching DSH retry semantics.

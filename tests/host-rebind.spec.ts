@@ -6,7 +6,7 @@ import { listenLocal } from '../src/local-link.ts'
 import { enrollDevice } from '../src/remembered-device.ts'
 import { JobStore } from '../src/store.ts'
 import { createDesktopFixture } from './desktop-fixture.ts'
-import { closeAll, journal } from './r6/tasks/kit.ts'
+import { closeAll, journal } from './suites/tasks/kit.ts'
 
 // Both the restored device and the normal enable action use in-memory listeners.
 vi.mock('../src/local-link.ts', async original => ({

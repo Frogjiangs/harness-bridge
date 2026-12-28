@@ -27,7 +27,15 @@
  *   physical endpoint). Such a request passes only while it is issued from
  *   inside the stream of a request this task admitted, for the same session
  *   (tracked with AsyncLocalStorage); the same request made anywhere else is
- *   judged as a request of its own.
+ *   judged as a request of its own. The same tracking keeps an auxiliary
+ *   request (a title, a compaction) under its task's checks until it ends by
+ *   itself, however long the task has been over; once the task is stopped,
+ *   none of them is sent any more. The owner's own later requests carry no
+ *   such mark.
+ * - Judged once more as it leaves. pi-ai asks `llm-pi-ai/request-headers`
+ *   synchronously, right before the request's own I/O, and a throw there sends
+ *   nothing. It is the latest moment DSH offers, and where Smart Flash makes
+ *   its own last check.
  * - Bound to what admitted it. A policy may bind each task, at submission, to
  *   what serves it then (the live subscription service). Once that is gone or
  *   replaced, the task's later steps and requests fail before sending, and a
@@ -49,13 +57,17 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
-import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-llm-pi-ai'
+import type { Agent, AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, isAgentLoopRequest, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
-import { IDLE_SETTING_NOTICES, SYSTEM_PASSIVE_SOURCES, beginTask, completedOf, endTask, isOwnerMessage, overFollow, stepOf, stopTree, taskOf, treeOf, type Joined, type TaskTree, type TreeHeader, type TreeHost, type Writer } from './task-tree.ts'
+import { createDshHostCaps } from './dsh-caps.ts'
+import { IDLE_SETTING_NOTICES, SYSTEM_PASSIVE_SOURCES, beginTask, completedOf, discardNotice, endTask, isOwnerMessage, overFollow, queuedNotice, releaseTaskInputs, rootSessionOf, stepOf, stopTree, taskOf, treeOf, type Joined, type TaskTree, type TreeHeader, type TreeHost, type Writer } from './task-tree.ts'
+import { journalBusy } from './store.ts'
+import { nameUntitled } from './workers.ts'
 
 /** The only selection the simulation entry serves. */
 export const DESKTOP_PROVIDER = 'smart-flash'
@@ -149,6 +161,8 @@ export interface DesktopInspection {
   model: string
   provider: string
   reason?: string
+  /** Smart Flash's own `officialBalanceServesT3`, from the reading `available` and `reason` were judged by. For receipts. */
+  officialBalanceServesT3?: boolean
 }
 
 export interface DesktopResult {
@@ -166,8 +180,12 @@ export interface DesktopResult {
 
 export type DesktopEmit = (type: string, data: unknown) => void
 
+export type PendingInputKind = 'approval' | 'question' | 'other'
+
 export interface DesktopAgent {
   inspect(sessionId: string): DesktopInspection
+  /** Why a task to a session DSH has not opened yet would be refused once it is open, as far as can be told now. */
+  unopened?(sessionId: string): string | undefined
   /** `guard` (0.2.20): asked before every step of this task; a code refuses that step and ends the task.
    * `register` (0.2.21): told the DSH id of the task's own user message before it is handed to DSH; if it
    * throws, nothing is handed over and the task ends as a failed submit (code SUBMIT, nothing sent). */
@@ -178,11 +196,17 @@ export interface DesktopAgent {
   delegated?(sessionId: string): boolean
   /** 0.4.86: whether any conversation in this DSH is at work, the owner's own included; undefined when that cannot be read. */
   working?(): boolean | undefined
+  /** 0.4.104: whether `sessionId` or its subagent tree has a blocking remote user prompt (approval/question/other) open in DSH. */
+  pendingInput?(sessionId: string): PendingInputKind | undefined
+  /** 0.4.108: whether an owner DSH UI window is currently connected (`undefined` when unsupported or unreadable). */
+  hasLiveClient?(): boolean | undefined
 }
 
 type Code = typeof DESKTOP_CODES[keyof typeof DESKTOP_CODES]
 /** The live host surface every check reads. */
 export type DesktopHost = { agents: Context['agents']; sessions: Context['sessions']; llm: Context['llm'] }
+/** A request as the policy and the last check before it leaves both know it. */
+export type DesktopDispatch = Pick<GenerateOptions, 'provider' | 'model' | 'sessionId'> & { purpose?: string }
 /** A step's (or the session's next-step) model selection, effort included. */
 export type DesktopSelection = NonNullable<ReturnType<Agent['model']['current']>>
 type Selection = { provider: string; model: string }
@@ -221,9 +245,17 @@ export interface DesktopPolicy {
    * Optional: a request the served selection's own adapter dispatches while it
    * serves a request `request` admitted. Consulted only for a request issued
    * from inside that admitted request's stream and naming the same session;
-   * anywhere else a request is judged by `request` alone.
+   * anywhere else a request is judged by `request` alone. `true` sends it;
+   * `false` leaves the answer of `request`; a code refuses it as that code.
+   * Asked again, the same way, as the request leaves.
    */
-  dispatch?(options: GenerateOptions, sessionId: string, host: DesktopHost): boolean
+  dispatch?(options: DesktopDispatch, sessionId: string, host: DesktopHost): boolean | string
+  /**
+   * Optional: whether a task was ever sent to this session. The titles and
+   * timeline reports DSH makes there by itself carry the text of the task, whoever
+   * spoke last, so they too may only use what `request` or `dispatch` serves.
+   */
+  workedIn?(sessionId: string): boolean
   /**
    * Optional: bind one task, at submission, to what serves it right then. The
    * returned check runs before every later step and model request of that
@@ -237,7 +269,12 @@ export interface DesktopPolicy {
 
 interface Task {
   readonly sessionId: string
+  readonly pauses: Set<string>
+  readonly interactionChanged: () => void
   readonly agent: Agent
+  readonly tree: TaskTree
+  readonly stream: (frame: AssistantStreamFrame) => void
+  readonly member: (owner: Agent, id: string, start: boolean) => void
   readonly messageId: string
   turn: number | undefined
   steps: number
@@ -258,6 +295,10 @@ interface Task {
   settled: boolean
   /** Cancel and settle at once: the entry's context is going away. */
   abandon: () => void
+  /** One model request of the task, sent or failed before sending; also after the task is over. */
+  guard: (options: GenerateOptions, next: () => AsyncIterable<StreamChunk>) => AsyncIterable<StreamChunk>
+  /** Whether a dispatch let through may still leave. */
+  leaves: (request: DesktopDispatch, admission: Admission) => boolean
   /** 0.2.22: its own turn has ended while work it started goes on in the background; it waits for that work. */
   background: Background | undefined
   /** 0.2.22: when the work of one of its subagents was last told as progress. */
@@ -298,6 +339,8 @@ interface Admission {
   readonly loop: boolean
   /** Whether one of its dispatches was let through: from then on, the step has sent something. */
   dispatched: boolean
+  /** `task.sent` before its latest dispatch was let through, for one stopped as it leaves. */
+  sentBefore: boolean
 }
 
 /**
@@ -325,6 +368,14 @@ export const childWatchers = new WeakMap<AbortSignal, Joined>()
 
 /** The admitted request whose stream is running in the current async context. */
 const admissions = new AsyncLocalStorage<Admission>()
+
+/** What an admission's latest dispatch counted as sent did not leave after all. */
+function unsent(admission: Admission): void {
+  if (admission.loop) admission.task.sent = admission.sentBefore
+}
+
+/** What DSH sends about a session by itself, and may send long after the turn it is about. */
+const REPORTS: ReadonlySet<string> = new Set(['session-title', 'timeline-report'])
 
 const NONE: Selection = { provider: '', model: '' }
 const UNBOUND = (): string | undefined => undefined
@@ -357,7 +408,7 @@ const UPSTREAM_PUBLIC_CODES: ReadonlySet<string> = new Set([
   'HTTP_401', 'HTTP_402', 'HTTP_403', 'HTTP_404', 'HTTP_408', 'HTTP_429',
   'HTTP_500', 'HTTP_502', 'HTTP_503', 'HTTP_504',
   'RATE_LIMITED', 'QUOTA_EXCEEDED', 'UPSTREAM_TIMEOUT', 'UPSTREAM_UNAVAILABLE',
-  'CONTEXT_WINDOW_EXCEEDED', 'STREAM_CLOSED', 'SUBSCRIPTION_ONLY',
+  'CONTEXT_WINDOW_EXCEEDED', 'CONTEXT_TOO_LONG', 'STREAM_CLOSED', 'SUBSCRIPTION_ONLY',
 ])
 
 function publicUpstreamCode(failure: { code?: unknown; status?: unknown; publicCode?: unknown } | undefined): string | undefined {
@@ -370,6 +421,7 @@ function publicUpstreamCode(failure: { code?: unknown; status?: unknown; publicC
   if (status === 402) return 'HTTP_402'
   if (status === 403) return 'HTTP_403'
   if (status === 404) return 'HTTP_404'
+  if (status === 413) return 'CONTEXT_TOO_LONG'
   if (status === 408 || status === 504) return 'UPSTREAM_TIMEOUT'
   if (status === 429) {
     if (raw === 'QUOTA' || raw === 'ACCOUNT_QUOTA' || raw === 'QUOTA_EXCEEDED') return 'QUOTA_EXCEEDED'
@@ -426,7 +478,7 @@ function roundsText(rounds: readonly Round[], answer: number): string {
     rounds[answer]!.parts.join('').trim(),
     '',
     '---',
-    `[desktop-agent] 这一笔在 DSH 里跑了 ${rounds.length} 轮：第 1 轮是 T3 派的那一轮，它派出的子智能体做完后，DSH 叫醒会话接着跑了 ${rounds.length - 1} 轮；上面是第 ${answer + 1} 轮的回答。前面各轮：`,
+    `[desktop-agent] 这一笔在 DSH 里跑了 ${rounds.length} 轮：第 1 轮是收到任务的那一轮，它派出的子智能体做完后，DSH 叫醒会话接着跑了 ${rounds.length - 1} 轮；上面是第 ${answer + 1} 轮的回答。前面各轮：`,
     ...skipped > 0 ? [`（更早的 ${skipped} 轮略）`] : [],
     ...lines,
   ].join('\n')
@@ -472,12 +524,22 @@ const FIRST = { prepend: true } as const
  * keeps working at, other sessions, its own plugins, worktree switches, and persistent terminals outside dsh-jobs.
  * A bridge task may not set them up: nothing would end or undo them with the grant. */
 const LASTING: ReadonlySet<string> = new Set(['schedule_create', 'schedule_edit', 'create_goal', 'update_goal', 'ralph',
-  'session_send_message', 'plugin_manager', 'enter_worktree', 'exit_worktree', 'terminal_open'])
+  'session_send_message', 'plugin_manager', 'enter_worktree', 'exit_worktree',
+  'cua', 'cua_run_code', 'terminal_open', 'terminal_send', 'terminal_signal', 'terminal_close',
+  'timeline', 'timeline_tree', 'timeline_tasks', 'timeline_reply'])
+const TIMELINE_READS = new Set<unknown>(['read', 'list', 'get', 'pull', 'status'])
 /** Why a bridge task may not make this tool call, or undefined. */
 function lasting(name: unknown, args: unknown): string | undefined {
   if (typeof name !== 'string') return undefined
-  if (name === 'plugin_manager' && String((args as { action?: unknown } | undefined)?.action ?? '').startsWith('list_')) return undefined
-  if (LASTING.has(name)) return `This task was sent by a connected agent through Harness Bridge. It may not use ${name}: that would go on after the task. Do the work in this turn and report the result.`
+  if (LASTING.has(name)) {
+    // Computer Use prompts go through userQuestions, independently of approval/policy.
+    if (name === 'cua' || name === 'cua_run_code') {
+      return '桥接任务不能控制键盘和鼠标，以免干扰你或其他任务。Harness Bridge blocks desktop input to avoid interfering with the user or other tasks.'
+    }
+    if (name === 'timeline' && TIMELINE_READS.has((args as { action?: unknown } | undefined)?.action)) return undefined
+    if (name === 'plugin_manager' && String((args as { action?: unknown } | undefined)?.action ?? '').startsWith('list_')) return undefined
+    return `This task was sent by a connected agent through Harness Bridge. It may not use ${name}: that would go on after the task. Do the work in this turn and report the result.`
+  }
   // Its subagents would start at any later time, with no turn of the task open.
   if (name === 'workflow' && (args as { run_in_background?: unknown } | undefined)?.run_in_background === true) {
     return 'This task was sent by a connected agent through Harness Bridge. Run the workflow without run_in_background and wait for its result.'
@@ -495,9 +557,13 @@ const PASSIVE: ReadonlySet<string> = PASSIVE_NEXT_STEP_SOURCES
 function writersOf(messages: readonly { id?: unknown; source?: unknown; content?: unknown }[]): Writer[] {
   const out: Writer[] = []
   for (const message of messages) {
-    const source = message.source as { kind?: unknown; senderSessionId?: unknown } | undefined
+    const source = message.source as { kind?: unknown; senderSessionId?: unknown; jobId?: unknown } | undefined
     if (typeof source?.kind === 'string' && IDLE_SETTING_NOTICES.has(source.kind)) { out.push({ setting: source.kind }); continue }
     if (typeof source?.kind === 'string' && PASSIVE.has(source.kind)) continue
+    if (source?.kind === 'tool-jobs' && typeof source.jobId === 'string' && source.jobId.trim()) {
+      out.push({ job: source.jobId })
+      continue
+    }
     const text = source?.kind === 'tool-jobs' ? (message.content as Array<{ text?: unknown }> | undefined)?.[0]?.text : undefined
     const job = typeof text === 'string' ? /^background job ([\w-]+)/u.exec(text)?.[1] : undefined
     if (job !== undefined) out.push({ job })
@@ -533,6 +599,10 @@ export function treeHost(host: Pick<DesktopHost, 'agents' | 'sessions'>, jobs: (
       .map(job => ({ id: job.id, startedAt: job.startedAt, running: job.status === 'running',
         ...(job.status === 'stopping' ? { stopping: true } : {}) })),
     kill: (id, job) => { jobs()?.kill(job, id, 'stopped with its bridge task') },
+    queued: id => {
+      const inbox = host.agents.get(id as SessionId)?.inbox
+      return inbox ? writersOf([...inbox.nextTurn, ...inbox.nextStep]) : []
+    },
     agents: { list: () => (host.agents as unknown as TreeHost['agents']).list() },
     header: id => liveSession(host, id)?.header as TreeHeader | undefined,
     turn: id => {
@@ -576,7 +646,7 @@ function failureCode(code: string): string {
   return FAILURE_CODE.test(upper) ? upper : 'UNKNOWN'
 }
 
-function sessionOf(options: GenerateOptions): string | undefined {
+function sessionOf(options: DesktopDispatch): string | undefined {
   return options.sessionId === undefined ? undefined : String(options.sessionId)
 }
 
@@ -611,9 +681,7 @@ function within(stream: AsyncIterable<StreamChunk>, admission: Admission): Async
 }
 
 /**
- * Create the restricted desktop entry for the isolated simulation on `ctx`. It
- * registers nothing while idle; each accepted task installs its listeners and
- * removes them on settle.
+ * Create the restricted desktop entry for the isolated simulation on `ctx`.
  * @param ctx - host plugin context that owns the entry.
  */
 export function desktopAgent(ctx: Context): DesktopAgent {
@@ -628,17 +696,18 @@ export function desktopAgent(ctx: Context): DesktopAgent {
 }
 
 /**
- * Create a restricted desktop entry for the one selection `policy` serves. It
- * registers nothing while idle; each accepted task installs its listeners and
- * removes them on settle.
+ * Create a restricted desktop entry for the one selection `policy` serves.
+ * Concurrent tasks share one assistant stream listener until the last one settles.
  * @param ctx - host plugin context that owns the entry.
  * @param policy - the served selection and its checks; see {@link DesktopPolicy}.
  */
 export function createDesktopAgent(ctx: Context, policy: DesktopPolicy): DesktopAgent {
   const active = new Map<string, Task>()
+  const caps = createDshHostCaps(ctx)
   // Cordis can return a fresh proxy on each lookup. Share one view per entry and
   // look up live services lazily, so past turns do not each rescan the same agents.
   const trees = treeHost({ get agents() { return ctx.agents }, get sessions() { return ctx.sessions } }, jobsIn(ctx))
+  trees.releaseInputs = agent => { void caps.releaseCuaInputs(agent) }
   // A managed child closing before it wakes the root is still working. A child
   // parked with queued input can stay idle indefinitely.
   trees.handingBack = (child, root) => child.inbox.nextTurn.length === 0 && child.inbox.nextStep.length === 0
@@ -646,16 +715,78 @@ export function createDesktopAgent(ctx: Context, policy: DesktopPolicy): Desktop
   // 0.2.21: on from the first bridge task, and then for good: what a task leaves behind outlives its own listeners.
   let fenceOn = false
   /** Tasks begun through this entry: judged by its policy. */
-  const mine = new WeakSet<TaskTree>()
+  const mine = new WeakMap<TaskTree, Task>()
+  /** The task's tool call the current async context belongs to, what the tool left for later included. `woke`: sessions the
+   * call set going. Their every step is in here from then on, the owner's later ones too: not a mark of the task for them. */
+  const calls = new AsyncLocalStorage<{ task: Task; woke: Set<string> } | undefined>()
+  /** The admission a request is issued from inside, when a task of this entry admitted it. */
+  const issuedFrom = () => {
+    const admission = admissions.getStore()
+    return admission !== undefined && mine.has(admission.task.tree) ? admission : undefined
+  }
+  /** The task a request is made for, told by where it is made: inside a request the task admitted, or by one of its tool calls. */
+  const madeFor = (options: GenerateOptions): Task | undefined => {
+    const admission = issuedFrom(), call = calls.getStore()
+    return admission?.task ?? (call?.woke.has(sessionOf(options) ?? '') ? undefined : call?.task)
+  }
   /** A bridge task's own turns and its subagents: nothing that goes on after the task (see lasting). */
   const gate = (trees: TreeHost) => (exec: ToolExecution, next: () => Promise<PreToolDecision>): Promise<PreToolDecision> => {
     const reason = lasting(exec.name, exec.arguments)
     if (reason === undefined || exec.agent === undefined) return next()
     return taskOf(trees, String(exec.agent.session.id)) !== undefined ? Promise.resolve({ kind: 'deny', reason }) : next()
   }
+  /** Sessions this entry sent a task to. */
+  const took = new Set<string>()
+  // From the start, not from the first task: a report may still be waiting from before this plugin was reloaded. And on the
+  // root, a little longer than this plugin: a reload is no gap for one that is on its way.
+  if (policy.workedIn !== undefined) {
+    const root = ctx[Context.root]
+    let unloaded = false
+    // Looked up per request: a host without one of these still loads this plugin, which then says so.
+    const host = (): DesktopHost => {
+      const { agents, sessions, llm } = unloaded ? root : ctx
+      return { agents, sessions, llm }
+    }
+    const refused = (request: DesktopDispatch, passes: (sid: string) => boolean): boolean => {
+      if (!REPORTS.has(request.purpose ?? '')) return false
+      let sid = sessionOf(request)
+      try { sid ??= initiatorOf(host()) } catch { /* nobody's */ }
+      if (sid === undefined || (unloaded && !took.has(sid))) return false
+      try { return (unloaded || policy.workedIn!(sid)) && !passes(sid) } catch { return true }
+    }
+    const offs = [
+      root.on('llm/stream', (options, next) => refused(options, sid => policy.request(options, sid, host()) === true
+        || policy.dispatch?.(options, sid, host()) === true) ? blockedStream(policy.blockedMessage) : next(), FIRST),
+      root.on('llm-pi-ai/request-headers', (request, _headers, next) => {
+        const check = () => {
+          if (refused(request, sid => policy.dispatch?.(request, sid, host()) === true)) throw Error(policy.blockedMessage)
+        }
+        check()
+        const headers = next()
+        check()
+        return headers
+      }, FIRST),
+    ]
+    ctx.effect(() => () => {
+      unloaded = true
+      setTimeout(() => { for (const off of offs) off() }, 10_000).unref()
+    }, 'desktop agent: watch late reports a little longer')
+  }
   function fence(): void {
     if (fenceOn) return
     fenceOn = true
+    caps.observeAgentPauses((owner, id, paused) => {
+      if (!active.size) return
+      const sid = String(owner.session.id)
+      const root = active.has(sid) ? sid : rootSessionOf(trees, sid) ?? subagentsIn(ctx)?.rootOf(owner)?.session.id
+      const task = root && active.get(root)
+      if (!task || task.settled) return
+      if (paused) task.pauses.add(id)
+      else if (!task.pauses.delete(id)) return
+      // DSH announces the pause before it dispatches the remote approval/question.
+      // Let the gateway publish the specific kind before the waiter reads its snapshot.
+      setImmediate(() => { if (!task.settled) task.interactionChanged() })
+    })
     const host: DesktopHost = { agents: ctx.agents, sessions: ctx.sessions, llm: ctx.llm }
     /** The task's own turn is judged by its own guards (run()); this one is for all it leaves behind. */
     const leftover = (tree: TaskTree | undefined, sid: string) => tree !== undefined && mine.has(tree) && !(tree.root === sid && tree.to === Infinity)
@@ -669,35 +800,94 @@ export function createDesktopAgent(ctx: Context, policy: DesktopPolicy): Desktop
         try { refusal = policy.step(payload.modelSelection, session, host) } catch { refusal = DESKTOP_CODES.DISABLED }
         if (refusal !== undefined) return { kind: 'reject' }
       }
+      calls.getStore()?.woke.add(sid)
       return next()
     }, FIRST)
     // What a stopped task left behind still says that it ended. A turn running there by then (the next task's, or the
     // owner's) would take it in: one more request, and a remark about it in the answer. An idle session is woken by it
     // and refused above.
     ctx.on('agent/inbox/inserted', ({ agent, message }) => {
-      if (agent.status === 'idle') return
-      if (completedOf(trees, String(agent.session.id), writersOf([message])[0])?.stopped === true) agent.inbox.remove(message.id)
+      const sid = String(agent.session.id), writer = writersOf([message])[0]
+      if (agent.status !== 'idle' && completedOf(trees, sid, writer)?.stopped && agent.inbox.remove(message.id)) {
+        discardNotice(trees, sid, writer)
+        return
+      }
+      queuedNotice(trees, sid, writer)
+    })
+    ctx.on('agent/inbox/discarded', ({ agent, message }) => {
+      discardNotice(trees, String(agent.session.id), writersOf([message])[0])
     })
     ctx.on('tools/pre-execute', gate(trees), FIRST)
+    ctx.on('tools/execute', (exec, next) => {
+      if (exec.agent === undefined) return next()
+      const tree = taskOf(trees, String(exec.agent.session.id)), task = tree && mine.get(tree)
+      return calls.run(task && { task, woke: new Set() }, next)
+    }, FIRST)
     ctx.on('agent/status', ({ agent, status }) => {
       if (status === 'idle') try { overFollow(String(agent.session.id)) } catch { /* gone with its context */ }
     })
-    ctx.on('llm/stream', (options, next) => {
-      const sid = sessionOf(options) ?? initiatorOf(host)
+    /** Whether a request may not go on: a stopped task's, or left behind by one that is over and outside the policy. */
+    const barred = (request: DesktopDispatch, task: Task | undefined, passes: (sid: string) => boolean): boolean => {
+      const sid = sessionOf(request) ?? initiatorOf(host)
       const tree = sid === undefined ? undefined : taskOf(trees, sid)
-      if (tree?.stopped === true) return blockedStream(policy.blockedMessage)
-      if (sid !== undefined && leftover(tree, sid)) {
-        let passes = false
-        try { passes = policy.request(options, sid, host) === true || policy.dispatch?.(options, sid, host) === true } catch { passes = false }
-        if (!passes) return blockedStream(policy.blockedMessage)
+      if (tree?.stopped === true || task?.tree.stopped === true) return true
+      if (sid === undefined || !leftover(tree, sid)) return false
+      try { return !passes(sid) } catch { return true }
+    }
+    ctx.on('llm/stream', (options, next) => {
+      const task = madeFor(options)
+      if (barred(options, task, sid => policy.request(options, sid, host) === true || policy.dispatch?.(options, sid, host) === true)) {
+        return blockedStream(policy.blockedMessage)
       }
-      return next()
+      // Made for a task that is over by now: still judged by it.
+      return task?.settled ? task.guard(options, next) : next()
+    }, FIRST)
+    if (policy.dispatch !== undefined) ctx.on('llm-pi-ai/request-headers', (request, _headers, next) => {
+      const admission = issuedFrom()
+      const check = () => {
+        if (barred(request, admission?.task, sid => policy.dispatch?.(request, sid, host) === true)
+          || (admission !== undefined && !admission.task.leaves(request, admission))) throw Error(policy.blockedMessage)
+      }
+      check()
+      let headers: ReturnType<typeof next>
+      try { headers = next() } catch (error) {
+        if (admission !== undefined) unsent(admission)
+        throw error
+      }
+      // The other listeners have run by now, and any of them may have changed what serves the request.
+      check()
+      return headers
     }, FIRST)
   }
 
+  let offStream: (() => void) | undefined
+  function detachStream() {
+    const off = offStream
+    offStream = undefined
+    try { off?.() } catch { /* already released with the context */ }
+  }
+  const listenStream = () => ctx.on('agent/assistant-stream', ({ agent: owner, frame }) => {
+    if (!active.size) return
+    let id: string
+    try { id = String(owner.session.id) } catch { return }
+    const root = active.get(id)
+    if (root !== undefined) {
+      if (root.agent === owner && !root.settled) root.stream(frame)
+      return
+    }
+    if (frame.type === 'end') return
+    const tree = treeOf(trees, id)
+    if (tree === undefined) return
+    // A later task on the same root must never inherit an earlier task's children.
+    const task = active.get(tree.root)
+    if (task?.tree === tree && !task.settled) task.member(owner, id, frame.type === 'start')
+  })
+
   // A task outliving the entry would run on without its guards: unloading cancels and settles each one.
   ctx.effect(() => () => {
-    for (const task of [...active.values()]) task.abandon()
+    try {
+      for (const task of [...active.values()]) try { task.abandon() } catch { /* keep cancelling the others */ }
+    } finally { detachStream() }
   }, 'desktop agent: cancel bridge tasks on unload')
 
   function evaluate(sessionId: string): Verdict {
@@ -744,23 +934,26 @@ export function createDesktopAgent(ctx: Context, policy: DesktopPolicy): Desktop
     // 0.2.21: the message's own id is journaled before DSH can see it. Owner takeover is told by identity:
     // a user message in the session that the bridge never journaled is the owner's. Unjournaled: not sent.
     if (register !== undefined) {
-      try { register(bridgeMessageKey(String(message.id), message.content)) } catch {
-        say('error', { reason: DESKTOP_CODES.FAILED, code: 'SUBMIT', replayed: false })
-        return Promise.resolve({ stopReason: 'error', text: failureText('SUBMIT'), code: 'SUBMIT' })
+      try { register(bridgeMessageKey(String(message.id), message.content)) } catch (error) {
+        const code = journalBusy(error) || (error instanceof Error && error.message === 'JOURNAL_BUSY')
+          ? 'JOURNAL_BUSY' : 'SUBMIT'
+        say('error', { reason: DESKTOP_CODES.FAILED, code, replayed: false })
+        return Promise.resolve({ stopReason: 'error', text: failureText(code), code })
       }
-    }
-    const task: Task = {
-      sessionId, agent, messageId: String(message.id), turn: undefined, steps: 0, attempt: 0,
-      attempts: new Map(), parts: [], blocked: undefined, sent: false, delegated: false, pendingTools: false,
-      thoughtAt: Number.NEGATIVE_INFINITY, cancelRequested: false, settled: false,
-      abandon: () => {}, background: undefined, memberAt: Number.NEGATIVE_INFINITY, closed: new Map(), noticed: new Set(),
-      managed: new Set(),
     }
     // 0.2.21: subagents created in this session from now on are the task's, with everything they start in turn.
     fence()
     const tree = beginTask(sessionId, taskGrants.get(signal), trees, childWatchers.get(signal))
     tree.message = String(message.id)
-    mine.add(tree)
+    const task: Task = {
+      pauses: new Set(), interactionChanged: () => say('interaction', undefined),
+      sessionId, agent, tree, stream, member, messageId: String(message.id), turn: undefined, steps: 0, attempt: 0,
+      attempts: new Map(), parts: [], blocked: undefined, sent: false, delegated: false, pendingTools: false,
+      thoughtAt: Number.NEGATIVE_INFINITY, cancelRequested: false, settled: false,
+      abandon: () => {}, guard, leaves, background: undefined, memberAt: Number.NEGATIVE_INFINITY, closed: new Map(), noticed: new Set(),
+      managed: new Set(),
+    }
+    mine.set(tree, task)
     const done = Promise.withResolvers<DesktopResult>()
     const disposers: Array<() => void> = []
     let preStepGuard: (() => void) | undefined
@@ -806,6 +999,8 @@ export function createDesktopAgent(ctx: Context, policy: DesktopPolicy): Desktop
       if (task.settled) return
       task.settled = true
       signal.removeEventListener('abort', onAbort)
+      if (task.turn !== undefined && code !== TASK_CODES.OWNER_JOINED &&
+        (stopReason === 'cancelled' || stopReason === 'error' || stopReason === 'refusal')) releaseTaskInputs(tree, agent)
       clearInterval(task.background?.timer)
       endTask(tree)
       tree.open = false
@@ -817,6 +1012,7 @@ export function createDesktopAgent(ctx: Context, policy: DesktopPolicy): Desktop
           try { dispose() } catch { /* listener already released with its context */ }
         }
         if (active.get(sessionId) === task) active.delete(sessionId)
+        if (!active.size) detachStream()
         if (!clean) say('error', { reason: 'withdraw-failed', replayed: false })
         say('progress', { phase: 'finished', stopReason })
         const out: DesktopResult = code === undefined ? { stopReason, text: body } : { stopReason, text: body, code }
@@ -870,13 +1066,13 @@ export function createDesktopAgent(ctx: Context, policy: DesktopPolicy): Desktop
     const admissionPurpose = new WeakMap<Admission, string | undefined>()
 
     /** A request the admitted request's own adapter dispatches, for the session and purpose the admitted request named. */
-    function dispatched(options: GenerateOptions, admission: Admission): boolean {
+    function dispatched(options: DesktopDispatch, admission: Admission): boolean | string {
       const dispatch = policy.dispatch
       if (dispatch === undefined || admission.sessionId === undefined || sessionOf(options) !== admission.sessionId) return false
       if (options.purpose !== admissionPurpose.get(admission)) return false
       if (admission.loop && options.purpose !== undefined) return false
       try {
-        return dispatch.call(policy, options, sessionId, host) === true
+        return dispatch.call(policy, options, sessionId, host)
       } catch {
         return false
       }
@@ -1145,11 +1341,41 @@ export function createDesktopAgent(ctx: Context, policy: DesktopPolicy): Desktop
       task.closed.set(id, Date.now())
     }
 
+    function stream(frame: AssistantStreamFrame): void {
+      if (frame.type === 'start') {
+        // Its own turn, or (0.2.22) one its background work woke while it waits.
+        const woken = task.background !== undefined && task.background.rounds.at(-1)?.turn === frame.turn
+        if (task.turn === undefined || (frame.turn !== task.turn && !woken)) return
+        task.attempt += 1
+        task.attempts.set(String(frame.attemptId), { n: task.attempt, blocks: new Map() })
+        say('progress', { phase: 'step', step: frame.step, attempt: task.attempt })
+        return
+      }
+      const attempt = task.attempts.get(String(frame.attemptId))
+      if (attempt === undefined) return
+      if (frame.type === 'chunk') {
+        const chunk = frame.chunk
+        if (chunk.type === 'block-start') attempt.blocks.set(chunk.index, chunk.blockType)
+        if (chunk.type === 'text-delta' && attempt.blocks.get(chunk.index) === 'text') {
+          say('text', { attempt: attempt.n, delta: chunk.text })
+        } else if ((chunk.type === 'block-start' && chunk.blockType === 'reasoning') || chunk.type === 'reasoning-delta') {
+          const at = Date.now()
+          if (at - task.thoughtAt >= THINKING_MS) {
+            task.thoughtAt = at
+            say('progress', { phase: 'thinking' })
+          }
+        }
+        return
+      }
+      if (frame.type !== 'end') return
+      task.attempts.delete(String(frame.attemptId))
+      const committed = frame.outcome.kind === 'committed' && frame.outcome.eventType === 'assistant/message'
+      // Provisional text of an attempt that did not become the answer must be dropped by the consumer.
+      if (!committed) say('progress', { phase: 'retracted', attempt: attempt.n })
+    }
+
     /** A subagent of the task streamed: its work is the task's progress (at most one note per MEMBER_NOTE_MS). */
-    function member(owner: Agent, start: boolean): void {
-      let id: string
-      try { id = String(owner.session.id) } catch { return }
-      if (treeOf(trees, id) !== tree) return
+    function member(owner: Agent, id: string, start: boolean): void {
       if (start) managed(owner, id)
       const now = Date.now()
       if (now - task.memberAt < MEMBER_NOTE_MS) return
@@ -1161,7 +1387,7 @@ export function createDesktopAgent(ctx: Context, policy: DesktopPolicy): Desktop
      * (the owner's, or an earlier task's): judging them by this task would fail a request of theirs in mid-air. */
     function attributed(options: GenerateOptions): boolean {
       const id = sessionOf(options)
-      if (id !== undefined && (id === sessionId || treeOf(trees, id) === tree)) return true
+      if (id !== undefined && (id === sessionId || treeOf(trees, id) === tree) || madeFor(options) === task) return true
       let initiator: Agent | undefined
       try { initiator = host.agents.currentInitiator() } catch { return false }
       return initiator !== undefined && (initiator === agent || treeOf(trees, String(initiator.id)) === tree)
@@ -1205,13 +1431,29 @@ export function createDesktopAgent(ctx: Context, policy: DesktopPolicy): Desktop
     }
     task.abandon = abandon
 
+    /** A refused request of the turn itself ends the task as a refusal; any other is reported, and the turn goes on. */
+    function refused(code: string, own: boolean): void {
+      if (task.settled) return
+      if (own) refuseRoute(code)
+      else say('progress', { phase: 'blocked-request', reason: code })
+    }
+
+    /** The same answer again, right before the dispatch leaves. One stopped here has not been sent after all. */
+    function leaves(request: DesktopDispatch, admission: Admission): boolean {
+      const passage = changed() ?? dispatched(request, admission)
+      if (passage === true) return true
+      unsent(admission)
+      refused(typeof passage === 'string' && passage !== '' ? passage : DESKTOP_CODES.ROUTE_CHANGED, admission.loop)
+      return false
+    }
+
     /** One model request attributed to the task: sent as is, sent inside its admission, or failed before sending. */
     function guard(options: GenerateOptions, next: () => AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk> {
       const store = admissions.getStore()
       const admission = store !== undefined && store.task === task ? store : undefined
       // The turn's own request, or a dispatch it attempts before it has sent anything: refusing it refuses the step.
       // Only the bridge session's own loop request is a step of the task; a subagent's or auxiliary request is its own.
-      const own = (options.purpose === undefined && isAgentLoopRequest(options) && sessionOf(options) === sessionId)
+      let own = (options.purpose === undefined && isAgentLoopRequest(options) && sessionOf(options) === sessionId)
         || (admission?.loop === true && !admission.dispatched)
       // A request from another session of the tree is a subagent's: it keeps the permission it started with.
       const from = sessionOf(options)
@@ -1228,20 +1470,22 @@ export function createDesktopAgent(ctx: Context, policy: DesktopPolicy): Desktop
             if (own) task.sent = true
             return next()
           }
-          const inner: Admission = { task, sessionId: sessionOf(options), loop: own, dispatched: false }
+          const inner: Admission = { task, sessionId: sessionOf(options), loop: own, dispatched: false, sentBefore: task.sent }
           admissionPurpose.set(inner, options.purpose)
           return within(next(), inner)
         }
-        if (admission !== undefined && dispatched(options, admission)) {
+        const passage = admission === undefined ? false : dispatched(options, admission)
+        if (admission !== undefined && passage === true) {
           admission.dispatched = true
+          admission.sentBefore = task.sent
           if (admission.loop) task.sent = true
           return next()
         }
-        code = answer
+        code = typeof passage === 'string' && passage !== '' ? passage : answer
+        // Another attempt of the turn's request, on the next line after a 429: refusing it refuses the step as well.
+        if (code === passage && admission?.loop === true) own = true
       }
-      // A refused step ends the task as a refusal; anything else is failed and reported, and the turn goes on.
-      if (own) refuseRoute(code)
-      else say('progress', { phase: 'blocked-request', reason: code })
+      refused(code, own)
       return blockedStream(policy.blockedMessage)
     }
 
@@ -1301,46 +1545,10 @@ export function createDesktopAgent(ctx: Context, policy: DesktopPolicy): Desktop
       disposers.push(preStepGuard)
       // Outermost: no other stream listener (a router serving a request itself) sees a request before it is judged.
       disposers.push(ctx.on('llm/stream', (options, next) => {
-        if (task.settled || !attributed(options)) return next()
+        // A request made for an earlier task goes on to that task's check (see fence).
+        if (task.settled || madeFor(options)?.settled || !attributed(options)) return next()
         return guard(options, next)
       }, FIRST))
-      disposers.push(ctx.on('agent/assistant-stream', ({ agent: owner, frame }) => {
-        if (task.settled) return
-        // 0.2.22: what its subagents do is the task's progress too.
-        if (!ours(owner)) {
-          if (frame.type !== 'end') member(owner, frame.type === 'start')
-          return
-        }
-        if (frame.type === 'start') {
-          // Its own turn, or (0.2.22) one its background work woke while it waits.
-          const woken = task.background !== undefined && task.background.rounds.at(-1)?.turn === frame.turn
-          if (task.turn === undefined || (frame.turn !== task.turn && !woken)) return
-          task.attempt += 1
-          task.attempts.set(String(frame.attemptId), { n: task.attempt, blocks: new Map() })
-          say('progress', { phase: 'step', step: frame.step, attempt: task.attempt })
-          return
-        }
-        const attempt = task.attempts.get(String(frame.attemptId))
-        if (attempt === undefined) return
-        if (frame.type === 'chunk') {
-          const chunk = frame.chunk
-          if (chunk.type === 'block-start') attempt.blocks.set(chunk.index, chunk.blockType)
-          if (chunk.type === 'text-delta' && attempt.blocks.get(chunk.index) === 'text') {
-            say('text', { attempt: attempt.n, delta: chunk.text })
-          } else if ((chunk.type === 'block-start' && chunk.blockType === 'reasoning') || chunk.type === 'reasoning-delta') {
-            const at = Date.now()
-            if (at - task.thoughtAt >= THINKING_MS) {
-              task.thoughtAt = at
-              say('progress', { phase: 'thinking' })
-            }
-          }
-          return
-        }
-        task.attempts.delete(String(frame.attemptId))
-        const committed = frame.outcome.kind === 'committed' && frame.outcome.eventType === 'assistant/message'
-        // Provisional text of an attempt that did not become the answer must be dropped by the consumer.
-        if (!committed) say('progress', { phase: 'retracted', attempt: attempt.n })
-      }))
       disposers.push(ctx.on('session/event', (owner, event) => {
         if (owner !== session || task.turn === undefined || task.settled) return
         // 0.2.22: its own turn is over; it waits for the turns its background work wakes.
@@ -1380,6 +1588,7 @@ export function createDesktopAgent(ctx: Context, policy: DesktopPolicy): Desktop
         say('error', { reason: DESKTOP_CODES.CLOSED, replayed: false })
         settle('error', failureText(failureCode(DESKTOP_CODES.CLOSED)), failureCode(DESKTOP_CODES.CLOSED))
       }))
+      offStream ??= listenStream()
     } catch {
       // A context that can no longer register its guards never takes a task: nothing was submitted.
       for (const dispose of disposers.splice(0)) {
@@ -1392,7 +1601,9 @@ export function createDesktopAgent(ctx: Context, policy: DesktopPolicy): Desktop
     }
 
     active.set(sessionId, task)
+    took.add(sessionId)
     signal.addEventListener('abort', onAbort, { once: true })
+    nameUntitled(ctx, session, text)
     // An idle driver claims the message and captures the step's selection inside this call.
     say('progress', { phase: 'queued' })
     try {
@@ -1451,15 +1662,42 @@ export function createDesktopAgent(ctx: Context, policy: DesktopPolicy): Desktop
       return undefined
     }
     if (busy) return true
-    try {
-      const gateway = (ctx.get as unknown as (name: string) => { getPendingRemoteEvents?: () => unknown } | undefined)
-        .call(ctx, 'typertGateway')
-      const pending = gateway?.getPendingRemoteEvents?.()
-      return Array.isArray(pending) && pending.length > 0
-    } catch {
-      return undefined
-    }
+    return caps.hasPendingRemoteEvents()
   }
 
-  return { inspect, run, delegated, working }
+  function belongsToSessionTree(agentId: string, sessionId: string, host: DesktopHost | undefined): boolean {
+    if (agentId === sessionId) return true
+    try {
+      if (rootSessionOf(trees, agentId) === sessionId) return true
+    } catch { /* ignore */ }
+    try {
+      const subAgent = host?.agents.get(agentId as SessionId)
+      const rootId = subAgent === undefined ? undefined : subagentsIn(ctx)?.rootOf(subAgent)?.session?.id
+      if (rootId !== undefined && String(rootId) === sessionId) return true
+    } catch { /* ignore */ }
+    return false
+  }
+
+  function pendingInput(sessionId: string): PendingInputKind | undefined {
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return undefined
+    const pending = caps.pendingRemoteEvents()
+    const paused = active.get(sessionId)?.pauses.size ? 'other' : undefined
+    if (!pending?.length) return paused
+    const resolvedHost = hostOf(ctx)
+    const host = typeof resolvedHost === 'string' ? undefined : resolvedHost
+    let best: PendingInputKind | undefined
+    for (const { event: eventName, agentId } of pending) {
+      if (!belongsToSessionTree(agentId, sessionId, host)) continue
+      if (eventName === 'approval/request') return 'approval'
+      if (eventName === 'user-questions/request') best = 'question'
+      else if (best === undefined) best = 'other'
+    }
+    return best ?? paused
+  }
+
+  function hasLiveClient(): boolean | undefined {
+    return caps.hasLiveClient()
+  }
+
+  return { inspect, run, delegated, working, pendingInput, hasLiveClient }
 }

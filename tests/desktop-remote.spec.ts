@@ -9,7 +9,6 @@ import { ArraySessionData, SessionDataService } from '@deepseek-ai/dsh-session-d
 import { SessionStore } from '@deepseek-ai/dsh-session-store'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PACKAGE } from '../src/protocol.ts'
 import {
   bridgeInvocation, bridgePackage, parseAction, parseView, request, type BridgeView, type PanelAction,
 } from '../src/client/remote.ts'
@@ -120,7 +119,6 @@ async function fixture(options: { hostname?: string; bindHost?: string; trustedH
 
 describe('Harness Bridge session panel over DSH Typert', () => {
   it('uses its own package and namespace, apart from the Smart Flash simulation', () => {
-    expect(bridgePackage).toBe(PACKAGE)
     expect(bridgePackage).toBe('@personal/harness-bridge')
     expect(bridgeInvocation).toMatchObject({
       id: '@personal/harness-bridge#harnessBridge/request', service: 'harnessBridge', namespace: 'harnessBridge',

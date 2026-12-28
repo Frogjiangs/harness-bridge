@@ -2,7 +2,7 @@
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import {
   T0, buttonNamed, enabledLiveView, hasButton, liveView, mountRealDock, openManage, press, textOf,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 afterEach(() => { vi.useRealTimers() })
 
@@ -48,7 +48,7 @@ it.each([
   const disable = { sessionId: A, action: { kind: 'disable' } }
 
   await openManage(dialog)
-  await press(button('停用桥接'))
+  await press(button('停用并撤销全部授权'))
   await press(button('确认停用'))
   if (result === '清理失败后刷新') await press(button('刷新状态'))
   expect(writes()).toEqual([disable])

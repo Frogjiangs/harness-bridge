@@ -8,7 +8,7 @@ import type { BridgeJob, BridgeView } from '../src/client/BridgePanel.tsx'
 import {
   T0, buttonNamed, completedTrace, enabledLiveView, mountRealDock, openManage, press, settleMicrotasks, textOf,
   typeNative,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 const MAIN = 'pk-main-session'
 const INTRO_KEY = 'harness-bridge:parallel-intro-0219'
@@ -258,7 +258,7 @@ describe('panel-keys · 面板刷新保焦点、统一 Esc 次序、窄屏往返
     await openManage(dlg)
     await press(dlg.querySelector<HTMLButtonElement>('[data-hb-action="change-permission"]')!)
     expect(dlg.querySelector('[data-hb-remember-form="permission"]')).not.toBeNull()
-    await press(buttonNamed(dlg, '停用桥接'))
+    await press(buttonNamed(dlg, '停用并撤销全部授权'))
     expect(dlg.querySelector('.hb-manage-confirm')).not.toBeNull()
 
     // 按住 Esc (repeat: true) 不应触发关闭
@@ -271,7 +271,7 @@ describe('panel-keys · 面板刷新保焦点、统一 Esc 次序、窄屏往返
     expect(dlg.querySelector('[data-hb-remember-form="permission"]')).not.toBeNull()
     expect(buttonNamed(dlg, '管理连接').getAttribute('aria-expanded')).toBe('true')
     expect(dlg.querySelector('[data-hb="find-input"]')).not.toBeNull()
-    expect(document.activeElement).toBe(buttonNamed(dlg, '停用桥接'))
+    expect(document.activeElement).toBe(buttonNamed(dlg, '停用并撤销全部授权'))
 
     // Esc #2: 焦点此时在「停用桥接」（改权限表单外部！），只关改权限小表单，管理连接与查找仍在
     await sendKey(document.activeElement!, { key: 'Escape' })
@@ -342,7 +342,7 @@ describe('panel-keys · 面板刷新保焦点、统一 Esc 次序、窄屏往返
     // 进入窄屏管理连接子页并打开停用确认
     await press(buttonNamed(dlg, '管理连接'))
     expect(dlg.querySelector('.hb-manage--page')).not.toBeNull()
-    await press(buttonNamed(dlg, '停用桥接'))
+    await press(buttonNamed(dlg, '停用并撤销全部授权'))
     expect(dlg.querySelector('.hb-manage-confirm')).not.toBeNull()
 
     // Esc #1 必须先关停用确认，不空吞也不关子页

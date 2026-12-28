@@ -7,7 +7,7 @@ import { enrollDevice } from '../src/remembered-device.ts'
 import { JobStore } from '../src/store.ts'
 import { SMART_MODEL, SMART_PROVIDER } from '../vendor/smart-flash/contracts.ts'
 import { createDesktopFixture } from './desktop-fixture.ts'
-import { closeAll, journal } from './r6/tasks/kit.ts'
+import { closeAll, journal } from './suites/tasks/kit.ts'
 
 const cleanup: Array<() => unknown> = []
 afterEach(async () => {

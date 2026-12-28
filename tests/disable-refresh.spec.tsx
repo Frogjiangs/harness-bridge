@@ -4,7 +4,7 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import {
   buttonNamed, enabledLiveView, hasButton, liveView, mountRealDock, openManage, press, settleMicrotasks, textOf,
   type RemoteResponder,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 afterEach(() => { vi.useRealTimers() })
 
@@ -47,16 +47,16 @@ it.each(['成功', '失败'])('手动刷新悬住仍可二次确认停用桥接�
     expect(dock.calls).toEqual([read, read])
 
     await openManage(dock.dialog())
-    expect(button('停用桥接').disabled).toBe(false)
-    await press(button('停用桥接'))
-    expect(textOf(dock.dialog())).toContain('同时撤销本机授权并拒绝新连接')
+    expect(button('停用并撤销全部授权').disabled).toBe(false)
+    await press(button('停用并撤销全部授权'))
+    expect(textOf(dock.dialog())).toContain('撤销下列工具的授权，以后要重新授权才能再连：T3')
     expect(document.activeElement).toBe(button('取消'))
     expect(dock.calls).toEqual([read, read])
     await press(button('取消'))
     expect(hasButton(dock.dialog(), '确认停用')).toBe(false)
     expect(dock.calls).toEqual([read, read])
 
-    await press(button('停用桥接'))
+    await press(button('停用并撤销全部授权'))
     expect(dock.calls).toEqual([read, read])
     await press(button('确认停用'))
     expectDisabled()

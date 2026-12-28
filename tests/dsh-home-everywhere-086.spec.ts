@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { defaultConnectorCurrentDir, resolveDshHomeFromDeviceDir } from '../src/device-maintenance.ts'
+import { resolveDshHomeFromDeviceDir } from '../src/device-maintenance.ts'
 import { defaultDshHome } from '../src/dsh-home.ts'
 import { workFolder } from '../src/folders.ts'
 
@@ -18,12 +18,6 @@ describe('同一个 DSH_HOME，处处找到同一个目录', () => {
     expect(defaultDshHome()).toBe(home)
     expect(defaultDshHome(env)).toBe(home)
     expect(resolveDshHomeFromDeviceDir(resolve('elsewhere'), env)).toBe(home)
-    expect(defaultConnectorCurrentDir(env, 'linux')).toBe(join(home, 'connector', 'current'))
-  })
-  it('Windows 上没设或只有空白时，连接器仍在 LOCALAPPDATA 下', () => {
-    const base = resolve('local-086'), at = join(base, 'DSH-Bridge', 'connector', 'current')
-    expect(defaultConnectorCurrentDir({ LOCALAPPDATA: base }, 'win32')).toBe(at)
-    expect(defaultConnectorCurrentDir({ LOCALAPPDATA: base, DSH_HOME: '  ' }, 'win32')).toBe(at)
   })
   it('从授权目录倒推时不看 DSH_HOME', () => {
     const home = resolve('real-086')

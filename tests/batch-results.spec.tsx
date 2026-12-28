@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it, onTestFinished } from 'vitest'
-import { T0, buttonNamed, enabledLiveView, liveView, mountRealDock, openManage, press, textOf } from './r6/first-run/harness.tsx'
+import { T0, buttonNamed, enabledLiveView, liveView, mountRealDock, openManage, press, textOf } from './suites/first-run/harness.tsx'
 
 const ids = ['a0780001', 'a0780002', 'a0780003']
 const binding = 'binding-078-a'

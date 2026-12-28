@@ -10,9 +10,19 @@ export const NON_SUBSCRIPTION_ROUTES:ReadonlySet<string>=new Set([
   'deepseek-api','openrouter','opencode-zen','deepinfra','fireworks','together',
   'baseten','dashscope','volcengine','siliconflow','novita','huggingface','vercel-ai-gateway',
 ])
+/** Said wherever a task is not sent because Smart Flash does not confirm subscription quota only: health, doctor and task
+ * errors. diagnostics.ts and cli-i18n.ts repeat it (they have no imports). The panel says the same straight to the user. */
+export const FLASH_OUTDATED = '桥暂不派单：请用户把 Smart Flash 升级到 0.6.13 或更新；已是新版就重开 DSH。'
+/** Said by the connector instead of submitting to an older plugin that does not confirm subscription quota only. */
+export const BRIDGE_OUTDATED='DSH 里的 Bridge 是旧版，没有确认任务只用订阅额度，可能扣官方余额，桥先不派单：请用户升级 DSH 里的 Bridge 和 Smart Flash。'
+/** Whether a plugin's `health` says tasks use subscription quota only: a newer one itself, an older one as Smart Flash 0.6.13+ told it. */
+export function quotaOnly(health:unknown):boolean{
+  const told=health as {subscriptionOnly?:unknown;officialBalanceServesT3?:unknown}|null|undefined
+  return told?.subscriptionOnly===true||told?.officialBalanceServesT3===false
+}
 /** Valid extensible route id (never 'auto', 'official' or a secret-like prefix). */
 export function isValidRouteName(value:unknown):value is LiveRouteName {
-  return typeof value==='string'&&ROUTE_NAME_RE.test(value)&&value!=='auto'&&value!=='official'&&!ROUTE_SECRET_RE.test(value)
+  return typeof value==='string'&&value.length<=32&&ROUTE_NAME_RE.test(value)&&value!=='auto'&&value!=='official'&&!ROUTE_SECRET_RE.test(value)
 }
 /** Valid bridge_route pick: 'auto' or any subscription-eligible route id (never 'official' or built-in pay-as-you-go routes). */
 export function isValidPick(value:unknown):value is Pick {
@@ -26,22 +36,18 @@ export const NEW_SESSION = 'new'
 /** Work sessions only. A distinct reserved slot belongs to the owner's main session. */
 export const PARALLEL_MAX = 9999
 export const WORKER_QUEUE = 256
-/** bridge_health `parallel`: whether T3 may run several jobs at once, the current cap, and how many run and wait. */
-export type ParallelSummary = {enabled:boolean;max:number;running:number;queued:number;
-  /** Disjoint subsets of occupied slots. Neither is additional work. */
-  waiting?:number;stopping?:number
-  /** The owner lets T3 name the folder of a new work session (`cwd`). */
-  folders?:boolean}
 /** Longest folder path one submit may name. */
 export const CWD_MAX = 1024
 /** Fixed reason codes for why an active or queued job is waiting. */
 export type WaitReason = 'capacity'|'quota_check'|'rate_limited'|'quota_reset'|'session_busy'|'worker_slot'
+/** Pending interactive prompt kind open for a session (or its subagent tree) in DSH. */
+export type WaitingForUserKind = 'approval'|'question'|'other'
 /** Whitelisted wait details carried on status and waitAny running items (codes, safe route id, timestamps only). */
 export type WaitInfo = {reason:WaitReason;route?:string;since:number;until?:number}
 /** One non-terminal job reported in `bridge_wait` `{ids}` replies. */
-export type WaitAnyRunning = {id:string;state:string;waiting?:WaitInfo;position?:number;ahead?:number}
+export type WaitAnyRunning = {id:string;state:string;waiting?:WaitInfo;waitingForUser?:WaitingForUserKind;waitingNoClient?:true;position?:number;ahead?:number}
 /** bridge_wait {ids, until:'any'}: jobs that have ended (with their answers), jobs still going, and ids that could not be read. */
-export type WaitAnyReply<T=unknown> = {done:T[];running:WaitAnyRunning[];errors?:{id:string;error:string}[]}
+export type WaitAnyReply<T=unknown> = {done:T[];running:WaitAnyRunning[];errors?:{id:string;error:string}[];interactionChanged?:true}
 /** Most task ids one bridge_status or bridge_cancel call may name in `ids`. */
 export const MAX_BATCH = 32
 /** Longest desktop task text, in UTF-16 code units: the DSH session agent's own limit (desktop-agent.ts MAX_TEXT_LENGTH). */
@@ -86,7 +92,5 @@ export function safeEndpoint(value:unknown):value is string{
   return typeof value==='string'&&/^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/.test(value)
     && !/^(sk-|pk-|rk-|gh[pousr]_|github_pat|glpat-|xox|eyJ|AKIA|bearer|token|secret|password)/i.test(value)
 }
-export const PACKAGE='@personal/harness-bridge'
-export const MODEL='flash-1214'
 export const PROVIDER='smart-flash'
 export const TERMINAL:ReadonlySet<string>=new Set(['completed','failed','cancelled','uncertain'])

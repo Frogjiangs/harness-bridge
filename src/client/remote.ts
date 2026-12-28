@@ -3,13 +3,37 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {
   InvocationDescriptor, RemoteResult, TypertRemoteContribution,
 } from '@deepseek-ai/dsh-typert-protocol'
+import { isDeviceProfileName, isProfileName, MCP_CLIENTS, type McpClient } from '../client-catalog.ts'
+import {
+  CLIENT_CONFIG_ERROR_CODES,
+  CLIENT_CONFIG_NOTICES,
+  type ClientConfigAction,
+  type ClientConfigChange,
+  type ClientConfigErrorCode,
+  type ClientConfigNotice,
+  type ClientConfigOp,
+  type ClientConfigResult,
+} from '../client-write-support.ts'
+import { parseInstalledClients, type InstalledClient } from '../client-installed.ts'
 import { PARALLEL_MAX, type JobTrace, type TraceStep } from '../protocol.ts'
+import { isSafeConnectorCliPath, isSafeConnectorNodePath } from '../connector-path.ts'
 
 // Separate RPC namespace; this build owns the simulation provider, so only
 // one copy of the simulation can run in a given host.
 export const bridgePackage = '@personal/harness-bridge'
 export const bridgeNamespace = 'harnessBridge'
 const namespace = bridgeNamespace
+
+export type {
+  ClientConfigAction,
+  ClientConfigChange,
+  ClientConfigErrorCode,
+  ClientConfigNotice,
+  ClientConfigOp,
+  ClientConfigResult,
+} from '../client-write-support.ts'
+
+export type BridgeAction = PanelAction
 
 /**
  * `extended` is the owner's own choice of a longer pairing (its duration is the Host's): only
@@ -23,6 +47,15 @@ export type PanelAction =
   | { kind: 'pair'; id: string; accept: boolean; allowSend: boolean; extended?: boolean }
   | { kind: 'remember'; allowSend: boolean; version?: number }
   | { kind: 'clear-revoked'; version: number }
+  /** Owner only: revoke one separately remembered Desktop client, or clear its damaged record. `version` is that of
+   * the row the owner clicked: the Host removes that record or, if it has changed since, nothing. */
+  | { kind: 'revoke-profile'; profile: string; mode: 'revoke' | 'cleanup'; version: string }
+  /** Owner only: give one more Desktop client its own access to this panel's session. Never replaces a record. */
+  | { kind: 'enroll-profile'; profile: string; allowSend: boolean }
+  /** Owner only: preview, write, update or undo one user-level MCP client config file inside the host. */
+  | ClientConfigAction
+  /** Owner only: which tools this computer has. Read-only. Sent when the owner opens a card that offers tools, never by a poll. */
+  | { kind: 'client-scan' }
   | { kind: 'cancel' | 'reconcile'; id: string }
   /**
    * 0.4.78, owner only (the DSH panel, never T3): lift the pause of all the listed tasks in one request.
@@ -73,6 +106,22 @@ export type RememberView = {
   /** Ready-to-paste T3 MCP config pointing to the fixed connector/current directory with --remembered. */
   t3ConfigSnippet?: string
 }
+/** A Desktop client remembered on its own (`--profile`), anywhere on this computer. Never its id, key or file. */
+export type RememberedProfileView = {
+  profile: string
+  /** Tells this record from any other under the same name, for `revoke-profile` to send back. Means nothing else. */
+  version: string
+  /** Empty when the record is damaged. */
+  sessionId: string
+  write: boolean
+  rememberedAt?: number
+  /** The record cannot be read and grants nothing; the owner can clear it. */
+  unreadable?: boolean
+  /** Whether this tool is connected right now. Absent on a damaged record and on an older host: then nothing is said of it. */
+  connected?: boolean
+}
+/** What a `revoke-profile` leaves behind: whether the grant's own session now waits for the owner to check a task. */
+export type RevokedProfileView = { profile: string; sessionId: string; needsReview: boolean | 'unknown' }
 /**
  * Parallel work sessions: several tasks at once, each in a work session the bridge opens.
  * `max` is the owner's limit, `effective` what holds right now; `available` false: this connection
@@ -111,6 +160,7 @@ type LinkAccess = 'off' | 'read' | 'write'
 
 export type RouteAccountView = {
   route: string
+  meterReasonCode?: 'METER_UNAVAILABLE' | 'AUTH_INVALID' | 'QUOTA_EXHAUSTED' | 'MODEL_NOT_FOUND' | 'UNSUPPORTED_QUOTA_KIND'
   group?: string
   label?: string
   meter?: unknown
@@ -123,6 +173,9 @@ export type RouteAccountView = {
 }
 
 export type BridgeView = {
+  connectorCliPath?: string
+  connectorNodePath?: string
+  connectorTooOld?: true
   simulation?: boolean
   sessionId: string
   available: boolean
@@ -132,6 +185,23 @@ export type BridgeView = {
   reason?: string
   enabled: boolean
   alias: string
+  /** Named Desktop clients that can connect to this session. T3 retains its own pairing state. */
+  profileCount?: number
+  otherProfiles?: boolean
+  /** Owner's view only: every named Desktop client remembered on this computer. Absent when there is none. */
+  rememberedProfiles?: readonly RememberedProfileView[]
+  /** Owner's view only: this host can take an `enroll-profile` for this session. An older host never says so. */
+  canEnrollProfile?: boolean
+  /** Owner's view only: this host can preview/write/undo user-level client configs directly. Absent on older hosts or while connector/Node is not ready. */
+  canWriteConfig?: boolean
+  /** Only in the reply to a `client-config` action. Contains no user secrets or raw file contents. */
+  clientConfig?: ClientConfigResult
+  /** Owner's view only: this host can answer a `client-scan`. Absent on older hosts. */
+  canScanClients?: boolean
+  /** Only in the reply to a `client-scan`, and only when the look succeeded. */
+  installedClients?: readonly InstalledClient[]
+  /** Only in the reply to a `revoke-profile`, and only when the Host knows. That session is often not this one. */
+  revokedProfile?: RevokedProfileView
   pending?: { id: string; code: string }
   connected: boolean
   /** Active connections only. A saved grant can outlive all of its connections. */
@@ -164,6 +234,10 @@ export type BridgeView = {
   /** `sessionId`/`worker` (0.2.19): a task in a work session carries that session's id. */
   jobs: {
     id: string; state: string; updatedAt: number; error?: string; needsReview?: boolean; trace?: JobTrace
+    /** Owner-only review row even when the default T3 listener is off. */
+    mainReview?: true
+    /** Owner's view only: the separately remembered tool that sent it. Absent on T3's own tasks and on an older host. */
+    profile?: string
     sessionId?: string; worker?: boolean; position?: number
     /** Cancelled, not yet confirmed stopped: shown as 「正在停」, never as stuck. */
     stopping?: boolean
@@ -177,7 +251,7 @@ export type BridgeView = {
   }[]
   route?: {
     simulation?: boolean
-    protocol?: 0 | 1
+    protocol?: 1
     fixed?: string
     mode: string
     active?: string
@@ -185,11 +259,11 @@ export type BridgeView = {
     meters?: Record<string, unknown>
     /** Optional 0.2.21 C2 list of enabled subscription route IDs (excludes payg/unknown billing). */
     subscriptionRoutes?: string[]
+    workRoutesRestricted?: boolean
+    availableLines?: number
     /** Optional 0.2.20 / 0.6.13 per-account remaining quota & endpoint mapping. */
     accounts?: RouteAccountView[]
-    /** Reported by Smart Flash. A missing signal says nothing about the switch. */
-    officialBalanceEnabled?: boolean
-    /** Smart Flash 0.6.13+: whether official balance may serve T3 tasks (`false` under INV-04.3). */
+    /** Smart Flash 0.6.13+: `false` when official balance never serves T3 tasks. */
     officialBalanceServesT3?: boolean
   }
 }
@@ -209,6 +283,12 @@ function field(value: Fields, key: string): unknown {
   return Object.hasOwn(value, key) ? value[key] : undefined
 }
 
+/** An own data property. An accessor is never evaluated. */
+export function ownData(value: object, key: PropertyKey): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key)
+  return descriptor && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined
+}
+
 function parseSessionId(value: unknown): string {
   if (typeof value !== 'string' || value.length === 0 || value !== value.trim()) {
     throw new TypeError('Harness Bridge requires a valid sessionId')
@@ -223,6 +303,18 @@ function isId(value: unknown): value is string {
 function parseId(value: unknown): string {
   if (!isId(value)) throw new TypeError('Harness Bridge requires a valid pairing id')
   return value
+}
+
+/** The Host's mark on a listed record: opaque, of one fixed shape. */
+function isProfileVersion(value: unknown): value is string {
+  return typeof value === 'string' && /^[\w-]{22}$/.test(value)
+}
+
+function exactFields(value: Fields, ...allowed: string[]) {
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key !== 'string' || (key !== 'kind' && !allowed.includes(key))
+      || !Object.hasOwn(Object.getOwnPropertyDescriptor(value, key)!, 'value')) throw new TypeError('INVALID_PAYLOAD')
+  }
 }
 
 function parseFlag(value: unknown, name: string): boolean {
@@ -242,6 +334,9 @@ export function parseAction(value: unknown): PanelAction {
       const refresh = field(value, 'refresh')
       return refresh === undefined ? { kind } : { kind, refresh: parseFlag(refresh, 'refresh') }
     }
+    case 'client-scan':
+      exactFields(value)
+      return { kind }
     case 'disable':
     case 'disconnect':
     case 'disconnect-manual':
@@ -254,6 +349,47 @@ export function parseAction(value: unknown): PanelAction {
         throw new TypeError('Harness Bridge requires a positive integer remember version')
       }
       return { kind, version }
+    }
+    case 'revoke-profile': {
+      const profile = field(value, 'profile')
+      if (!isProfileName(profile)) throw new TypeError('Harness Bridge requires a valid profile name')
+      const mode = field(value, 'mode'), version = field(value, 'version')
+      if (mode !== 'revoke' && mode !== 'cleanup') throw new TypeError('Harness Bridge requires a known profile action')
+      if (!isProfileVersion(version)) throw new TypeError('Harness Bridge requires the version of the listed profile')
+      return { kind, profile, mode, version }
+    }
+    case 'enroll-profile': {
+      const profile = field(value, 'profile')
+      if (!isProfileName(profile)) throw new TypeError('Harness Bridge requires a valid profile name')
+      return { kind, profile, allowSend: parseFlag(field(value, 'allowSend'), 'allowSend') }
+    }
+    case 'client-config': {
+      exactFields(value, 'op', 'client', 'profile', 'token')
+      const op = field(value, 'op')
+      if (op !== 'preview' && op !== 'write' && op !== 'undo') {
+        throw new TypeError('Harness Bridge requires a known config action')
+      }
+      const client = field(value, 'client')
+      if (typeof client !== 'string' || !Object.hasOwn(MCP_CLIENTS, client)) {
+        throw new TypeError('Harness Bridge requires a valid client id')
+      }
+      const profile = field(value, 'profile')
+      if (profile !== undefined && !isDeviceProfileName(profile)) {
+        throw new TypeError('Harness Bridge requires a valid profile name')
+      }
+      const token = field(value, 'token')
+      if (op === 'preview') {
+        if (token !== undefined) throw new TypeError('Harness Bridge does not accept a token for preview')
+      } else if (!isProfileVersion(token)) {
+        throw new TypeError('Harness Bridge requires a valid config token')
+      }
+      return {
+        kind,
+        op,
+        client: client as McpClient,
+        ...(profile !== undefined ? { profile } : {}),
+        ...(token !== undefined ? { token: token as string } : {}),
+      }
     }
     case 'remember': {
       const version = field(value, 'version')
@@ -325,9 +461,22 @@ function refuse(message: string): TypeError {
  * Accept a view only for the session that asked for it: a panel never renders
  * (or acts on) the state of another session.
  */
-export function parseView(value: unknown, sessionId: string): BridgeView {
-  if (!isFields(value)) throw refuse('Harness Bridge returned no session view')
+export function parseView(input: unknown, sessionId: string): BridgeView {
+  if (!isFields(input)) throw refuse('Harness Bridge returned no session view')
+  let value = input
   if (field(value, 'sessionId') !== sessionId) throw refuse('Harness Bridge returned a view of another session')
+  if ('connectorCliPath' in input || 'connectorNodePath' in input || 'connectorTooOld' in input) {
+    // Skip untrusted accessors before any spread could evaluate them.
+    const kept: Record<string, unknown> = Object.fromEntries(Object.keys(input).filter(key => key !== 'connectorTooOld' && key !== 'connectorNodePath' && key !== 'connectorCliPath')
+      .map(key => [key, input[key]]))
+    const path = ownData(input, 'connectorCliPath')
+    if (isSafeConnectorCliPath(path)) {
+      kept.connectorCliPath = path
+      const node = ownData(input, 'connectorNodePath')
+      if (isSafeConnectorNodePath(node, path)) kept.connectorNodePath = node
+    } else if (ownData(input, 'connectorTooOld') === true) kept.connectorTooOld = true
+    value = kept
+  }
   for (const key of ['available', 'busy', 'enabled', 'connected', 'allowSend']) {
     if (typeof field(value, key) !== 'boolean') throw refuse(`Harness Bridge view has no boolean ${key}`)
   }
@@ -336,6 +485,31 @@ export function parseView(value: unknown, sessionId: string): BridgeView {
   }
   const jobs = field(value, 'jobs')
   if (!Array.isArray(jobs)) throw refuse('Harness Bridge view has no job list')
+  if ('profileCount' in value && !count(field(value, 'profileCount'))) throw refuse('Invalid Desktop profile count')
+  for (const key of ['otherProfiles', 'canEnrollProfile', 'canWriteConfig', 'canScanClients']) {
+    if (key in value && typeof field(value, key) !== 'boolean') throw refuse('Invalid Desktop profile flag')
+  }
+  // Never left out: a hidden grant would read as a revoked one.
+  if ('rememberedProfiles' in value) {
+    const rememberedProfiles = projectProfiles(field(value, 'rememberedProfiles'))
+    if (!rememberedProfiles) throw refuse('Invalid remembered Desktop profiles')
+    value = { ...value, rememberedProfiles }
+  }
+  if ('revokedProfile' in value) {
+    const { revokedProfile: _, ...rest } = value
+    const revokedProfile = projectRevoked(field(value, 'revokedProfile'))
+    value = revokedProfile ? { ...rest, revokedProfile } : rest
+  }
+  if ('clientConfig' in value) {
+    const { clientConfig: _, ...rest } = value
+    const clientConfig = projectClientConfig(field(value, 'clientConfig'))
+    value = clientConfig ? { ...rest, clientConfig } : rest
+  }
+  if ('installedClients' in value) {
+    const { installedClients: _, ...rest } = value
+    const installedClients = parseInstalledClients(field(value, 'installedClients'))
+    value = installedClients ? { ...rest, installedClients } : rest
+  }
   if ('sessionLinks' in value) {
     const links = field(value, 'sessionLinks')
     const access = (v: unknown) => v === 'off' || v === 'read' || v === 'write'
@@ -402,7 +576,8 @@ export function parseView(value: unknown, sessionId: string): BridgeView {
   const dropReviewed = (job: unknown) => isFields(job) && field(job, 'reviewed') !== undefined
     && !(field(job, 'reviewed') === true && field(job, 'state') === 'uncertain')
   const dropStarted = (job: unknown) => isFields(job) && field(job, 'startedAt') !== undefined && !isTime(field(job, 'startedAt'))
-  const malformed = (job: unknown) => dropTrace(job) || dropSession(job) || dropPosition(job) || dropReviewed(job) || dropStarted(job)
+  const dropProfile = (job: unknown) => isFields(job) && 'profile' in job && !isProfileName(field(job, 'profile'))
+  const malformed = (job: unknown) => dropTrace(job) || dropSession(job) || dropPosition(job) || dropReviewed(job) || dropStarted(job) || dropProfile(job)
   if (!dropHost && !dropLink && !dropParallel && !dropRemember && !dropReviewCount && !dropRememberVersion && !dropWorkers && !dropWorkerOf && !dropTotalJobs
     && !jobs.some(malformed)) return value as BridgeView
   const kept: Record<string, unknown> = { ...value }
@@ -425,6 +600,7 @@ export function parseView(value: unknown, sessionId: string): BridgeView {
       if (dropPosition(job)) delete rest.position
       if (dropReviewed(job)) delete rest.reviewed
       if (dropStarted(job)) delete rest.startedAt
+      if (dropProfile(job)) delete rest.profile
       return rest
     }),
   } as BridgeView
@@ -514,6 +690,110 @@ function isRememberGrant(value: unknown): value is RememberGrantView {
   return true
 }
 
+/** New rows holding only the fields named here; undefined when any row is malformed. */
+function projectProfiles(value: unknown): RememberedProfileView[] | undefined {
+  if (!Array.isArray(value)) return
+  const rows = new Map<string, RememberedProfileView>()
+  for (const row of value) {
+    // A row that carries a secret is a Host fault, not just one field too many.
+    if (!isFields(row) || Object.hasOwn(row, 'key') || Object.hasOwn(row, 'id')) return
+    const profile = field(row, 'profile'), version = field(row, 'version'), sessionId = field(row, 'sessionId')
+    const write = field(row, 'write'), rememberedAt = field(row, 'rememberedAt'), unreadable = field(row, 'unreadable')
+    const connected = field(row, 'connected')
+    if (!isProfileName(profile) || rows.has(profile) || !isProfileVersion(version) || typeof sessionId !== 'string'
+      || typeof write !== 'boolean') return
+    if (rememberedAt !== undefined && (typeof rememberedAt !== 'number' || !Number.isFinite(rememberedAt) || rememberedAt <= 0)) return
+    if (unreadable !== undefined && typeof unreadable !== 'boolean') return
+    if (connected !== undefined && typeof connected !== 'boolean') return
+    rows.set(profile, { profile, version, sessionId, write,
+      ...(rememberedAt !== undefined && { rememberedAt }), ...(unreadable !== undefined && { unreadable }),
+      ...(connected !== undefined && { connected }) })
+  }
+  return [...rows.values()]
+}
+
+/** Only informs: undefined when malformed, which the panel reads as not known. */
+function projectRevoked(value: unknown): RevokedProfileView | undefined {
+  if (!isFields(value)) return
+  const profile = field(value, 'profile'), sessionId = field(value, 'sessionId'), needsReview = field(value, 'needsReview')
+  if (isProfileName(profile) && isSessionId(sessionId) && (typeof needsReview === 'boolean' || needsReview === 'unknown')) {
+    return { profile, sessionId, needsReview }
+  }
+}
+
+function projectConfigNotices(value: unknown): readonly ClientConfigNotice[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) return undefined
+  const out: ClientConfigNotice[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || !CLIENT_CONFIG_NOTICES.has(item)) return undefined
+    out.push(item as ClientConfigNotice)
+  }
+  return out.length ? out : undefined
+}
+
+function projectConfigChange(value: unknown): ClientConfigChange | undefined {
+  if (!isFields(value)) return undefined
+  const previousEntry = field(value, 'previousEntry'), nextEntry = field(value, 'nextEntry')
+  if (typeof previousEntry !== 'string' || typeof nextEntry !== 'string') return undefined
+  const previousNode = field(value, 'previousNode'), nextNode = field(value, 'nextNode')
+  const previousDshHome = field(value, 'previousDshHome'), nextDshHome = field(value, 'nextDshHome')
+  if ((previousNode !== undefined && typeof previousNode !== 'string') || (nextNode !== undefined && typeof nextNode !== 'string')) return undefined
+  if ((previousDshHome !== undefined && typeof previousDshHome !== 'string') || (nextDshHome !== undefined && typeof nextDshHome !== 'string')) return undefined
+  return {
+    previousEntry, nextEntry,
+    ...(previousNode !== undefined && nextNode !== undefined ? { previousNode, nextNode } : {}),
+    ...(previousDshHome !== undefined && nextDshHome !== undefined ? { previousDshHome, nextDshHome } : {}),
+  }
+}
+
+function projectClientConfig(value: unknown): ClientConfigResult | undefined {
+  if (!isFields(value)) return undefined
+  const status = field(value, 'status'), client = field(value, 'client'), profile = field(value, 'profile')
+  if (typeof client !== 'string' || !Object.hasOwn(MCP_CLIENTS, client)) return undefined
+  if (profile !== undefined && !isDeviceProfileName(profile)) return undefined
+  const base = { client: client as McpClient, ...(profile !== undefined ? { profile } : {}) }
+  const rawNotices = field(value, 'notices')
+  const notices = rawNotices === undefined ? undefined : projectConfigNotices(rawNotices)
+  if (rawNotices !== undefined && notices === undefined) return undefined
+
+  if (status === 'preview') {
+    const mode = field(value, 'mode'), path = field(value, 'path'), fileExists = field(value, 'fileExists')
+    const snippet = field(value, 'snippet'), token = field(value, 'token'), rawChange = field(value, 'change')
+    if ((mode !== 'add' && mode !== 'update') || typeof path !== 'string' || !path || typeof fileExists !== 'boolean'
+      || typeof snippet !== 'string' || !isProfileVersion(token)) return undefined
+    const change = rawChange === undefined ? undefined : projectConfigChange(rawChange)
+    if (rawChange !== undefined && change === undefined) return undefined
+    return { status, ...base, mode, path, fileExists, snippet, token, ...(change ? { change } : {}), ...(notices ? { notices } : {}) }
+  }
+  if (status === 'already-configured') {
+    const path = field(value, 'path')
+    if (typeof path !== 'string' || !path) return undefined
+    return { status, ...base, path, ...(notices ? { notices } : {}) }
+  }
+  if (status === 'written') {
+    const mode = field(value, 'mode'), path = field(value, 'path'), backup = field(value, 'backup'), undoToken = field(value, 'undoToken')
+    if ((mode !== 'add' && mode !== 'update') || typeof path !== 'string' || !path || !isProfileVersion(undoToken)) return undefined
+    if (backup !== undefined && (typeof backup !== 'string' || !backup)) return undefined
+    return { status, ...base, mode, path, ...(backup ? { backup } : {}), undoToken, ...(notices ? { notices } : {}) }
+  }
+  if (status === 'undone') {
+    const mode = field(value, 'mode'), path = field(value, 'path'), backup = field(value, 'backup'), removedFile = field(value, 'removedFile')
+    if ((mode !== 'add' && mode !== 'update') || typeof path !== 'string' || !path) return undefined
+    if (backup !== undefined && (typeof backup !== 'string' || !backup)) return undefined
+    if (removedFile !== undefined && typeof removedFile !== 'boolean') return undefined
+    return { status, ...base, mode, path, ...(backup ? { backup } : {}), ...(removedFile !== undefined ? { removedFile } : {}) }
+  }
+  if (status === 'refused') {
+    const op = field(value, 'op'), code = field(value, 'code'), by = field(value, 'by'), path = field(value, 'path')
+    if ((op !== 'preview' && op !== 'write' && op !== 'undo') || typeof code !== 'string' || !CLIENT_CONFIG_ERROR_CODES.has(code)) return undefined
+    if (by !== undefined && (typeof by !== 'string' || !by)) return undefined
+    if (path !== undefined && (typeof path !== 'string' || !path)) return undefined
+    return { status, ...base, op, code: code as ClientConfigErrorCode, ...(by ? { by } : {}), ...(path ? { path } : {}) }
+  }
+  return undefined
+}
+
 /** Good: absent, or an own data property holding a positive count. Read from the descriptor, so no getter ever runs. */
 function hasBadReviewCount(grant: Fields): boolean {
   if (!('pendingReviewCount' in grant)) return false
@@ -593,9 +873,14 @@ declare module '@deepseek-ai/cordis' {
 
 const remoteService = `remote.${namespace}` as const
 const remoteServiceV4 = `remote:${namespace}` as const
-// Preserve legacy dot-key priority while safely supporting DSH 0.4.0's colon-separated `remote:<ns>` service key.
-const mountedRemote = (ctx: ClientContext): BridgeRemoteHandle | undefined =>
-  ctx.get(remoteService) ?? ctx.get(remoteServiceV4)
+// Legacy hosts may reject a key outside their service namespace.
+function mountedRemote(ctx: ClientContext): BridgeRemoteHandle | undefined {
+  try {
+    const current = ctx.get(remoteServiceV4)
+    if (current != null) return current
+  } catch { /* try the original name */ }
+  return ctx.get(remoteService)
+}
 
 // Unwrap Cordis's per-caller proxy so concurrent first mounts across sibling
 // fibers share one key on the underlying ClientRemoteService instance.

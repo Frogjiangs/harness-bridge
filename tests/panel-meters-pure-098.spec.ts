@@ -20,20 +20,20 @@ describe('轻度剪线架构边界：src/client/panel-meters.ts 独立无 DSH/Re
     expect(src).not.toMatch(/from\s+['"]react(?:-dom)?['"]/)
   })
 
-  it('summarizeFolded 精确汇总异类硬错误、同类硬错误和读取失败', () => {
-    const mk = (name: string, text: string, tone: 'err' | 'warn' | 'ok'): MeterModel => ({
+  it('summarizeFolded 精确汇总异类硬错误、同类硬错误和没读到用量', () => {
+    const mk = (name: string, text: string, tone: 'err' | 'warn' | 'muted' | 'ok'): MeterModel => ({
       name, status: { text, tone }, rows: [], facts: [], stale: false,
     })
-    expect(summarizeFolded([mk('Go 2', '密钥失效', 'err'), mk('Go 3', '没权限', 'err')]))
-      .toEqual({ text: '1 个密钥失效、1 个没权限', tone: 'err' })
-    expect(summarizeFolded([mk('Go 2', '密钥失效', 'err'), mk('Go 3', '密钥失效', 'err')]))
-      .toEqual({ text: '2 个密钥失效', tone: 'err' })
-    expect(summarizeFolded([mk('Go 2', '读取失败 · 点 ↻ 重试', 'warn'), mk('Go 3', '读取失败 · 点 ↻ 重试', 'warn')]))
-      .toEqual({ text: '2 个读取失败', tone: 'warn' })
-    expect(summarizeFolded([mk('Go 2', '已用完', 'warn'), mk('Go 3', '读取失败 · 点 ↻ 重试', 'warn')]))
-      .toEqual({ text: '1 个已用完、1 个读取失败', tone: 'warn' })
-    expect(summarizeFolded([mk('Go 2', '密钥失效', 'err'), mk('Go 3', '读取失败 · 点 ↻ 重试', 'warn'), mk('Go 4', '已用完', 'warn')]))
-      .toEqual({ text: '1 个密钥失效、1 个已用完、1 个读取失败', tone: 'err' })
+    expect(summarizeFolded([mk('Go 2', '密钥无效', 'err'), mk('Go 3', '没权限', 'err')]))
+      .toEqual({ text: '1 个密钥无效、1 个没权限', tone: 'err' })
+    expect(summarizeFolded([mk('Go 2', '密钥无效', 'err'), mk('Go 3', '密钥无效', 'err')]))
+      .toEqual({ text: '2 个密钥无效', tone: 'err' })
+    expect(summarizeFolded([mk('Go 2', '没读到用量，会自动再查', 'muted'), mk('Go 3', '没读到用量，会自动再查', 'muted')]))
+      .toEqual({ text: '2 个没读到用量', tone: 'muted' })
+    expect(summarizeFolded([mk('Go 2', '额度用完', 'warn'), mk('Go 3', '没读到用量，会自动再查', 'muted')]))
+      .toEqual({ text: '1 个额度用完、1 个没读到用量', tone: 'warn' })
+    expect(summarizeFolded([mk('Go 2', '密钥无效', 'err'), mk('Go 3', '没读到用量，会自动再查', 'muted'), mk('Go 4', '额度用完', 'warn')]))
+      .toEqual({ text: '1 个密钥无效、1 个额度用完、1 个没读到用量', tone: 'err' })
   })
 
   it('rawReasonCode / meterHardError / linesDown / remainingText / money 边界值稳定', () => {

@@ -34,7 +34,7 @@ function formatChars(count: number): string {
   return String(Math.max(0, Math.floor(count))).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 }
 
-const NOTICE_PREFIX = '\n\n…（输出已截断：'
+export const NOTICE_PREFIX = '\n\n…（输出已截断：'
 const CHARS_FOLLOWUP = '剩下的请用户到 DSH 那个会话看，或用同一个 sessionId 追问，让它分段发来或写进文件'
 const DUAL_FOLLOWUP = '请用户到 DSH 那个会话看已生成部分，并用同一个 sessionId 追问后续内容，让它分段发来或写进文件'
 const MAX_TOKENS_CORE = '模型达到单轮长度上限，可带同一 sessionId 续问获取后续内容'
@@ -47,9 +47,7 @@ function charsBody(maxTokens: boolean, originalChars?: number, shownChars?: numb
   return maxTokens ? `模型达到单轮长度上限，且${scope}；${DUAL_FOLLOWUP}` : `${scope}；${CHARS_FOLLOWUP}`
 }
 
-export const TRUNCATION_NOTICE = `${NOTICE_PREFIX}${charsBody(false)}）`
 export const MAX_TOKENS_NOTICE = `${NOTICE_PREFIX}${MAX_TOKENS_CORE}）`
-export const MAX_TOKENS_AND_CHARS_NOTICE = `${NOTICE_PREFIX}${charsBody(true)}）`
 
 // Legacy notices written by versions before 0.4.88 (16,000-char limit), kept so upgraded journals stay recognized.
 const LEGACY_TRUNCATION_NOTICE = '\n\n…（输出已截断：超过 16,000 字回传上限，完整回答保留在对应 DSH 会话中，可到 DSH 打开该会话查看全文）'
@@ -505,23 +503,27 @@ function redactSecrets(input: string): string {
   })
   out = out.replace(JWT_RE, REDACTED)
   out = out.replace(VENDOR_KEY_RE, REDACTED)
-  out = out.replace(KV_QUOTED_RE, (full, prefix: string, quote: string, value: string) => {
-    const keyPart = prefix.replace(/["'`:\s=]+/g, '')
-    if (NON_SECRET_KEY_RE.test(keyPart) || isPlaceholderValue(value)) return full
-    // Preserve Chinese prose inside quotes (e.g., `"password": "请输入管理员密码"`).
-    if (/[\u4E00-\u9FFF]/.test(value)) return full
-    return `${prefix}${quote}${REDACTED}${quote}`
-  })
-  out = out.replace(KV_UNQUOTED_RE, (full, prefix: string, value: string) => {
-    const keyPart = prefix.replace(/^--/, '').replace(/[:\s=]+/g, '')
-    const clean = value.replace(TRAILING_TOKEN_PUNCT_RE, '')
-    if (NON_SECRET_KEY_RE.test(keyPart) || clean.length < 8 || isPlaceholderValue(clean)) return full
-    return `${prefix}${redactTokenKeepingTrailingPunct(value)}`
-  })
-  out = out.replace(CLI_SPACE_SECRET_RE, (full, prefix: string, quote: string, value: string) => {
-    const clean = value.replace(TRAILING_TOKEN_PUNCT_RE, '')
-    return clean.length < 8 || isPlaceholderValue(clean) ? full : `${prefix}${quote}${redactTokenKeepingTrailingPunct(value)}${quote}`
-  })
+  // Every KV/CLI secret name below contains at least one of these words; skip the costly
+  // backtracking key-name patterns on Chinese prose and code that cannot possibly match.
+  if (/key|secret|token|pass/i.test(out)) {
+    out = out.replace(KV_QUOTED_RE, (full, prefix: string, quote: string, value: string) => {
+      const keyPart = prefix.replace(/["'`:\s=]+/g, '')
+      if (NON_SECRET_KEY_RE.test(keyPart) || isPlaceholderValue(value)) return full
+      // Preserve Chinese prose inside quotes (e.g., `"password": "请输入管理员密码"`).
+      if (/[\u4E00-\u9FFF]/.test(value)) return full
+      return `${prefix}${quote}${REDACTED}${quote}`
+    })
+    out = out.replace(KV_UNQUOTED_RE, (full, prefix: string, value: string) => {
+      const keyPart = prefix.replace(/^--/, '').replace(/[:\s=]+/g, '')
+      const clean = value.replace(TRAILING_TOKEN_PUNCT_RE, '')
+      if (NON_SECRET_KEY_RE.test(keyPart) || clean.length < 8 || isPlaceholderValue(clean)) return full
+      return `${prefix}${redactTokenKeepingTrailingPunct(value)}`
+    })
+    out = out.replace(CLI_SPACE_SECRET_RE, (full, prefix: string, quote: string, value: string) => {
+      const clean = value.replace(TRAILING_TOKEN_PUNCT_RE, '')
+      return clean.length < 8 || isPlaceholderValue(clean) ? full : `${prefix}${quote}${redactTokenKeepingTrailingPunct(value)}${quote}`
+    })
+  }
   return out
 }
 

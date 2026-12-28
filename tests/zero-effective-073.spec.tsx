@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { BridgePanel } from '../src/client/BridgePanel.tsx'
-import { enabledLiveView, FULL_HOST_NO_FLASH, T0, textOf } from './r6/first-run/harness.tsx'
+import { enabledLiveView, FULL_HOST_NO_FLASH, T0, textOf } from './suites/first-run/harness.tsx'
 
 it.each([9999, 5])('Smart Flash 未加载时保留已存上限 %i，并发提示和排队行都不宣称能跑 1 个', max => {
   const view = enabledLiveView({

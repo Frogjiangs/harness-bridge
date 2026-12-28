@@ -1,7 +1,7 @@
 /**
  * Cross-platform deploy-desktop.mjs support (P0-4: macOS darwin & Linux linux)
  * and P1-3 --backup-dir auto-creation + POSIX hardening.
- * Runs directly on a Linux test host without touching daily DSH or Windows-only tools.
+ * Runs directly in isolated Linux CI without touching daily DSH or Windows-only tools.
  */
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import {
@@ -45,7 +45,7 @@ beforeAll(async () => {
 
 const PROJECT = fileURLToPath(new URL('..', import.meta.url))
 const DEPLOY_SCRIPT = join(PROJECT, 'scripts', 'deploy-desktop.mjs')
-const RC3_TEST = join(PROJECT, 'tests', 'r6', 'deploy', 'deploy-desktop-rc3.test.mjs')
+const RC3_TEST = join(PROJECT, 'tests', 'suites', 'deploy', 'deploy-desktop-rc3.test.mjs')
 
 const HOST = '@deepseek-ai/dsh-desktop-host'
 const FLASH = '@personal/dsh-smart-flash'
@@ -729,6 +729,57 @@ describe('P0-4 · 三平台运行中 DSH 进程拦截、ps 降级守卫与不支
     expect(parsePosixDesktopPids(sample, { selfPid: 999 })).toEqual([101, 102, 103, 104, 105])
   })
 
+  it('desktopPids 与 parsePosixDesktopPids 双列无截断查询（pid=,args= 与 pid=,comm=）识别 macOS 主进程/Helper 并去重排序', () => {
+    const calls: string[][] = []
+    const argsOut = [
+      '  305 /Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness --flag',
+      '  302 /Applications/DeepSeek Harness.app/Contents/Frameworks/DeepSeek Harness Helper (GPU).app/Contents/MacOS/DeepSeek Harness Helper (GPU) --type=gpu-process',
+      '  308 /Users/alice/My Apps/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness --no-sandbox',
+      '  309 electron-main --type=browser',
+      '  301 /opt/deepseek-harness/deepseek-harness --no-sandbox',
+      '  304 /opt/DeepSeek Harness/deepseek-harness --no-sandbox',
+      '  401 /usr/bin/deepseek-harness-extra --unrelated',
+      '  402 /Applications/DeepSeek Harness.app/Contents/Resources/runtime/primary-runtime/dependencies/node/bin/node ~/.local/share/dsh-bridge/connector/current/dsh-bridge.mjs',
+      '  403 /bin/zsh -c "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness"',
+      '  404 grep deepseek-harness',
+      '  405 /Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness-extra --unrelated',
+      `  ${process.pid} /Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness`,
+    ].join('\n')
+    // On macOS, placing comm= as the last column prevents 16-char truncation (returns full binary path).
+    const commOut = [
+      '  305 /Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness',
+      '  302 /Applications/DeepSeek Harness.app/Contents/Frameworks/DeepSeek Harness Helper (GPU).app/Contents/MacOS/DeepSeek Harness Helper (GPU)',
+      '  308 /Users/alice/My Apps/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness',
+      '  309 /Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness',
+      '  301 MainThread',
+      '  304 deepseek-harnes',
+      '  401 deepseek-harnes',
+      '  402 /Applications/DeepSeek Harness.app/Contents/Resources/runtime/primary-runtime/dependencies/node/bin/node',
+      '  403 /bin/zsh',
+      '  404 /usr/bin/grep',
+      '  405 /Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness-extra',
+      `  ${process.pid} /Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness`,
+    ].join('\n')
+
+    const detected = desktopPids('darwin', {
+      runPs: (psArgs: string[]) => {
+        calls.push(psArgs)
+        const spec = psArgs.at(-1)
+        if (spec === 'pid=,args=') return argsOut
+        if (spec === 'pid=,comm=') return commOut
+        throw new Error(`unexpected ps args: ${JSON.stringify(psArgs)}`)
+      },
+    })
+    expect(calls).toEqual([
+      ['-ww', '-eo', 'pid=,args='],
+      ['-ww', '-eo', 'pid=,comm='],
+    ])
+    expect(detected).toEqual([301, 302, 304, 305, 308, 309])
+
+    // Direct dual-column parse with explicit selfPid also deduplicates and sorts ascending.
+    expect(parsePosixDesktopPids(argsOut, { commOutput: commOut, selfPid: 305 })).toEqual([301, 302, 304, 308, 309, process.pid].sort((a, b) => a - b))
+  })
+
   it('POSIX 下 ps 不可用时降级提示并仍由 profiles/desktop/lock 严格拦截运行中的 DSH', async () => {
     const f = makeXplatFixture({ targetPlatform: 'linux', layout: 'unpacked' })
     const missingPs = () => desktopPids('linux', {
@@ -783,8 +834,11 @@ describe('P0-4 · 三平台运行中 DSH 进程拦截、ps 降级守卫与不支
 describe('P0-4 & P1-3 · 跨平台路径大小写、DSH_HOME 提示、--backup-dir 安全校验与 POSIX symlink 防护', () => {
   it('路径包含判断在 Windows 大小写无关、在 POSIX 区分大小写，且 DSH_HOME 提示按平台区分', async () => {
     expect(pathContains('/tmp/Root/DSH-Home', '/tmp/root/dsh-home/backup', 'win32')).toBe(true)
-    expect(pathContains('/tmp/Root/DSH-Home', '/tmp/root/dsh-home/backup', 'linux')).toBe(false)
-    expect(pathContains('/tmp/Root/DSH-Home', '/tmp/root/dsh-home/backup', 'darwin')).toBe(false)
+    // path.relative ignores case on a Windows machine, whatever platform is asked about.
+    if (process.platform !== 'win32') {
+      expect(pathContains('/tmp/Root/DSH-Home', '/tmp/root/dsh-home/backup', 'linux')).toBe(false)
+      expect(pathContains('/tmp/Root/DSH-Home', '/tmp/root/dsh-home/backup', 'darwin')).toBe(false)
+    }
     expect(pathContains('/tmp/Root/DSH-Home', '/tmp/Root/DSH-Home/backup', 'linux')).toBe(true)
     expect(pathContains('/tmp/Root/DSH-Home', '/tmp/Root/DSH-Home2/backup', 'win32')).toBe(false)
 
@@ -835,12 +889,13 @@ describe('P0-4 & P1-3 · 跨平台路径大小写、DSH_HOME 提示、--backup-d
     const outsideDir = join(f.root, 'outside-real')
     mkdirSync(outsideDir, { recursive: true })
     const symToOutside = join(f.root, 'sym-backup')
-    symlinkSync(outsideDir, symToOutside, 'dir')
+    // 'junction' needs no special rights on Windows and means nothing elsewhere.
+    symlinkSync(outsideDir, symToOutside, 'junction')
     await expect(deployDesktop(['install', '--apply', ...withBackup(symToOutside)], opts)).rejects.toMatchObject({ code: 'BACKUP_LOCATION' })
 
     // 3. Dangling symlink -> BACKUP_LOCATION
     const danglingSym = join(f.root, 'dangling-backup')
-    symlinkSync(join(f.root, 'does-not-exist-target'), danglingSym, 'dir')
+    symlinkSync(join(f.root, 'does-not-exist-target'), danglingSym, 'junction')
     await expect(deployDesktop(['install', '--apply', ...withBackup(danglingSym)], opts)).rejects.toMatchObject({ code: 'BACKUP_LOCATION' })
 
     // 4. Non-existent directory inside DSH_HOME -> BACKUP_LOCATION and never created
@@ -855,7 +910,7 @@ describe('P0-4 & P1-3 · 跨平台路径大小写、DSH_HOME 提示、--backup-d
 
     // 6. Non-existent directory under a symlink pointing into DSH_HOME -> BACKUP_LOCATION and never created
     const symToHome = join(f.root, 'sym-to-home')
-    symlinkSync(f.home, symToHome, 'dir')
+    symlinkSync(f.home, symToHome, 'junction')
     const escapedInsideHome = join(symToHome, 'sneaky-backups')
     await expect(deployDesktop(['install', '--apply', ...withBackup(escapedInsideHome)], opts)).rejects.toMatchObject({ code: 'BACKUP_LOCATION' })
     expect(existsSync(join(f.home, 'sneaky-backups'))).toBe(false)
@@ -897,7 +952,7 @@ describe('P0-4 & P1-3 · 跨平台路径大小写、DSH_HOME 提示、--backup-d
     expect(readJson(victim)).toEqual({ untouched: true })
   })
 
-  it('Opus 5.6 二审 #1：装桥后单独升级 Smart Flash（0.6.12 → 0.6.13），再回退桥不误报 PRESERVATION 且正确还原连接器', async () => {
+  it('回归复核 #1：装桥后单独升级 Smart Flash（0.6.12 → 0.6.13），再回退桥不误报 PRESERVATION 且正确还原连接器', async () => {
     const f = makeXplatFixture({
       targetPlatform: 'linux',
       layout: 'unpacked',

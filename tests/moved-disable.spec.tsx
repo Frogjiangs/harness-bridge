@@ -2,7 +2,7 @@
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import {
   T0, buttonNamed, enabledLiveView, kvValue, liveView, mountRealDock, openManage, press, textOf,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 afterEach(() => { vi.useRealTimers() })
 
@@ -38,7 +38,7 @@ it('A 打开停用确认后授权移到 B，按回执告知 A 已停用，不误
   const dialog = dock.dialog()
   await openManage(dialog)
   expect(kvValue(dialog, '已记住会话')).toBe('当前会话')
-  await press(buttonNamed(dialog, '停用桥接'))
+  await press(buttonNamed(dialog, '停用并撤销全部授权'))
   const confirm = buttonNamed(dialog, '确认停用')
   expect(dock.calls.filter(call => call.action.kind !== 'read')).toEqual([])
 

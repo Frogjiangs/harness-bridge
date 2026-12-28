@@ -2,7 +2,7 @@
 import { expect, it, onTestFinished } from 'vitest'
 import {
   T0, buttonNamed, enabledLiveView, hasButton, mountRealDock, press, textOf,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 function desktopView(stopping: boolean) {
   const workers = ['核对目录', '检查日志', '整理结果'].map((title, i) => ({

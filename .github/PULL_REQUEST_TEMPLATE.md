@@ -20,7 +20,7 @@
 
 ## How this was verified
 
-<!-- List the commands you ran and the result, plus any manual steps in the real DSH panel or T3. If an environment limitation prevented a check, say so plainly. -->
+<!-- List the commands you ran and the result, plus any manual steps in the real DSH panel or a coding tool. If an environment limitation prevented a check, say so plainly. -->
 
 ```bash
 pnpm run check
@@ -36,17 +36,17 @@ pnpm test
 
 - [ ] `pnpm run check` passes (host, scripts, and client type-check).
 - [ ] `pnpm test` passes (Vitest runs in temp directories / simulation mode only — never against a real `DSH_HOME`, real subscription account, or real workspace).
-- [ ] I did not use `desktop-session.mjs --send-once` or any real subscription dispatch in tests or CI.
+- [ ] I did not use any real subscription dispatch in tests or CI.
 - [ ] Core modules and pure UI components add **zero runtime (value) imports of `@deepseek-ai/*`** (type-only imports are fine). Host coupling stays in the existing adapter/entry files.
 - [ ] No new release-breaking coupling: simulation entry points (`0.1.0-sim.2` modules, tests, fixtures) are not shipped or wired into release packages.
 
 ### Security boundaries and redaction
 
 - [ ] **Read-only by default**: first pairing still grants read-only access only; send, cancel, parallel dispatch, route switching, and folder selection still require explicit owner authorization in the DSH panel.
-- [ ] **Manual pairing code**: the 6-digit confirmation code is still typed and confirmed by the owner in DSH; T3 cannot confirm pairing or grant permissions on the owner's behalf.
+- [ ] **Manual pairing code**: the 6-digit confirmation code is still typed and confirmed by the owner in DSH; the connected tool cannot confirm pairing or grant permissions on the owner's behalf.
 - [ ] **Pending-Review resend gate**: an `uncertain` task still stops the affected session from accepting new tasks; nothing is resent automatically, a new `requestId` does not release the gate, and lifting the pause does not mark the task as succeeded.
 - [ ] **Local IPC and path hardening**: no TCP port or network listener is introduced; working-folder and authorization path / symlink validation is preserved.
-- [ ] **Sensitive-field redaction**: diagnostics (`doctor.mjs --export`, health reports, traces, errors) still expose whitelisted fields only — no task text, model answers, reasoning content, pairing codes, connection names, session IDs, tokens, or absolute paths.
+- [ ] **Sensitive-field redaction**: diagnostics (`doctor.mjs --report`, health reports, traces, errors) still expose whitelisted fields only — no task text, model answers, reasoning content, pairing codes, connection names, session IDs, tokens, or absolute paths.
 - [ ] If this PR touches any security boundary above, the description explains the threat model and the tests covering it.
 
 ### Hygiene and compatibility

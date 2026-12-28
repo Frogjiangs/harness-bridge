@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { BridgePanel, type BridgeView, type PanelAction } from '../src/client/BridgePanel.tsx'
 import {
   T0, buttonNamed, enabledLiveView, hasButton, mountRealDock, openManage, press, settleMicrotasks, textOf,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 const OTHER_SESSION_ID = 'other-enabled-session-083'
 const MAIN_SESSION_ID = 'main-remembered-session-083'

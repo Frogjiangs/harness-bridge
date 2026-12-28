@@ -87,7 +87,7 @@ function headings(host: HTMLElement) {
   return ['[data-hb="title"]', '.hb-usage h3', '.hb-jobs-section h3'].map(s => textOf(find(host, s)))
 }
 
-const zhHeadings = ['T3 任务桥接', '订阅剩余', '任务']
+const zhHeadings = ['任务桥接', '订阅剩余', '任务']
 
 describe('Bridge UI locale selection', () => {
   it('defaults to Chinese without an explicit language or saved preference', () => {
@@ -120,7 +120,7 @@ describe('Bridge UI locale selection', () => {
     expect(textOf(find(host, TOGGLE))).toContain('中文')
     expectEnglish(host)
     const translated = headings(host)
-    expect(translated[0]).toMatch(/T3.*bridge/i)
+    expect(translated[0]).toMatch(/^task bridge$/i)
     expect(translated[1]).toMatch(/[A-Za-z]/)
     expect(translated[2]).toMatch(/tasks|jobs/i)
     await press(find(host, TOGGLE))
@@ -174,6 +174,7 @@ describe('English panel text', () => {
     const usage = find(host, '.hb-usage')
     expect(textOf(find(usage, '.hb-meter-group-name'))).toContain('OpenCode Go')
     expect([...usage.querySelectorAll('.hb-meter-compact-name')].map(textOf)).toEqual(['Primary', 'Backup'])
+    expect([...usage.querySelectorAll<HTMLElement>('.hb-meter-bar--slim .hb-bar-fill')].map(el => el.style.width)).toEqual(['82%', '95%'])
     const ollama = find(usage, '.hb-meter-name').closest('.hb-meter')!
     expect(textOf(ollama)).toContain('Ollama Cloud')
     expect(find(ollama, '.hb-bar-fill').style.width).toBe('80%')
@@ -203,6 +204,32 @@ describe('English panel text', () => {
     await press(folded)
     expect(folded.getAttribute('aria-expanded')).toBe('true')
     expect([...host.querySelectorAll('.hb-meter-expand .hb-meter-compact-name')].map(textOf)).toEqual(['Primary', 'Backup'])
+    expectEnglish(host)
+  })
+
+  it('keeps the new meter labels and warning counts in English when accounts expand', async () => {
+    const host = mountPanel({
+      route: {
+        simulation: false, protocol: 1, mode: 'auto', subscriptionRoutes: ['go'], meters: { go: goMeter(18) },
+        accounts: [
+          { route: 'go', group: 'a', label: 'Key', meter: { eligible: false, reason: 'HTTP_401' } },
+          { route: 'go', group: 'b', label: 'Model', meter: { eligible: false, reason: 'HTTP_404' } },
+          { route: 'go', group: 'c', label: 'Empty', meter: goMeter(100, false) },
+          { route: 'go', group: 'd', label: 'Read', meter: { eligible: false, readFailed: true } },
+          { route: 'go', group: 'e', label: 'Old', meter: { ...goMeter(20), stale: true } },
+        ],
+      },
+    })
+    const usage = find(host, '.hb-usage')
+    expect(textOf(usage)).toContain('1/5 exhausted')
+    const more = find(usage, 'button.hb-meter-compact')
+    expect(textOf(more)).toContain('1 exhausted')
+    expect(textOf(more)).toContain('1 unread')
+    expectEnglish(host)
+    await press(more)
+    for (const label of ['Invalid key', 'Model not found', 'Quota exhausted', 'Usage unavailable · Will retry automatically', 'Stale']) {
+      expect(textOf(usage)).toContain(label)
+    }
     expectEnglish(host)
   })
 
@@ -257,7 +284,7 @@ describe('English panel text', () => {
   })
 
   it.each(['HTTP_429', 'UPSTREAM_TIMEOUT', 'OWNER_JOINED'])('F · expands the timeline and explains %s', async error => {
-    const host = mount(<TraceView compact trace={{
+    const host = mount(<TraceView trace={{
       id: 'trace-example', state: 'failed', error,
       steps: [
         { phase: 'queued', at: T0 - 5_000 }, { phase: 'running', at: T0 - 4_000 },

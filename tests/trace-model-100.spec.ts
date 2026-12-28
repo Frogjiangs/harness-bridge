@@ -14,7 +14,7 @@ import {
   formatClockShort,
   formatDuration,
   formatWait,
-  resolveCompactEndpoint,
+  resolveEndpoint,
   safeEndpoint,
   safeId,
   traceErrorLabel,
@@ -26,11 +26,10 @@ const T0 = Date.UTC(2026, 11, 27, 1, 0, 0)
 const NEW_CODES = [
   // Auth / credentials / login
   'AUTH', 'AUTH_FAILED', 'UNAUTHORIZED', 'INVALID_API_KEY', 'INVALID_CREDENTIAL', 'MISSING_CREDENTIAL',
-  'ACCOUNT_SIGN_IN_REQUIRED', 'ACCOUNT_SIGNED_OUT',
   // Permission / region
   'FORBIDDEN', 'PERMISSION_DENIED', 'REGION_UNAVAILABLE',
   // Billing / balance / quota / protection / rate
-  'INSUFFICIENT_BALANCE', 'PAYMENT_REQUIRED', 'BILLING', 'OFFICIAL_BALANCE_INSUFFICIENT', 'PAYG_NOT_APPROVED',
+  'INSUFFICIENT_BALANCE', 'PAYMENT_REQUIRED', 'BILLING', 'PAYG_NOT_APPROVED',
   'QUOTA', 'ACCOUNT_QUOTA', 'RATE_LIMIT', 'PROTECTION_LINE', 'AT_PROTECTION_LINE',
   // Provider / model / route view
   'PROVIDER_NOT_CONFIGURED', 'PROVIDER_REMOVED', 'LIVE_VIEW_INVALID',
@@ -57,11 +56,13 @@ const REQUIRED_EXISTING_CODES = [
 ] as const
 
 describe('1. 轻度剪线架构边界：src/client/trace-model.ts 零外部运行时依赖', () => {
-  it('trace-model.ts 存在且零导入，不依赖 React / DOM / DSH / CSS / Node；TraceView.tsx 轻量渲染且保留公开导出', () => {
+  it('trace-model.ts 存在且只导入 ../protocol.ts，不依赖 React / DOM / DSH / CSS / Node；TraceView.tsx 轻量渲染且保留公开导出', () => {
     const modelFile = fileURLToPath(new URL('../src/client/trace-model.ts', import.meta.url))
     expect(existsSync(modelFile)).toBe(true)
     const modelSrc = readFileSync(modelFile, 'utf8')
-    expect([...modelSrc.matchAll(/^import\s/gm)]).toEqual([])
+    expect([...modelSrc.matchAll(/^import\s[^'"]*['"]([^'"]+)['"]/gm)].map(m => m[1])).toEqual(['../protocol.ts'])
+    const protocolSrc = readFileSync(fileURLToPath(new URL('../src/protocol.ts', import.meta.url)), 'utf8')
+    expect([...protocolSrc.matchAll(/^import\s/gm)]).toEqual([])
     expect(modelSrc).not.toMatch(/from\s+['"]@deepseek-ai\//)
     expect(modelSrc).not.toMatch(/from\s+['"]react(?:-dom)?['"]/)
     expect(modelSrc).not.toMatch(/from\s+['"]node:/)
@@ -108,7 +109,7 @@ describe('2. Smart Flash 0.6.11 与 Bridge 0.4.96 公开错误码全量覆盖且
 
     expect(classifyError('REGION_UNAVAILABLE')?.label).toContain('地区不可用')
     expect(classifyError('SERVICE_HTTP_402')?.label).toBe('余额不足')
-    expect(classifyError('SERVICE_HTTP_404')?.label).toBe('模型名不对')
+    expect(classifyError('SERVICE_HTTP_404')?.label).toBe('找不到模型')
     expect(classifyError('SERVICE_HTTP_504')).toMatchObject({
       known: true, code: 'SERVICE_HTTP_504', timeout: true, label: '上游网关超时（HTTP 504）',
     })
@@ -157,7 +158,7 @@ describe('2. Smart Flash 0.6.11 与 Bridge 0.4.96 公开错误码全量覆盖且
 })
 
 describe('3. buildTraceModel 纯模型边界：缺口 / 超时 / 冲突 / 等待 / 脱敏', () => {
-  it('缺口（gap）、空步骤、无效时间戳与时钟倒序绝不伪造 0 ms，准确标注未知与时间异常', () => {
+  it('缺口（gap）、空步骤、无效时间戳与时钟倒序绝不伪造 0 ms，准确标注未记录与时间有误', () => {
     const gapped = buildTraceModel({
       id: 'job-gap-100',
       state: 'completed',
@@ -171,15 +172,10 @@ describe('3. buildTraceModel 纯模型边界：缺口 / 超时 / 冲突 / 等待
     }, T0 + 5_000)
     expect(gapped).not.toBeNull()
     expect(gapped!.gap).toBe(true)
-    expect(gapped!.badges).toEqual([{ label: '记录有空缺', tone: 'warn' }])
     expect(gapped!.nextTone).toBe('warn')
-    expect(gapped!.metrics.map(m => [m.key, m.value])).toEqual([
-      ['queue', '未知'],
-      ['first-output', '已到达（耗时未知）'],
-      ['exec', '未知'],
-      ['total', '未知'],
-    ])
-    expect(gapped!.compactFacts).toEqual(['排队 未记录', '执行 未记录'])
+    expect(gapped!.facts).toEqual(['排队 未记录', '执行 未记录'])
+    expect(gapped!.rows.map(r => r.at)).toEqual([null, null, null, null])
+    expect(gapped!.rows.find(r => r.key === 'first-output')?.detail).toBe('已收到首个有效输出（首响耗时未知）')
 
     const skewed = buildTraceModel({
       id: 'job-skew-100',
@@ -191,8 +187,9 @@ describe('3. buildTraceModel 纯模型边界：缺口 / 超时 / 冲突 / 等待
         { phase: 'completed', at: T0 + 500 },
       ],
     }, T0 + 5_000)
-    expect(skewed!.metrics.every(m => m.value === '未知（时间异常）' && m.tone === 'warn')).toBe(true)
-    expect(skewed!.compactFacts).toEqual(['排队 时间有误', '执行 时间有误'])
+    expect(skewed!.facts).toEqual(['排队 时间有误', '执行 时间有误'])
+    expect(skewed!.rows.find(r => r.key === 'running')?.detail).toContain('耗时异常，按未知处理')
+    expect(skewed!.rows.find(r => r.key === 'first-output')?.detail).toContain('耗时异常，按未知处理')
   })
 
   it('超时绝不判为成功（即使 state=completed）；新超时码 UND_ERR_CONNECT_TIMEOUT / SERVICE_HTTP_504 同样拦截', () => {
@@ -211,7 +208,7 @@ describe('3. buildTraceModel 纯模型边界：缺口 / 超时 / 冲突 / 等待
       expect(m!.hasConflict, error).toBe(true)
       expect(m!.effectiveState, error).toBe('timeout')
       expect(m!.tone, error).toBe('warn')
-      expect(m!.statusLabel, error).toBe('已超时（不计为成功）')
+      expect(m!.rows.at(-1)?.title, error).toBe('超时未确认（不计为成功）')
       expect(m!.nextStep, error).toContain('不能视作成功')
     }
 
@@ -237,7 +234,7 @@ describe('3. buildTraceModel 纯模型边界：缺口 / 超时 / 冲突 / 等待
     expect(stepConflict!.hasConflict).toBe(true)
     expect(stepConflict!.effectiveState).toBe('uncertain')
     expect(stepConflict!.tone).toBe('warn')
-    expect(stepConflict!.statusLabel).toBe('已结束（含异常，待核实）')
+    expect(stepConflict!.rows.at(-1)).toMatchObject({ title: '结束（含异常记录）', kind: 'warn' })
     expect(stepConflict!.errorFact?.label).toBe('时间线终态与任务状态不一致')
 
     const errConflict = buildTraceModel({
@@ -273,14 +270,14 @@ describe('3. buildTraceModel 纯模型边界：缺口 / 超时 / 冲突 / 等待
       state: 'running',
       steps: [{ phase: 'queued', at: T0 }, { phase: 'waiting', at: T0 + 500 }, { phase: 'running', at: T0 + 500 }],
     }, T0 + 600)!
-    expect(sameMsBefore.rows.map(r => r.title)).toEqual(['排队', '等会话空闲', '开始执行', '首个输出', '结束'])
+    expect(sameMsBefore.rows.map(r => r.title)).toEqual(['排队', '等会话空闲', '开始执行'])
 
     const sameMsAfter = buildTraceModel({
       id: 'job-w-after',
       state: 'running',
       steps: [{ phase: 'queued', at: T0 }, { phase: 'running', at: T0 + 500 }, { phase: 'waiting', at: T0 + 500 }],
     }, T0 + 600)!
-    expect(sameMsAfter.rows.map(r => r.title)).toEqual(['排队', '开始执行', '等线路', '首个输出', '结束'])
+    expect(sameMsAfter.rows.map(r => r.title)).toEqual(['排队', '开始执行', '等线路'])
   })
 
   it('严格脱敏边界：拒绝原型继承、密钥前缀、私密字段、未知阶段，并有界处理超长 steps 与非法入参', () => {
@@ -297,8 +294,8 @@ describe('3. buildTraceModel 纯模型边界：缺口 / 超时 / 冲突 / 等待
       expect(safeId(token)).toBeNull()
       expect(safeEndpoint(token)).toBeNull()
     }
-    expect(resolveCompactEndpoint(fakeSk, { endpoint: 'go-1' })).toBe('go-1')
-    expect(resolveCompactEndpoint('ollama-1', { endpoint: 'go-1' })).toBe('ollama-1')
+    expect(resolveEndpoint(fakeSk, { endpoint: 'go-1' })).toBe('go-1')
+    expect(resolveEndpoint('ollama-1', { endpoint: 'go-1' })).toBe('ollama-1')
 
     const proto = { id: 'proto-id', error: 'TIMEOUT', gap: true }
     const hostile = Object.assign(Object.create(proto), {
@@ -331,7 +328,7 @@ describe('3. buildTraceModel 纯模型边界：缺口 / 超时 / 冲突 / 等待
     }))
     const bounded = buildTraceModel({ id: 'job-max', state: 'running', steps: hugeSteps }, T0 + 10_000)!
     expect(bounded.safeId).toBe('job-max')
-    expect(bounded.metrics.find(m => m.key === 'queue')?.value).toBe('10 ms')
+    expect(bounded.facts[0]).toBe('排队 10 ms')
     expect(JSON.stringify(bounded)).not.toContain('noise_phase')
   })
 

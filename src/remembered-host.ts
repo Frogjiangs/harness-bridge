@@ -1,6 +1,7 @@
 import type {Context} from '@deepseek-ai/cordis'
 import type {SessionId} from '@deepseek-ai/dsh-session/types'
 import {isIP} from 'node:net'
+import {grantScope} from './grant-scope.ts'
 import {
   devicePipe, forgetDevice, loadDevice, stillEnrolled, summarizeDevice,
   type Device, type DeviceSummary,
@@ -13,14 +14,19 @@ export class DeviceBinding {
   readonly peers=new Set<string>()
   private activation?: Promise<void>
   private withdrawn=false
-  constructor(private readonly dir:string, readonly device:Device) {}
+  constructor(private readonly dir:string, readonly device:Device,readonly profile?:string) {}
   get sessionId(){return this.device.sessionId}
   get name(){return devicePipe(this.device)}
   get write(){return this.device.write}
   get key(){return this.device.key}
   get rememberedAt(){return this.device.rememberedAt}
   get summary():DeviceSummary{return summarizeDevice(this.device)}
-  current(){return !this.withdrawn && stillEnrolled(this.dir,this.device)}
+  /** A profile selects the record. Only its enrolled ID identifies the grant across sockets. */
+  scopeFor(hostId:string,direction:string){
+    if(this.profile===undefined)return 'live:'+this.sessionId
+    return grantScope({hostId,direction,grantId:this.device.id,bindingId:this.sessionId})
+  }
+  current(){return !this.withdrawn && stillEnrolled(this.dir,this.device,this.profile)}
   accept(id:string){
     if(!this.current())return false
     this.peers.add(id)
@@ -38,7 +44,7 @@ export class DeviceBinding {
   /** Revoke this binding and CAS-remove its disk record. */
   revoke(){
     this.withdraw()
-    forgetDevice(this.dir,this.device)
+    forgetDevice(this.dir,this.device,this.profile)
   }
   /** Only an authorized new send or explicit routing action can open the
    * named session. A connection, health probe, history read or old ID cannot. */
@@ -73,9 +79,9 @@ export function canUseRememberedHost(ctx:Context):boolean {
 }
 
 /** No local file is interpreted as authority by a remote/trusted-host deployment. */
-export function rememberedBinding(ctx:Context,dir:string):DeviceBinding|undefined {
+export function rememberedBinding(ctx:Context,dir:string,profile?:string):DeviceBinding|undefined {
   if(!canUseRememberedHost(ctx))return
-  const device=loadDevice(dir)
+  const device=loadDevice(dir,profile)
   if(!device)return
-  return new DeviceBinding(dir,device)
+  return new DeviceBinding(dir,device,profile)
 }

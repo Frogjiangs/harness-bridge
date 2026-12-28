@@ -6,7 +6,7 @@ import { createDesktopHost, type DesktopPort } from '../src/desktop.ts'
 import { listenLocal, type ListenLocalOptions, type LocalListener } from '../src/local-link.ts'
 import { enrollDevice, loadDevice } from '../src/remembered-device.ts'
 import { JobStore } from '../src/store.ts'
-import { closeAll, journal } from './r6/tasks/kit.ts'
+import { closeAll, journal } from './suites/tasks/kit.ts'
 
 vi.mock('../src/local-link.ts', async original => ({
   ...await original<typeof import('../src/local-link.ts')>(),

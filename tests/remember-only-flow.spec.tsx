@@ -8,8 +8,8 @@ import { createDesktopHost, type DesktopPort } from '../src/desktop.ts'
 import type { ListenLocalOptions } from '../src/local-link.ts'
 import { deviceRecordPath, saveDevice } from '../src/remembered-device.ts'
 import { JobStore } from '../src/store.ts'
-import { buttonNamed, hasButton, mountRealDock, openManage, press, textOf } from './r6/first-run/harness.tsx'
-import { closeAll, journal } from './r6/tasks/kit.ts'
+import { buttonNamed, hasButton, mountRealDock, openManage, press, textOf } from './suites/first-run/harness.tsx'
+import { closeAll, journal } from './suites/tasks/kit.ts'
 
 vi.mock('../src/desktop-remote.ts', () => ({ registerRemote() {} }))
 

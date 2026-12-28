@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import type { BridgeView, PanelAction } from '../src/client/BridgePanel.tsx'
-import { T0, buttonNamed, enabledLiveView, mountRealDock, press, textOf, typeNative } from './r6/first-run/harness.tsx'
+import { T0, buttonNamed, enabledLiveView, mountRealDock, press, textOf, typeNative } from './suites/first-run/harness.tsx'
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {

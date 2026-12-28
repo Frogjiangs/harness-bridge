@@ -22,11 +22,10 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { createDesktopHost, type DesktopHostOptions, type DesktopPort } from './desktop.ts'
 import { liveDesktopAgent } from './live-agent.ts'
-import { SUBSCRIPTIONS_SERVICE, isLivePick, liveRoute, subscriptionsOf, type LiveRouteView, type SmartFlashSubscriptions } from './live-service.ts'
+import { FLASH_LINE_LIMIT, SUBSCRIPTIONS_SERVICE, isLivePick, liveRoute, subscriptionsOf, type LiveRouteView, type SmartFlashSubscriptions } from './live-service.ts'
 export type { SmartFlashSubscriptions } from './live-service.ts'
 import { isValidPick } from './protocol.ts'
 import type { JobStore } from './store.ts'
-import { PARALLEL_MAX } from './workers.ts'
 
 /** Job scope prefix of the live host. The simulation host uses `desktop:`. */
 export const LIVE_SCOPE = 'live:'
@@ -68,36 +67,45 @@ export type LiveDesktopPort = DesktopPort & {
 export function createLiveDesktopPort(
   ctx: Context,
   now = Date.now,
-  extra: Pick<DesktopPort, 'workerHost' | 'flashTotal'> = {},
+  extra: Pick<DesktopPort, 'workerHost' | 'flashTotal'> & { workedIn?: (sessionId: string) => boolean } = {},
 ): LiveDesktopPort {
   const subscriptions = () => subscriptionsOf(ctx)
-  const lineCache = new Map<string, { at: number; total: number | undefined; servesT3: boolean | undefined; version: number | undefined }>()
+  type Capacity = { total?: number; availableLines?: number }
+  const lineCache = new Map<string, Capacity & { at: number; version: number | undefined }>()
+  let lineService: ReturnType<typeof subscriptionsOf>
 
-  function readCachedProjection(sessionId: string): { total: number | undefined; servesT3: boolean | undefined } {
-    const service = subscriptions()
-    if (service === undefined) {
-      lineCache.clear()
-      return { total: undefined, servesT3: undefined }
+  function resetLines(): void {
+    lineService = undefined
+    lineCache.clear()
+  }
+
+  function readCachedProjection(sessionId: string): Capacity {
+    if (closed) return {}
+    // Manual pairings have no capacity listener. A reload can reuse the very same linesVersion.
+    if (!lineService?.isCurrent()) {
+      resetLines()
+      lineService = subscriptions()
     }
+    const service = lineService
+    if (service === undefined) return {}
     const at = now()
     let version: number | undefined
     try { version = service.linesVersion?.() } catch { version = undefined }
     const cached = lineCache.get(sessionId)
     if (cached !== undefined && at >= cached.at && at - cached.at < LINES_TTL_MS && cached.version === version) {
-      return { total: cached.total, servesT3: cached.servesT3 }
+      return cached
     }
-    let total: number | undefined
-    let servesT3: boolean | undefined
+    const reading: Capacity = {}
     let view: unknown
     try { view = service.view(sessionId) } catch { view = undefined }
     if (view !== undefined && !pending(view) && typeof view === 'object' && view !== null) {
-      const lines = (view as { lines?: unknown }).lines
-      if (typeof lines === 'number' && Number.isInteger(lines) && lines > 0 && lines <= PARALLEL_MAX) total = lines
-      const flag = (view as { officialBalanceServesT3?: unknown }).officialBalanceServesT3
-      if (typeof flag === 'boolean') servesT3 = flag
+      const { lines, availableLines } = view as Record<string, unknown>
+      if (typeof availableLines === 'number' && Number.isSafeInteger(availableLines) && availableLines >= 0) {
+        reading.availableLines = reading.total = availableLines
+      } else if (typeof lines === 'number' && Number.isInteger(lines) && lines > 0 && lines <= FLASH_LINE_LIMIT) reading.total = lines
     }
-    lineCache.set(sessionId, { at, total, servesT3, version })
-    return { total, servesT3 }
+    lineCache.set(sessionId, { at, version, ...reading })
+    return reading
   }
 
   // 0.2.21 C3: single coalesced subscription to Smart Flash's `onLinesChanged`, rebound across Flash reloads.
@@ -130,16 +138,14 @@ export function createLiveDesktopPort(
     const stop = stopLines
     stopLines = undefined
     try { stop?.() } catch { /* already withdrawn */ }
+    resetLines()
   }
 
   function bindLines(announce = false): void {
     detachLines()
     if (closed || !capacityListeners.size) return
     const service = subscriptions()
-    if (service === undefined) {
-      lineCache.clear()
-      return
-    }
+    if (service === undefined) return
     try {
       stopLines = service.onLinesChanged?.(() => emitCapacity())
     } catch {
@@ -167,7 +173,6 @@ export function createLiveDesktopPort(
       detachLines()
       try { stopServiceWatch?.() } catch { /* ignore */ }
       stopServiceWatch = undefined
-      lineCache.clear()
     }, 'harness-bridge: release live capacity listeners')
   }
 
@@ -188,7 +193,7 @@ export function createLiveDesktopPort(
   }
 
   return {
-    agent: liveDesktopAgent(ctx, subscriptions),
+    agent: liveDesktopAgent(ctx, subscriptions, extra.workedIn),
     live: true,
     scope: LIVE_SCOPE,
     workerHost: extra.workerHost,
@@ -197,6 +202,7 @@ export function createLiveDesktopPort(
     // Smart Flash rescans its providers for every projection and the dispatcher asks often:
     // one reading is reused for LINES_TTL_MS (and invalidated immediately by `onCapacity` / `linesVersion`).
     flashTotal: extra.flashTotal ?? (sessionId => readCachedProjection(sessionId).total),
+    availableLines: sessionId => readCachedProjection(sessionId).availableLines,
     onCapacity(cb) {
       if (closed) return () => {}
       const wasEmpty = capacityListeners.size === 0
@@ -214,8 +220,6 @@ export function createLiveDesktopPort(
         }
       }
     },
-    officialBalance: () => { try { return subscriptions()?.officialBalanceEnabled?.() === true } catch { return false } },
-    officialBalanceServesT3: sessionId => readCachedProjection(sessionId).servesT3,
     refresh: () => {
       const service = subscriptions()
       if (service === undefined) return
@@ -233,19 +237,10 @@ export function createLiveDesktopPort(
       if (service === undefined) throw Error('SUBSCRIPTION_UNAVAILABLE')
       if (pick !== undefined) {
         if (!isLivePick(pick) || !isValidPick(pick)) throw Error('INVALID_ROUTE')
-        if (pick !== 'auto') {
-          let current: unknown
-          try { current = service.view(sessionId) } catch { current = undefined }
-          if (current !== undefined && !pending(current) && typeof current === 'object' && current !== null) {
-            const obj = current as Record<string, unknown>
-            if (Array.isArray(obj.subscriptionRoutes)) {
-              if (!obj.subscriptionRoutes.includes(pick)) throw Error('ROUTE_REFUSED')
-            } else if (Array.isArray(obj.channels)) {
-              const ch = (obj.channels as Array<Record<string, unknown>>).find(c => c !== null && typeof c === 'object' && c.id === pick)
-              if (ch && ch.billing !== 'subscription') throw Error('ROUTE_REFUSED')
-            }
-          }
-        }
+        // Only a line Smart Flash itself names as a subscription; when it cannot say, nothing is set, not even `auto`.
+        let routes: unknown
+        try { routes = service.view(sessionId).subscriptionRoutes } catch { /* unreadable */ }
+        if (!Array.isArray(routes) || pick !== 'auto' && !routes.includes(pick)) throw Error('ROUTE_REFUSED')
         let answer: unknown
         try {
           // Only T3 picks through the bridge: the owner picks in Smart Flash's own panel.
@@ -274,6 +269,6 @@ export function createLiveDesktopPort(
 
 export function installLiveDesktop(ctx: Context, db: JobStore, now = Date.now, deviceDir?: string,
   extra: Pick<DesktopPort, 'workerHost' | 'flashTotal'> & DesktopHostOptions = {}) {
-  const port = createLiveDesktopPort(ctx, now, extra)
+  const port = createLiveDesktopPort(ctx, now, { ...extra, workedIn: sessionId => db.workedIn(sessionId) })
   return createDesktopHost(ctx, port, db, now, deviceDir, extra)
 }

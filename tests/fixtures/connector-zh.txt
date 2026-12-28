@@ -1,0 +1,1019 @@
+[
+ {
+  "name": "bridge_submit",
+  "description": "发任务，凭 id 用 bridge_wait 取结果；任务只用订阅额度，不扣官方余额。parallel.enabled:true 可并行（上限 parallel.max，超额自动排队不丢、勿重发）；前件结束后再续问（自动取消归档）。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$",
+     "description": "随机号：重试用原号同文本；新活或追问换新号"
+    },
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "allOf": [
+      {
+       "pattern": "\\S"
+      },
+      {
+       "pattern": "^[^\\0]*$"
+      }
+     ],
+     "maxLength": 32000,
+     "description": "普通文本，开头不能是 /，不能带 DSH 会话或插件引用"
+    },
+    "sessionId": {
+     "description": "\"new\" 另开；回执 sessionId 接着问；省略发主对话",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "cwd": {
+     "description": "完整路径；仅配 sessionId:\"new\" 且 parallel.folders:true",
+     "type": "string"
+    }
+   },
+   "required": [
+    "requestId",
+    "text"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_status",
+  "description": "查状态（activity/waiting）、sessionId 和 result；传 id 或 ids，批量过长标 resultOmitted:true 需单查。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "description": "单任务编号，与 ids 二选一",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "ids": {
+     "description": "1–32 个编号，与 id 二选一",
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[\\w.:-]+$"
+     },
+     "minItems": 1,
+     "maxItems": 32,
+     "uniqueItems": true
+    },
+    "trace": {
+     "description": "仅单 id：true 附时间线",
+     "type": "boolean"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_list",
+  "description": "所有 T3 对话共用任务表，只动自己派的。列任务（工作会话带 title，无答案，默认20最多100）：末笔 id 作 beforeId 翻更早；open:true 查未结（afterId 续页）；无任务号按 requestId 查，[] 只代表当前会话没有登记，换过会话或重新配对过勿重发。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "limit": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    },
+    "requestId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "open": {
+     "type": "boolean"
+    },
+    "afterId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "beforeId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_wait",
+  "description": "等任务结束取答案（单笔 job.result，多笔 done[].result）。单笔 {id}，带 after 或 until:\"event\" 看进展；多笔传 ids，默认 any、收齐用 all。未结束（单笔 job.state、多笔 running）或 WAIT_UNCONFIRMED 按原号续等，勿重发。只读连接无答案且 requestId 为 null。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "description": "单任务编号，与 ids 二选一",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "ids": {
+     "description": "1–32 个编号，配 \"all\"/\"any\"，禁传 after",
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[\\w.:-]+$"
+     },
+     "minItems": 1,
+     "maxItems": 32,
+     "uniqueItems": true
+    },
+    "after": {
+     "description": "从0读 events，填 cursor 翻页；timeoutMs:0 即查，无正文",
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "timeoutMs": {
+     "description": "0–600000ms；等结束默认 55000（防 60s 超时），看进展 15000",
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 600000
+    },
+    "until": {
+     "description": "单笔默认 terminal，进展用 event；ids 用 any/all",
+     "type": "string",
+     "enum": [
+      "event",
+      "terminal",
+      "any",
+      "all"
+     ]
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_cancel",
+  "description": "取消任务（所有 T3 对话共用任务表，只动自己派的）；传 id 或 ids。排队即 cancelled，运行中先 cancelling，同会话续发前 bridge_wait({id,until:\"terminal\"})。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "description": "单任务编号，与 ids 二选一",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "ids": {
+     "description": "1–32 个编号，与 id 二选一",
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[\\w.:-]+$"
+     },
+     "minItems": 1,
+     "maxItems": 32,
+     "uniqueItems": true
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_route",
+  "description": "查线路与额度（meters.*.eligible、subscriptionRoutes）。仅用户要求时传 pick 改主会话及并行工作会话（用户手改除外）。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "pick": {
+     "description": "auto 或回执 subscriptionRoutes 订阅线路名（禁付费）",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 32
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_pair",
+  "description": "用面板连接名配对，把六位码给用户在 DSH 确认（发任务勾选允许发送），勿代确认；确认后再调 bridge_connection，勿轮询。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "alias": {
+     "type": "string",
+     "minLength": 2,
+     "maxLength": 48,
+     "pattern": "^[a-z0-9][a-z0-9-]*[a-z0-9]$"
+    }
+   },
+   "required": [
+    "alias"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_connection",
+  "description": "查配对和发送权限；发码后等用户确认再查，勿轮询。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_disconnect",
+  "description": "断开后需重新配对，已派任务可能继续运行。取消用 bridge_cancel。仅用户要求或 diagnostics.next 要求时调。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_health",
+  "description": "首次或出错先调，照 diagnostics.next 做。write:false/allowSend:false 只读（禁发单/取消/改线，不给答案和标题）。parallel:{enabled,max,running,queued,folders}，running 含等线路和正在停的。疑限流查 bridge_route。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_submit",
+  "description": "发任务，凭 id 用 bridge_wait 取结果；任务只用订阅额度，不扣官方余额。parallel.enabled:true 可并行（上限 parallel.max，超额自动排队不丢、勿重发）；前件结束后再续问（自动取消归档）。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$",
+     "description": "随机号：重试用原号同文本；新活或追问换新号"
+    },
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "allOf": [
+      {
+       "pattern": "\\S"
+      },
+      {
+       "pattern": "^[^\\0]*$"
+      }
+     ],
+     "maxLength": 32000,
+     "description": "普通文本，开头不能是 /，不能带 DSH 会话或插件引用"
+    },
+    "sessionId": {
+     "description": "\"new\" 另开；回执 sessionId 接着问；省略发主对话",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "cwd": {
+     "description": "完整路径；仅配 sessionId:\"new\" 且 parallel.folders:true",
+     "type": "string"
+    }
+   },
+   "required": [
+    "requestId",
+    "text"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_status",
+  "description": "查状态（activity/waiting）、sessionId 和 result；传 id 或 ids，批量过长标 resultOmitted:true 需单查。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "description": "单任务编号，与 ids 二选一",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "ids": {
+     "description": "1–32 个编号，与 id 二选一",
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[\\w.:-]+$"
+     },
+     "minItems": 1,
+     "maxItems": 32,
+     "uniqueItems": true
+    },
+    "trace": {
+     "description": "仅单 id：true 附时间线",
+     "type": "boolean"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_list",
+  "description": "所有 T3 对话共用任务表，只动自己派的。列任务（工作会话带 title，无答案，默认20最多100）：末笔 id 作 beforeId 翻更早；open:true 查未结（afterId 续页）；无任务号按 requestId 查，[] 只代表当前会话没有登记，换过会话或重新配对过勿重发。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "limit": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    },
+    "requestId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "open": {
+     "type": "boolean"
+    },
+    "afterId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "beforeId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_wait",
+  "description": "等任务结束取答案（单笔 job.result，多笔 done[].result）。单笔 {id}，带 after 或 until:\"event\" 看进展；多笔传 ids，默认 any、收齐用 all。未结束（单笔 job.state、多笔 running）或 WAIT_UNCONFIRMED 按原号续等，勿重发。只读连接无答案且 requestId 为 null。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "description": "单任务编号，与 ids 二选一",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "ids": {
+     "description": "1–32 个编号，配 \"all\"/\"any\"，禁传 after",
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[\\w.:-]+$"
+     },
+     "minItems": 1,
+     "maxItems": 32,
+     "uniqueItems": true
+    },
+    "after": {
+     "description": "从0读 events，填 cursor 翻页；timeoutMs:0 即查，无正文",
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "timeoutMs": {
+     "description": "0–600000ms；等结束默认 55000（防 60s 超时），看进展 15000",
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 600000
+    },
+    "until": {
+     "description": "单笔默认 terminal，进展用 event；ids 用 any/all",
+     "type": "string",
+     "enum": [
+      "event",
+      "terminal",
+      "any",
+      "all"
+     ]
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_cancel",
+  "description": "取消任务（所有 T3 对话共用任务表，只动自己派的）；传 id 或 ids。排队即 cancelled，运行中先 cancelling，同会话续发前 bridge_wait({id,until:\"terminal\"})。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "description": "单任务编号，与 ids 二选一",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "ids": {
+     "description": "1–32 个编号，与 id 二选一",
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[\\w.:-]+$"
+     },
+     "minItems": 1,
+     "maxItems": 32,
+     "uniqueItems": true
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_route",
+  "description": "查线路与额度（meters.*.eligible、subscriptionRoutes）。仅用户要求时传 pick 改主会话及并行工作会话（用户手改除外）。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "pick": {
+     "description": "auto 或回执 subscriptionRoutes 订阅线路名（禁付费）",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 32
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_pair",
+  "description": "记住本机不用配对码，改授权去 DSH 面板。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "alias": {
+     "type": "string",
+     "minLength": 2,
+     "maxLength": 48,
+     "pattern": "^[a-z0-9][a-z0-9-]*[a-z0-9]$"
+    }
+   },
+   "required": [
+    "alias"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_connection",
+  "description": "查连接、发送权限和并行配额。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_disconnect",
+  "description": "断开，保留本机授权，不会取消任务。重开 T3 会话可自动连接。取消用 bridge_cancel。仅用户要求或 diagnostics.next 要求时调。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_health",
+  "description": "首次或出错先调，照 diagnostics.next 做。write:false/allowSend:false 只读（禁发单/取消/改线，不给答案和标题）。parallel:{enabled,max,running,queued,folders}，running 含等线路和正在停的。疑限流查 bridge_route。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_submit",
+  "description": "提交一条任务；重试同一任务时复用 requestId。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$",
+     "description": "随机号：重试用原号同文本；新活或追问换新号"
+    },
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "allOf": [
+      {
+       "pattern": "\\S"
+      },
+      {
+       "pattern": "^[^\\0]*$"
+      }
+     ],
+     "maxLength": 32000
+    },
+    "sessionId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    }
+   },
+   "required": [
+    "requestId",
+    "text"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_status",
+  "description": "查状态（activity/waiting）、sessionId 和 result；传 id 或 ids，批量过长标 resultOmitted:true 需单查。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "description": "单任务编号，与 ids 二选一",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "ids": {
+     "description": "1–32 个编号，与 id 二选一",
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[\\w.:-]+$"
+     },
+     "minItems": 1,
+     "maxItems": 32,
+     "uniqueItems": true
+    },
+    "trace": {
+     "description": "仅单 id：true 附时间线",
+     "type": "boolean"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_list",
+  "description": "所有 T3 对话共用任务表，只动自己派的。列任务（工作会话带 title，无答案，默认20最多100）：末笔 id 作 beforeId 翻更早；open:true 查未结（afterId 续页）；无任务号按 requestId 查，[] 只代表当前会话没有登记，换过会话或重新配对过勿重发。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "limit": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    },
+    "requestId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "open": {
+     "type": "boolean"
+    },
+    "afterId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "beforeId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_wait",
+  "description": "等任务结束取答案（单笔 job.result，多笔 done[].result）。单笔 {id}，带 after 或 until:\"event\" 看进展；多笔传 ids，默认 any、收齐用 all。未结束（单笔 job.state、多笔 running）或 WAIT_UNCONFIRMED 按原号续等，勿重发。只读连接无答案且 requestId 为 null。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "description": "单任务编号，与 ids 二选一",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "ids": {
+     "description": "1–32 个编号，配 \"all\"/\"any\"，禁传 after",
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[\\w.:-]+$"
+     },
+     "minItems": 1,
+     "maxItems": 32,
+     "uniqueItems": true
+    },
+    "after": {
+     "description": "从0读 events，填 cursor 翻页；timeoutMs:0 即查，无正文",
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "timeoutMs": {
+     "description": "0–600000ms；等结束默认 55000（防 60s 超时），看进展 15000",
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 600000
+    },
+    "until": {
+     "description": "单笔默认 terminal，进展用 event；ids 用 any/all",
+     "type": "string",
+     "enum": [
+      "event",
+      "terminal",
+      "any",
+      "all"
+     ]
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_cancel",
+  "description": "取消任务（所有 T3 对话共用任务表，只动自己派的）；传 id 或 ids。排队即 cancelled，运行中先 cancelling，同会话续发前 bridge_wait({id,until:\"terminal\"})。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "description": "单任务编号，与 ids 二选一",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    },
+    "ids": {
+     "description": "1–32 个编号，与 id 二选一",
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[\\w.:-]+$"
+     },
+     "minItems": 1,
+     "maxItems": 32,
+     "uniqueItems": true
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_route",
+  "description": "查线路与额度（meters.*.eligible、subscriptionRoutes）。仅用户要求时传 pick 改线路；sessionId 可指定会话。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "pick": {
+     "description": "auto 或回执 subscriptionRoutes 订阅线路名（禁付费）",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 32
+    },
+    "sessionId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "pattern": "^[\\w.:-]+$"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_pair",
+  "description": "用面板连接名配对，把六位码给用户在 DSH 确认（发任务勾选允许发送），勿代确认；确认后再调 bridge_connection，勿轮询。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "alias": {
+     "type": "string",
+     "minLength": 2,
+     "maxLength": 48,
+     "pattern": "^[a-z0-9][a-z0-9-]*[a-z0-9]$"
+    }
+   },
+   "required": [
+    "alias"
+   ],
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_connection",
+  "description": "查配对和发送权限；发码后等用户确认再查，勿轮询。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_disconnect",
+  "description": "断开后需重新配对，已派任务可能继续运行。取消用 bridge_cancel。仅用户要求或 diagnostics.next 要求时调。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bridge_health",
+  "description": "首次或出错先调，照 diagnostics.next 做。write:false/allowSend:false 只读（禁发单/取消/改线，不给答案和标题）。parallel:{enabled,max,running,queued,folders}，running 含等线路和正在停的。疑限流查 bridge_route。",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false
+  }
+ }
+]
+--remembered 只使用已有授权，不打开手工配对。需临时连接时，启动不带 --remembered 的 dsh-bridge.mjs；请用户在 DSH 桥接面板启用连接，复制完整连接名，再用它调用 bridge_pair，由本人确认。
+Bridge 关闭时任务仍在执行，结果不明。请用户在 DSH 核对，不要重发。
+Bridge 启动失败。请导出本报告，检查安装与运行环境。
+Bridge 已停止，本次未提交。请用户重启 Bridge，之后先用 bridge_health 核对，再用原 requestId 和相同文本重试。
+Bridge 已停止，本次没有提交。请用户重新启动 Bridge，之后先按原任务号查询。
+Bridge 重启前任务仍在进行，结果不明。请用户在 DSH 核对，不要重发。
+DSH 会话还没就绪，任务没有发出。先调用 bridge_health，按 diagnostics.next 处理，再用原 requestId 和相同文本重试。
+DSH 只收普通文本，开头不能是 /，本次未提交。请改成普通文字，用原 requestId 再交。
+DSH 正在远程主机上工作，桥接已拦下本地派单。请先向用户确认目标机器。只有要在本机运行时，才请用户在 DSH 切回本机，再提交。
+DSH 没建成工作会话，这笔没有发出。不要往主会话补发需要上文的活；用 sessionId:"new" 另开，把需要的上文写进 text，换一个新的 requestId。
+DSH 没有报告会话的工具权限，任务没有发出。请用户在 DSH 打开该会话确认权限模式，之后用原 requestId 和相同文本重试。
+DSH 里的 Bridge 不支持这个用法，本次没有执行，多半是插件太旧。请用户升级 DSH 里的 Bridge 插件，之后按原参数重试；不要自己去掉参数，也不要重发已有任务。
+DSH 里的 Bridge 是旧版，没有确认任务只用订阅额度，可能扣官方余额，桥先不派单：请用户升级 DSH 里的 Bridge 和 Smart Flash。本次未提交，升级后用原 requestId 和相同文本重试。
+DSH 里的 Bridge 没有接受这次提交，本次没有执行。请用户先在桥接面板看这条连接是否允许发送任务；已经允许，就是插件太旧，请用户升级，之后按原参数重试。
+DSH 里的 Smart Flash 没有启用，新任务不会发出。请用户在 DSH 插件页启用 Smart Flash，之后用原 requestId 和相同文本重试。查询已有任务不受影响。
+Input validation error: Invalid arguments for tool bridge_route: pick: 只允许 auto、go、ollama 或已登记的新线路名（不允许 official）
+Input validation error: Invalid arguments for tool bridge_submit: requestId: 编号只能用字母、数字和 _ . : -，最长 100 位。
+Input validation error: Invalid arguments for tool bridge_submit: text: 任务文本不能包含空字符。
+Input validation error: Invalid arguments for tool bridge_submit: text: 请输入非空白的任务文本。
+Input validation error: Invalid arguments for tool bridge_submit: 不接受未声明的字段。
+Smart Flash 已重载，请按原任务号核对结果，不要重发。
+Smart Flash 已重载，请按原任务号核对结果，不要重发。无任务号先 bridge_list({requestId})；返回 [] 只代表当前会话没有登记。没换过会话也没重新配对，可用同一 requestId 和相同文本再提交一次（同号不重复执行）；否则勿重提，请用户到原会话核对。不要换新 requestId。
+Smart Flash 当前没有可用线路，任务没有发出。请用户在 DSH 查看 Smart Flash 的线路状态；恢复后用原 requestId 和相同文本重试。
+cwd 不是完整路径，或那个文件夹不存在、打不开，本次未提交。请核对后写完整路径（如 E:\项目\网站）。
+cwd 不能是整个硬盘、整个用户文件夹、临时文件夹本身、放设置的文件夹（如 .claude）、DSH 或系统文件夹、网络位置，本次未提交。请换成具体的项目文件夹。
+cwd 只能和 sessionId:"new" 一起用。已有的会话一直在它原来的文件夹里；要换文件夹就另开新会话。
+cwd 要写文件夹的完整路径，1–1024 个字符，不能有换行、制表符这类控制字符。
+ids 中有无效的任务编号。请使用 bridge_submit 或 bridge_list 返回的 id 原样重试。
+ids 中有重复的任务编号。去掉重复项后重试，每个任务只列一次。
+ids 只能配 until:"any" 或 "all"，不能带 after。要看某一笔的进展，单独传 {id, after} 或 until:"event"。
+ids 需要 1–32 个任务编号。超过 32 个请分批调用；只有一个时可直接传 id。
+trace 只能与单个 id 一起使用。批量查询请去掉 trace；需要时间线时对该任务单独调用 bridge_status。
+{"error":{"code":"bridge_command_failed","reason":"BAD_COMMAND","message":"until:\"any\" 和 \"all\" 只能配多笔 ids 用。单笔等结束直接传 {id}，看进展传 after 或 until:\"event\"。"}}
+{"error":{"code":"bridge_command_failed","reason":"BAD_COMMAND","message":"历史翻页只传上一页末笔 id 作为 beforeId，可带 limit。不要同时传 open:true、afterId 或 requestId。"}}
+{"error":{"code":"bridge_command_failed","reason":"BAD_COMMAND","message":"查未结任务用 open:true，可用上一页最后一笔的 id 作 afterId。查原回执只传 requestId。"}}
+{"error":{"code":"bridge_command_failed","reason":"BATCH_DUPLICATE","message":"ids 中有重复的任务编号。去掉重复项后重试，每个任务只列一次。"}}
+{"error":{"code":"bridge_command_failed","reason":"BATCH_SIZE","message":"ids 需要 1–32 个任务编号。超过 32 个请分批调用；只有一个时可直接传 id。"}}
+{"error":{"code":"bridge_command_failed","reason":"CWD_NEW_ONLY","message":"cwd 只能和 sessionId:\"new\" 一起用。已有的会话一直在它原来的文件夹里；要换文件夹就另开新会话。"}}
+{"error":{"code":"bridge_command_failed","reason":"ID_OR_IDS","message":"请只传 id（单个任务，原用法）或 ids（1–32 个任务编号）其中之一。"}}
+{"error":{"code":"bridge_command_failed","reason":"TEXT_TOO_LONG","message":"任务文本超过 32000 字，本次未提交。请压缩，或拆成几个任务（每个用新的 requestId）再提交。"}}
+{"error":{"code":"bridge_command_failed","reason":"TRACE_SINGLE_ONLY","message":"trace 只能与单个 id 一起使用。批量查询请去掉 trace；需要时间线时对该任务单独调用 bridge_status。"}}
+{"error":{"code":"bridge_command_failed","reason":"UNKNOWN_ERROR","message":"未收到确认提交的回执。无任务号先 bridge_list({requestId})；返回 [] 只代表当前会话没有登记。没换过会话也没重新配对，可用同一 requestId 和相同文本再提交一次（同号不重复执行）；否则勿重提，请用户到原会话核对。不要换新 requestId。"}}
+{"error":{"code":"bridge_command_failed","reason":"UNKNOWN_ERROR","message":"调用失败。先调用 bridge_health，按 diagnostics.next 处理；不要重发任务。"}}
+{"error":{"code":"bridge_command_failed","reason":"WAIT_ANY_ONLY","message":"ids 只能配 until:\"any\" 或 \"all\"，不能带 after。要看某一笔的进展，单独传 {id, after} 或 until:\"event\"。"}}
+上游响应超时（HTTP 408），结果未知。请用户先在 DSH 核对是否已有输出，不要重发。
+上游响应超时，结果未知。请用户先在 DSH 核对是否已有输出，不要重发。
+上游服务内部异常（HTTP 500）。请用户先在 DSH 核对已有步骤，不要自动重发。
+上游服务暂时不可用。请用户先在 DSH 核对已有步骤，不要自动重发。
+上游服务暂时不可用（HTTP 503）。请用户先在 DSH 核对已有步骤，不要自动重发。
+上游线路触发限流（HTTP 429），已进入冷却。不要自动重发；请用户等冷却结束，先在 DSH 核对已有步骤，再决定是否重新发起。
+上游线路触发限流，已进入冷却。不要自动重发；请用户等冷却结束，先在 DSH 核对已有步骤，再决定是否重新发起。
+上游网关异常（HTTP 502）。请用户先在 DSH 核对已有步骤，不要自动重发。
+上游网关超时（HTTP 504），结果未知。请用户先在 DSH 核对是否已有输出，不要重发。
+上游订阅额度已用尽。不要重发；请用户先在 DSH 核对已有步骤，再等额度重置，或切换其他订阅线路。
+上游连接在确认结束前断开，结果未知。请用户先在 DSH 核对是否已有输出，不要重发。
+主会话正忙，线路没有改。等这一轮结束，再调一次 bridge_route。
+任务在发出前已取消，没有执行。原请求号只能查回这张回执。如仍需要，请用新请求号提交。
+任务已执行，但没有给出正文。不要重发；请用户到 DSH 对话里核对回答。
+任务已执行，但用户中途在 DSH 加了话，后面的回答没有转回来。不要重发；请用户到 DSH 对话里看结果。
+任务文本超过 32000 字，本次未提交。请压缩，或拆成几个任务（每个用新的 requestId）再提交。
+任务结束，但没有可公开的结果。请用户在 DSH 会话中核对回答，不要重发。
+任务记录写不进去，这个任务没有发出。请用户检查磁盘空间和权限，再作为新任务提交。
+任务记录暂时被占用。稍后按原任务号查询，不要重发任务。
+任务超时，停止也没有得到确认。请用户在 DSH 核对实际状态，不要重发。
+任务超时，已确认停止。不要自动重发；如仍需要，请用户先在 DSH 查看已执行的部分，再决定是否重新发起。
+任务里不能带 DSH 会话引用，本次未提交。请删除引用，保留原会话设置再提交。
+任务里不能带 DSH 插件引用，本次未提交。请删除引用，保留原会话设置再提交。
+会话已关闭或删除。请用户到 DSH 核对结果，不要直接重提。
+会话正在进行另一轮对话，本次未提交。约 30 秒后用原 requestId 和相同文本重试；连续 3 次仍忙就停下，告诉用户。
+会话正在进行另一轮对话，本次未提交。约 30 秒后用原 requestId 和相同文本重试；连续 3 次仍忙就停下，告诉用户。互不相干的新任务不用等：带 sessionId:"new" 另开工作会话。
+会话的推理强度不是 Low、High、Max 之一，任务没有发出。请用户在 DSH 模型菜单选回其中一档，之后用原 requestId 和相同文本重试。
+会话的权限模式不允许接收任务，任务没有发出。请用户在 DSH 为这个会话选择「仅可查看」或「工作区内修改」，之后用原 requestId 和相同文本重试。
+健康检查失败。请用户确认 DSH Desktop 已打开、会话已启用桥接，再调用 bridge_health；不要重发任务。
+发送许可在执行前失效，任务按结果不明处理。请用户先在 DSH 核对并确认停止，不要重发。
+取消没有得到执行端确认，任务可能仍在运行。请用户在 DSH 核对并确认停止，不要重发。
+同一任务的等待过多。请先结束多余的 bridge_wait，或用 bridge_status 查状态。
+宿主未进入本回合。请用户在 DSH 确认原会话状态。
+宿主缺少桥接所需的安全接口。请用户检查 DSH 版本与插件状态。
+宿主缺少桥接所需的安全接口，任务没有发出。请用户检查 DSH 版本与插件状态。
+对端处理请求时出错，原因无法识别。请导出本报告供排查；结果不明时不要重发。
+尚未连接。请用户从 DSH 桥接面板复制完整连接名给你，再调用 bridge_pair，由用户在 DSH 确认。
+已有连接或待确认配对。先用 bridge_connection 查看，换会话前请断开。
+当前会话正忙，请求没有发出。请等当前对话空闲后再提交。
+当前会话类型不支持桥接。请用户切换回普通根会话后再试。
+当前会话类型不支持桥接，任务没有发出。请用户在 DSH 切回普通根会话并重新连接。
+当前地区或网络不可用，已暂停该线路。不要自动重发；请用户检查网络或代理地区设置，或在 DSH 切换其他可用订阅线路。
+当前工作线路过滤未放行任何订阅线路，请用户在 DSH 检查工作线路设置。
+当前模型不在桥接许可范围内。请用户在 DSH 模型菜单选择允许的模型后再试。
+当前模型不在桥接许可范围内，任务没有发出。请用户在 DSH 模型菜单选回允许的模型，之后用原 requestId 和相同文本重试。
+当前线路不能用于这笔任务。不要直接重提；请用户先在 DSH 核对已执行的部分，再到 Smart Flash 选用订阅线路。
+执行期间线路改变。请用户在 DSH 按原任务号核对已执行的部分，不要重发。
+执行端出错。请用户在 DSH 查看会话状态；结果不明时不要重发。
+执行端拒绝了本次请求（没有发出，或在发出前被拦下）。请用户在 DSH 核对该会话的模型与线路设置。
+执行端没有给出确认的回答，结果不明。请用户在 DSH 核对，不要重发。
+执行进程已断开，本任务没有发出。请用户重启 Bridge 后再提交。
+执行进程握手失败，本任务没有发出。请用户检查本地运行环境后重启 Bridge。
+执行进程没有确认停止。请核对实际结果，不要重发。
+执行进程退出时任务仍在执行，结果不明。请核对实际结果，不要重发。
+找不到这个任务，或它不属于当前连接的会话。请用 bridge_list 核对任务 id。
+授权已撤回。请用户在 DSH 重新配对；之后先按原任务号查询，不要换 requestId 重发。
+授权已撤回。请用户在 DSH 重新配对；之后先按原任务号查询，不要换 requestId 重发。无任务号先 bridge_list({requestId})；返回 [] 只代表当前会话没有登记。没换过会话也没重新配对，可用同一 requestId 和相同文本再提交一次（同号不重复执行）；否则勿重提，请用户到原会话核对。不要换新 requestId。
+授权撤回时任务仍在执行，结果不明。请用户在 DSH 核对，不要重发。
+提交没有得到确认（原因码见 reason）。无任务号先 bridge_list({requestId})；返回 [] 只代表当前会话没有登记。没换过会话也没重新配对，可用同一 requestId 和相同文本再提交一次（同号不重复执行）；否则勿重提，请用户到原会话核对。不要换新 requestId。
+改线路不用带 sessionId：它总是改主会话的线路。去掉 sessionId 再调一次。
+无法确认对端是本机 DSH，连接已放弃。请用户从 DSH「桥接」面板重新复制连接名，再配对。
+无法确认执行端的计费方式，任务没有发出。请用户在 ACP 宿主确认使用本地或订阅模式。
+暂时读不到订阅用量，任务没有发出。约 1 分钟后用原 requestId 和相同文本重试；连续 3 次失败就告诉用户。
+未收到确认提交的回执。无任务号先 bridge_list({requestId})；返回 [] 只代表当前会话没有登记。没换过会话也没重新配对，可用同一 requestId 和相同文本再提交一次（同号不重复执行）；否则勿重提，请用户到原会话核对。不要换新 requestId。
+未能核实当前模型线路。请用户在 DSH 确认对应插件已加载后再试。
+未能核实当前模型线路，任务没有发出。请用户在 DSH 确认对应插件已加载，之后用原 requestId 和相同文本重试。
+未能确认撤回排队消息，结果待核实。请用户先在 DSH 当前会话核对，不要重发。
+本人拒绝或没有及时确认配对。需要时请重新发起配对。
+本回合在执行中失败，已发出的内容不会重放。不要自动重发；请用户在 DSH 查看失败原因，再决定是否重新发起。
+本地连接参数无效。请导出本报告供排查。
+本地连接已断开。请用户在 DSH 重新配对；之后先按原任务号查询，不要换 requestId 重发。
+本地连接已断开。请用户在 DSH 重新配对；之后先按原任务号查询，不要换 requestId 重发。无任务号先 bridge_list({requestId})；返回 [] 只代表当前会话没有登记。没换过会话也没重新配对，可用同一 requestId 和相同文本再提交一次（同号不重复执行）；否则勿重提，请用户到原会话核对。不要换新 requestId。
+本地连接已断开。请重新配对；连上后先按原任务号查询，不要重发。
+本地连接已断开。请重新配对；连上后先按原任务号查询，不要重发。无任务号先 bridge_list({requestId})；返回 [] 只代表当前会话没有登记。没换过会话也没重新配对，可用同一 requestId 和相同文本再提交一次（同号不重复执行）；否则勿重提，请用户到原会话核对。不要换新 requestId。
+本机授权只能查看：需要发单时，请用户在原会话点「桥接」→「管理连接」→「改权限」，选「可发单」。
+本机授权没有了（撤销过、停用过桥接或没记住过）：请用户在 DSH 原会话点「桥接」→「管理连接」→「记住这台电脑」，带 --profile 的在「桥接」里重新授权。没有按钮就先不带 --remembered 配对，完成一笔任务。先按原任务编号查询，不要重发。
+本机授权没有了（撤销过、停用过桥接或没记住过）：请用户在 DSH 原会话点「桥接」→「管理连接」→「记住这台电脑」，带 --profile 的在「桥接」里重新授权。没有按钮就先不带 --remembered 配对，完成一笔任务。先按原任务编号查询，不要重发。无任务号先 bridge_list({requestId})；返回 [] 只代表当前会话没有登记。没换过会话也没重新配对，可用同一 requestId 和相同文本再提交一次（同号不重复执行）；否则勿重提，请用户到原会话核对。不要换新 requestId。
+本次临时授权已到期。请用户在原 DSH 会话重新连接；之后先按原任务号查询，不要换 requestId 重发。
+本次未提交。这个会话有一笔旧任务结果不明。请用户在 DSH 核对旧任务，确认已停止后在桥接面板解除暂停。不要重发旧任务。解除后用本次原 requestId 和相同文本提交新任务。
+桥接不接受斜杠控制指令。请改用普通文本提交。
+桥接仅支持普通根会话（子代理会话不可用）。请用户切换回根会话后再试。
+桥接仅支持普通根会话（子代理会话不可用），任务没有发出。请用户在 DSH 切回普通根会话并重新连接。
+桥接在执行期间卸载，结果待核实。请用户重新启用后在 DSH 按原任务号核对结果，不要重发。
+桥接正在关闭。请用户稍后在 DSH 刷新状态。
+桥接正在关闭，本次未提交。请用户在 DSH 为该会话重新启用桥接，之后先按原任务号查询，不要换 requestId 重发。
+桥暂不派单：请用户把 Smart Flash 升级到 0.6.13 或更新；已是新版就重开 DSH。任务没有发出，处理好后用原 requestId 和相同文本重试。
+独立通道仍有在途任务。请等它们结束后再切换目标。
+用户中途调低了会话权限，这笔任务和它派出的子代理已停下，结果待核实。请用户在 DSH 按原任务号核对已执行的部分，不要重发。
+用户已经在这个会话里接手，本次未提交。请用 sessionId:"new" 另开一个工作会话，把需要的上文写进 text。
+用户没有打开「T3 可以自己选文件夹」，本次未提交。请用户在 DSH 桥接面板的「连接与授权」里打开（只需一次），再用原 requestId 重交。不要自己去掉 cwd：那样会在主会话的文件夹里动手。
+目标会话未在运行。请用户在 DSH 打开该会话后再试。
+目标会话未在运行，任务没有发出。请用户在 DSH 打开该会话，之后用原 requestId 和相同文本重试。
+等待超时，任务状态尚未确认。请按原任务号继续用 bridge_wait 查询，不要重发任务。
+线路信息暂时读不到。请用 bridge_status 查看任务本身，稍后再查线路，不要因此重发任务。
+线路切换被拒绝（线路名未登记、非订阅线路、不可用或会话正忙）。先不带 pick 调 bridge_route 看 subscriptionRoutes 里的可用订阅线路名，不要重发任务。
+线路名无效。先不带 pick 调 bridge_route 看 subscriptionRoutes 里的可用订阅线路名（支持 auto、go、ollama 或已登记的订阅线路名，不支持 official 和按量付费线路）。
+线路的模型或订阅配置没有就绪，任务没有发出。请用户在 DSH 的 Smart Flash 设置中核对；处理好后用原 requestId 和相同文本重试。
+订阅内含额度不足，任务没有发出。请用户等额度窗口恢复，或在 DSH 改选其他线路；之后用原 requestId 和相同文本重试。
+订阅视图无效，读不到线路。请用户在 DSH 查看 Smart Flash 状态。
+订阅额度已用完，任务没有发出。请用户等额度恢复，或在 DSH 换用其他订阅；之后用原 requestId 和相同文本重试。
+记录正忙，未受理取消。请先按原任务号查询；仍在运行或排队时，可按同一编号重试取消。
+记录正忙，此次提交未登记。稍后使用原 requestId 和相同输入重试，不要更换编号。
+该会话不属于当前桥接或已关闭。请使用 bridge_status 返回的 sessionId，或省略 sessionId。
+该会话尚未启用桥接。请用户在 DSH「桥接」面板启用。
+该会话尚未启用桥接，任务没有发出。请用户在 DSH「桥接」面板启用后再用原 requestId 和相同文本重试。
+该操作只能在本机完成，不能经远程连接调用。
+该线路上游暂时故障。请稍后再查，或请用户在 DSH 换用其他可用线路。
+该线路不属于已授权订阅；前面的步骤可能已经执行，请用户先到 DSH 核对，不要直接重提。
+该线路余额不足，已暂停。请用户在服务商充值，或在 DSH 换用其他可用线路。
+该线路密钥无效或已失效，已暂停。请用户到 DSH「设置 → 模型」检查密钥并点 ↻ 刷新。
+该线路尚未配置供应商或凭据。请用户在 DSH 的 Smart Flash 设置中核对。
+该线路已到保护线，暂不继续派单。请用户等额度窗口恢复，或在 DSH 换用其他可用线路。
+该线路未找到对应模型（404），已暂停。请用户到 DSH「设置 → 模型」核对模型名，改好后点 ↻ 刷新恢复。
+该线路未找到对应模型（HTTP 404），已暂停。不要自动重发；请用户到 DSH「设置 → 模型」核对模型名并点 ↻ 刷新恢复。
+该线路未找到对应模型，已暂停。请用户到 DSH「设置 → 模型」核对模型名并点 ↻ 刷新恢复。
+该线路的密钥无效或已失效（HTTP 401），已暂停。不要自动重发；请用户到 DSH 设置检查密钥并点 ↻ 刷新。
+该线路的用量暂时读不到，暂按不可用处理。请稍后再查。
+该线路触发限流（429），正在冷却中。请稍后再试。
+该线路订阅额度已用完。请用户等额度恢复，或在 DSH 换用其他可用线路。
+该线路账户没有权限（HTTP 403），已暂停。不要自动重发；请用户在 DSH 检查账户权限或切换其他可用订阅线路。
+该线路账户没有权限，已暂停。请用户在 DSH 检查账户权限或换用其他可用线路。
+该线路需要付款或余额不足（402），已暂停。请用户在服务商充值，或在 DSH 换用其他可用线路。
+该线路需要付款或余额不足（HTTP 402），已暂停。不要自动重发；请用户在服务商充值，或在 DSH 切换其他可用订阅线路。
+该线路需要付款或余额不足，已暂停。请用户在服务商充值，或在 DSH 换用其他可用线路。
+请只传 id（单个任务，原用法）或 ids（1–32 个任务编号）其中之一。
+请求内容不符合格式要求（仅支持长度上限内的纯文本）。请修正后再提交。
+请求在进入执行前被宿主丢弃，没有发出。请确认会话状态后再试。
+请求或回复超过大小限制。请缩短任务文本，或减少一次查询的任务数。
+调用失败。先调用 bridge_health，按 diagnostics.next 处理；不要重发任务。
+输入超过模型上下文长度上限。请精简任务文本或新开会话后再提交。
+返回的线路不属于指定的 sessionId，结果未采用。请先用 bridge_status 核对会话，再不带 pick 查询。
+还没接入订阅账号，任务没有发出。请用户先到 DSH「设置 → 模型」添加；之后用原 requestId 和相同文本重试。
+这一项没有得到确认的结果，批内其他项不受影响。先用 bridge_status 查原任务；仍需取消时按原 id 单项重试。不要换 requestId 重发。
+这个 requestId 已用于另一段文本、另一个文件夹或另一个会话，本次未提交。若是新任务，换一个新的 requestId 再提交；若在重试原任务，用 bridge_list({requestId}) 找回原任务，不要改文本。
+这个 sessionId 不是当前连接能接着用的会话，本次未提交。要接着问，用 bridge_status 返回的 sessionId（不是任务 id）；找不到就用 sessionId:"new" 另开，把需要的上文写进 text。不要只去掉 sessionId：那会发进用户的主对话。
+这个对话主动断开过。重开 T3 对话就会自动连上，不用重新配对。
+这个请求号在本机另一个会话里用过，本次没有提交。如果是重试，请用户到原来的会话核对结果，不要再提交；如果是全新的任务，换一个新的请求号。
+这条付费线路未启用。请用户在 DSH 选用订阅线路。
+这条连接只能查看，这次操作没有执行。要发任务，先调 bridge_disconnect，再请用户在 DSH 重新配对并勾选「允许这个工具发送和取消任务」。
+这条连接已有多个长等待。请按原任务号查状态或事件，不要重新发单。
+这条连接现在不能另开会话（用户关了并行，或是临时配对），本次未提交。带 cwd 的，或要接着旧会话问的：保留原参数，请用户在 DSH 桥接面板打开「T3 可以同时派多笔」，再用原 requestId 重交；临时配对没有这个开关，要先请用户在「管理连接」里「记住这台电脑」并允许发单，再重开对话。其他新任务去掉 sessionId，按原 requestId 和相同文本逐个发到主会话。
+这次没能向 DSH 里的 Bridge 确认任务只用订阅额度，本次未提交。请稍后用同一个 requestId 和相同文本再试。
+连不上 DSH，多半是没打开或还在启动。请用户打开 DSH Desktop，已记住的授权会自动接上，不用重新配对。DSH 已经开着的话，请在原会话的「桥接」里确认桥接没有停用。已有任务按原编号查询，不要重发。
+连不上 DSH，多半是没打开或还在启动。请用户打开 DSH Desktop，已记住的授权会自动接上，不用重新配对。DSH 已经开着的话，请在原会话的「桥接」里确认桥接没有停用。已有任务按原编号查询，不要重发。无任务号先 bridge_list({requestId})；返回 [] 只代表当前会话没有登记。没换过会话也没重新配对，可用同一 requestId 和相同文本再提交一次（同号不重复执行）；否则勿重提，请用户到原会话核对。不要换新 requestId。
+连不上 DSH，多半是没打开或还在启动。请用户打开 DSH Desktop，已记住的授权会自动接上，不用重新配对。DSH 已经开着的话，请在原会话的「桥接」里确认桥接没有停用。本次没有提交，接上后用原 requestId 和相同文本再交。
+连不上 DSH，本机授权仍在。请用户打开 DSH Desktop，会自动接上，不用重新配对；已有任务按原号查询，不要重发。
+连不上 DSH：DSH Desktop 可能没开，或会话停用了桥接。请用户打开 DSH 并在会话的桥接面板启用连接，然后调用 bridge_health；在此之前不要重发任务。
+连接名已被其他进程占用。请用户在 DSH「桥接」面板重新启用桥接。
+连接名格式不对。请用户从 DSH「桥接」面板复制完整连接名。
+连接对象和已记住的订阅通路不一致，未发出任务。请用户核对两端版本及授权。
+连接已丢失。请重新配对；连上后先按原任务号查询，不要重发。
+连接已丢失。请重新配对；连上后先按原任务号查询，不要重发。无任务号先 bridge_list({requestId})；返回 [] 只代表当前会话没有登记。没换过会话也没重新配对，可用同一 requestId 和相同文本再提交一次（同号不重复执行）；否则勿重提，请用户到原会话核对。不要换新 requestId。
+连接忙，请稍后按原任务号查询。取消请求可单独提交。
+连接忙，请稍后按原任务号查询。取消请求可单独提交。无任务号先 bridge_list({requestId})；返回 [] 只代表当前会话没有登记。没换过会话也没重新配对，可用同一 requestId 和相同文本再提交一次（同号不重复执行）；否则勿重提，请用户到原会话核对。不要换新 requestId。
+连接握手或协议校验失败。请确认两端是同一版本的 Bridge，再重新配对。
+连接断开时任务仍在执行，结果不明。请用户在 DSH 核对，不要重发。
+连接未按时回复。用原任务编号核对状态；不要换 requestId 重发。
+连接未配对或已更换。请用户从 DSH「桥接」面板复制完整连接名，再重新发起配对。
+连接状态已变化，本次未解除任何暂停。请刷新列表核对后再操作。
+配对已取消。需要时请重新发起配对。
+配对没有完成。请重新发起配对，由本人在 DSH 确认。
+配对请求已变化或失效，没有作任何确认。请重新发起配对。
+队列已满，这笔没收下（不占号）。等已有任务结束后，用原 requestId 和相同文本再交。

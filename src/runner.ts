@@ -1,23 +1,16 @@
 import {createHash} from 'node:crypto'
 import {EventEmitter} from 'node:events'
-import {TERMINAL, isValidRouteName, safeEndpoint, type TaskState, type WaitUntil} from './protocol.ts'
+import {TERMINAL, isValidRouteName, safeEndpoint, type TaskState, type WaitUntil, type WaitingForUserKind} from './protocol.ts'
 import {assertCommand} from './commands.ts'
+import {resolveScope} from './grant-scope.ts'
 import {JobStoreError,journalBusy,journalTransient,type JobStore,type Job,type JobPatch} from './store.ts'
 import {classifyActivity} from './liveness.ts'
 import {diagnosticNextForCode} from './diagnostics.ts'
 import {appendMaxTokensNotice,fullResultHintOf,publicAnswer,truncatedReasonOf} from './safe-event.ts'
+import {DEFAULT_CANCEL_MS,type Backend,type PendingUserWait} from './runtime-adapter.ts'
 
-export type Backend = {
-  /** `job` only names a new work session; it is never journaled. */
-  acquire(sessionId?:string,job?:{text:string;cwd?:string}):Promise<string>
-  busy?(sessionId:string):boolean
-  /** `allowed` (0.2.21): whether the job's own submitting grant still permits it, asked before each step. */
-  run(sessionId:string,text:string,signal:AbortSignal,emit:(type:string,data:unknown,progress?:boolean)=>void,allowed?:(()=>boolean)&{by?:string}):Promise<{stopReason:string;text:string;code?:string;sent?:boolean}>
-  release?(sessionId:string):Promise<void>
-  /** 0.2.20: last look after acquire, before the turn starts. A code (e.g. OWNER_JOINED) ends the job
-   * `cancelled` with that code: nothing was sent. */
-  preflight?(sessionId:string):Promise<string|undefined>
-}
+export type {Backend,PendingUserWait} from './runtime-adapter.ts'
+
 export type RunnerConfig={
   /** With `maxMs`, `timeoutMs` is how long a sent job may go without any progress, and `maxMs` how long it may take in
    * all: real development jobs often run well past ten minutes. Without it, `timeoutMs` is the whole time allowed. */
@@ -128,15 +121,16 @@ const UPSTREAM_PUBLIC_ERRORS=new Set([
   'HTTP_401','HTTP_402','HTTP_403','HTTP_404','HTTP_408','HTTP_429',
   'HTTP_500','HTTP_502','HTTP_503','HTTP_504',
   'RATE_LIMITED','QUOTA_EXCEEDED','UPSTREAM_TIMEOUT','UPSTREAM_UNAVAILABLE',
-  'CONTEXT_WINDOW_EXCEEDED','STREAM_CLOSED',
+  'CONTEXT_WINDOW_EXCEEDED','CONTEXT_TOO_LONG','STREAM_CLOSED',
 ])
 /** Closed whitelist of specific failure codes persisted by runner.execute(); everything else becomes TURN_FAILED/TURN_REFUSED. */
 export const SPECIFIC_ERRORS:ReadonlySet<string>=new Set([
   'SUBSCRIPTION_UNAVAILABLE','SUBSCRIPTION_RELOADED','BRIDGE_UNLOADED',
-  'PERMISSION_BYPASS','PERMISSION_UNVERIFIED','EFFORT_NOT_SUPPORTED','ROUTE_CHANGED','SESSION_CLOSED',
+  'PERMISSION_BYPASS','PERMISSION_UNVERIFIED','BILLING_UNVERIFIED','EFFORT_NOT_SUPPORTED','ROUTE_CHANGED','SESSION_CLOSED',
   'DESKTOP_AGENT_ROUTE_BLOCKED','TURN_NOT_ENTERED','SUBSCRIPTION_EXHAUSTED','SMART_FLASH_LIVE_NO_ROUTE',
-  'SUBSCRIPTION_ONLY','SUBSCRIPTION_NOT_CONFIGURED',
-  'OWNER_JOINED','EMPTY_ANSWER','WORKER_UNAVAILABLE','PARALLEL_OFF','FOLDERS_OFF','FOLDER_NOT_FOUND','FOLDER_NOT_ALLOWED','TIMEOUT',
+  'SUBSCRIPTION_ONLY','SUBSCRIPTION_NOT_CONFIGURED','WORK_ROUTES_RESTRICTED','SMART_FLASH_OUTDATED',
+  'OWNER_JOINED','EMPTY_ANSWER','WORKER_UNAVAILABLE','PARALLEL_OFF','FOLDERS_OFF','FOLDER_NOT_FOUND','FOLDER_NOT_ALLOWED','TIMEOUT','JOURNAL_BUSY',
+  'REMOTE_EXEC_HOST_UNSUPPORTED',
   ...UPSTREAM_PUBLIC_ERRORS,
 ])
 function normalizeErrorAlias(code:string|undefined):string|undefined{
@@ -182,7 +176,7 @@ function waitBody(data:unknown):Record<string,string|number>{
  return wait?{state:'waiting',...wait}:{state:'ended'}
 }
 /** What T3 reads while a job waits: the cause, how long so far, the most left, and that cancelling works. */
-function waitMessage(w:RunnerWait,now:number){
+export function waitMessage(w:RunnerWait,now:number){
  const elapsed=Math.max(1,Math.floor((now-w.since)/1000))
  const left=w.until!==undefined&&w.until>now?`，最多再等 ${Math.ceil((w.until-now)/1000)} 秒`:''
  if(w.reason==='worker_slot'){
@@ -195,6 +189,27 @@ function waitMessage(w:RunnerWait,now:number){
  const what=w.reason==='capacity'?`等 ${on} 空出名额`:w.reason==='quota_check'?`等 ${on} 查完额度`
    :w.reason==='rate_limited'?`${on} 限流，恢复后自动继续，不用重派`:`等 ${on} 额度重置`
  return `${what}，已等 ${elapsed} 秒${left}。正在排队，不是卡住；要停可以直接取消。`
+}
+/** What T3 reads while an active task waits on a DSH user prompt (approval/question/other). */
+export function userWaitMessage(kind:WaitingForUserKind,noClient:true|undefined){
+ if(noClient){
+   if(kind==='approval')return '等待确认（当前无前端窗口）：任务正在 DSH 等待用户审批工具调用，但当前没有已连接的 DSH 前端窗口，请用户先打开 DSH 窗口处理；不要重发。'
+   if(kind==='question')return '等待确认（当前无前端窗口）：任务正在 DSH 等待用户回答问题，但当前没有已连接的 DSH 前端窗口，请用户先打开 DSH 窗口处理；不要重发。'
+   return '等待确认（当前无前端窗口）：任务正在 DSH 等待用户确认弹窗，但当前没有已连接的 DSH 前端窗口，请用户先打开 DSH 窗口处理；不要重发。'
+ }
+ if(kind==='approval')return '正在等待用户在 DSH 弹窗里批准或拒绝工具调用；已提交的任务按原任务号查状态，不要重发。'
+ if(kind==='question')return '正在等待用户在 DSH 弹窗里回答问题；已提交的任务按原任务号查状态，不要重发。'
+ return '正在等待用户在 DSH 弹窗里确认；已提交的任务按原任务号查状态，不要重发。'
+}
+function normalizeUserWait(raw:unknown):PendingUserWait|undefined{
+ if(raw==='approval'||raw==='question'||raw==='other')return {kind:raw}
+ if(raw!==null&&typeof raw==='object'){
+   const kind=(raw as {kind?:unknown}).kind
+   if(kind==='approval'||kind==='question'||kind==='other'){
+     return (raw as {noClient?:unknown}).noClient===true?{kind,noClient:true}:{kind}
+   }
+ }
+ return undefined
 }
 function payload(data:unknown){
  const out:Record<string,string|boolean|number>={}
@@ -216,10 +231,10 @@ function payload(data:unknown){
  return out
 }
 /** Electron's BoringSSL has no blake2s256. Where it is missing no record was ever keyed with it, so sha256 loses no match. */
-function digest(algorithm:string,input:string){
- try{return createHash(algorithm).update(input).digest('hex')}
+function digest(simulation:boolean|undefined,input:string){
+ try{return createHash(simulation?'blake2s256':'sha256').update(input).digest('hex')}
  catch(e){
-  if(algorithm==='sha256')throw e
+  if(!simulation)throw e
   return createHash('sha256').update(input).digest('hex')
  }
 }
@@ -238,6 +253,8 @@ export class Runner{
  private readonly locked=new Set<string>()
  /** Only terminal CAS writes are retried, never acquisition, cancellation or a model turn. */
  private readonly receipts=new Map<string,Receipt>()
+ private readonly unwrittenHoldsOnStop=new Set<string>()
+ private unflushedOnStop=false
  private retry?:NodeJS.Timeout
  private retryMs=25
  /** Jobs still holding a session lock after giving up their concurrency slot; see Live.holding. */
@@ -250,11 +267,16 @@ export class Runner{
  /** Round-robin by connection: when each last had a job leave the queue (memory only, never journaled). */
  private readonly served=new Map<string,number>()
  private turn=0
+ private readonly uniquePrefix:string|undefined
+ private readonly grantId:string|undefined
  constructor(private db:JobStore,readonly scope:string,private backend:Backend,options:RunnerConfig={}){
+   const {uniquePrefix,grantId}=resolveScope(scope)
+   this.uniquePrefix=uniquePrefix
+   this.grantId=grantId
    // An option passed as undefined keeps its default instead of switching the limit off.
    const given=Object.fromEntries(Object.entries(options).filter(([,v])=>v!==undefined)) as RunnerConfig
    const simulation=given.simulation??true
-   this.cfg={maxActive:4,maxQueued:128,timeoutMs:600000,cancelMs:4000,simulation,releaseSlotOnUnconfirmed:false,...given}
+   this.cfg={maxActive:4,maxQueued:128,timeoutMs:600000,cancelMs:DEFAULT_CANCEL_MS,simulation,releaseSlotOnUnconfirmed:false,...given}
    if(!Number.isInteger(this.cfg.maxActive)||this.cfg.maxActive<1||this.cfg.maxActive>MAX_ACTIVE)throw Error('INVALID_CAPACITY')
    this.changed.setMaxListeners(128)
  }
@@ -265,14 +287,22 @@ export class Runner{
  }
  private output(j:Job){
    const l=this.live.get(j.id),now=Date.now()
+   const sid=j.sessionId??l?.session??l?.acquired
+   let userWait:PendingUserWait|undefined
+   if(j.state==='running'&&sid!==undefined&&typeof this.backend.waitingForUser==='function'){
+     try{userWait=normalizeUserWait(this.backend.waitingForUser(sid))}catch{/* optional probe never breaks status */}
+   }
    const wait=j.state==='running'?l?.wait
      :j.state==='queued'&&l?.busyWaitSince!==undefined?{reason:'session_busy' as const,since:l.busyWaitSince,until:l.deadlineAt}
      :j.state==='queued'&&!l?this.slotWait(j.id)
      :undefined
    const reviewed=j.state==='uncertain'&&this.db.isReviewed(this.scope,j.id)
+   const waitingFor=userWait?(userWait.kind==='approval'?'permission' as const:'user' as const)
+     :wait?(wait.reason==='session_busy'?'session' as const:'route' as const)
+     :undefined
    const activity=classifyActivity({state:j.state,reviewed,startedAt:j.startedAt,updatedAt:j.updatedAt,
      lastProgressAt:Math.max(j.lastProgressAt??j.updatedAt,l?.waitEndedAt??0),lastHeartbeatAt:0,deadlineAt:l?.deadlineAt,
-     ...(wait?{waitingFor:wait.reason==='session_busy'?'session' as const:'route' as const}:{})},now)
+     ...(waitingFor!==undefined?{waitingFor}:{})},now)
    const truncatedReason=j.state==='completed'?truncatedReasonOf(j.result):undefined
    const fullResultHint=truncatedReason?fullResultHintOf(j.result):undefined
    const receiptNext=j.state==='cancelled'&&j.error==='NOT_SENT'
@@ -284,11 +314,19 @@ export class Runner{
      ...(reviewed?{reviewed:true as const}:{}),
      ...(truncatedReason?{truncated:true as const,truncatedReason,...(fullResultHint?{fullResultHint}:{})}:{}),
      ...(wait?{waiting:{...wait}}:{}),
+     ...(userWait?{waitingForUser:userWait.kind,...(userWait.noClient?{waitingNoClient:true as const}:{})}:{}),
      ...(j.state==='queued'?this.queuePlace(j.id):{}),
-     activity:wait&&activity.kind==='waiting'?{...activity,message:waitMessage(wait,now)}
+     activity:userWait&&activity.kind==='waiting'?{...activity,message:userWaitMessage(userWait.kind,userWait.noClient)}
+       :wait&&activity.kind==='waiting'?{...activity,message:waitMessage(wait,now)}
        :receiptNext!==undefined?{...activity,message:receiptNext}:activity}
  }
  status(id:string){return this.output(this.one(id))}
+ /** Lightweight job identity without loading large result bodies (for list anchors and visibility checks). */
+ summary(id:string){
+   const j=this.db.getMeta(this.scope,id)
+   if(!j)throw Error('UNKNOWN_JOB')
+   return {id:j.id,sessionId:j.sessionId??j.boundSession}
+ }
  /** Until acquire settles, no confirmed session is written to the journal.
   * Still enforce the session named on submission, including for cancellation. */
  pendingSession(id:string){
@@ -297,11 +335,40 @@ export class Runner{
  /** In worker mode main jobs are bound when recorded, even before dispatch. */
  get separatesWorkers(){return this.cfg.workers!==undefined}
  hasRequest(requestId:string){return this.db.hasRequest(this.scope,requestId)}
+ requestUsedElsewhere(requestId:string){
+   return this.uniquePrefix!==undefined&&this.db.hasRequestElsewhere(this.scope,requestId,this.uniquePrefix)
+ }
+ ownsSession(sessionId:string){return sessionId===this.cfg.session||this.db.ownsSession(this.scope,sessionId)}
  hasInFlight(){return this.live.size>0||this.queue.length>0||this.holding.size>0}
+ /** Only the submitting grant can be told the id. Named grants share the live
+  * main session's stop fence, never its job lookup or replay namespace. */
+ private isDesktopMain(sid:string){
+   return this.cfg.session===sid&&(this.scope==='live:'+sid||
+     (this.scope.startsWith('v2/local/in/')&&this.scope.endsWith('/'+sid)))
+ }
+ private pendingHold(sid:string){
+   if(this.isDesktopMain(sid)){
+     return this.db.mainReviews(sid)[0]
+   }
+   const id=this.db.pendingReview(this.scope,sid)
+   return id?{scope:this.scope,id}:undefined
+ }
+ hasUnwrittenHold(sid:string){
+   if(this.unwrittenHoldsOnStop.has(sid))return true
+   for(const r of this.receipts.values())if(r.to==='uncertain'&&r.session===sid)return true
+   return false
+ }
+ hasUnflushedStop(){return this.unflushedOnStop}
+ assertReviewClear(sid:string){
+   for(const [id,r] of this.receipts)if(r.to==='uncertain'&&r.session===sid)throw reconcileError(id)
+   const held=this.pendingHold(sid)
+   if(held)throw held.scope===this.scope?reconcileError(held.id):Error('SESSION_MUST_RECONCILE')
+ }
  /** Owner-only surface, never exposed over the task protocol. */
+ canReviewSession(sid:string){return !this.stopped&&!this.sessionHeld(sid)}
  acknowledge(id:string){
    const job=this.one(id)
-   if(this.stopped||!job.sessionId||this.sessionHeld(job.sessionId)||job.state!=='uncertain')throw Error('REVIEW_NOT_READY')
+   if(!job.sessionId||!this.canReviewSession(job.sessionId)||job.state!=='uncertain')throw Error('REVIEW_NOT_READY')
    if(!this.db.withoutBusyWait(()=>this.db.acknowledge(this.scope,id)))throw Error('ALREADY_REVIEWED')
  }
  private listRow(j:Job,titles:Map<string,string|undefined>){
@@ -321,28 +388,29 @@ export class Runner{
  }
  list(limit=20,page?:{beforeId?:string;visible:(job:{id:string;sessionId?:string})=>boolean}){
    const titles=new Map<string,string|undefined>()
-   if(!page)return this.db.list(this.scope,limit).map(j=>this.listRow(j,titles))
+   if(!page)return this.db.listMeta(this.scope,limit).map(j=>this.listRow(j,titles))
    // The caller can only page from a visible row. Fill this page even when
    // other sessions occupy the most recent positions in the journal.
    const rows=[]
    let cursor=page.beforeId
-   const take=Math.max(20,limit)
+   let take=Math.max(20,limit)
    for(;;){
-     const slice=this.db.list(this.scope,take,cursor)
+     const slice=this.db.listMeta(this.scope,take,cursor)
      for(const job of slice){
        if(!page.visible({id:job.id,sessionId:job.sessionId??job.boundSession}))continue
        rows.push(this.listRow(job,titles))
        if(rows.length===limit)return rows
      }
      if(slice.length<take)return rows
-     cursor=slice[slice.length-1].id
+     cursor=slice[slice.length-1]!.id
+     if(take<256)take=Math.min(256,take*2)
    }
  }
  listByRequest(requestId:string){
-   const job=this.db.getByRequest(this.scope,requestId)
+   const job=this.db.getByRequestMeta(this.scope,requestId)
    return job?[this.listRow(job,new Map())]:[]
  }
- events(id:string,after=0,limit=100){this.one(id);return this.db.events(this.scope,id,after,limit)}
+ events(id:string,after=0,limit=100){this.summary(id);return this.db.events(this.scope,id,after,limit)}
  /** Stored phase times of one job, for timelines. Unknown and foreign ids fail alike (UNKNOWN_JOB). */
  trace(id:string):JobTrace{
    const found=this.db.timeline(this.scope,id)
@@ -354,14 +422,10 @@ export class Runner{
      if(at!==undefined&&Number.isSafeInteger(at)&&at>=0)steps.push({phase,at})
      else if(proven)gap=true
    }
-   // A wait (session busy before start, or subscription line after start; Bridge 0.2.18) is an event, not a column.
-   let waitEvent:{at:number;data?:unknown}|undefined
-   try{waitEvent=this.db.events(this.scope,id,0,1000).find(e=>e.type==='status.wait'&&(e.data as {state?:unknown}|null)?.state==='waiting')}
-   catch{/* an unreadable note leaves the step out; the timeline itself still reads */}
+   // The journal retains the first wait time even after the owner compacts old events.
    const live=this.live.get(id)
-   const waitedAt=waitEvent?.at??live?.waitedAt
-   const waitBeforeRun=waitEvent?(waitEvent.data as {reason?:unknown}|null)?.reason==='session_busy'
-     :(live?.busyWaitSince!==undefined&&phases.runningAt===undefined)
+   const waitedAt=found.wait?.at??live?.waitedAt
+   const waitBeforeRun=found.wait?.beforeRun??(live?.busyWaitSince!==undefined&&phases.runningAt===undefined)
    if(waitedAt!==undefined&&waitBeforeRun)step('waiting',waitedAt,false)
    // A bound session is written only by the move to running; completed and cancelling come only after it.
    step('running',phases.runningAt,job.sessionId!==undefined||job.state==='running'||job.state==='cancelling'||job.state==='completed')
@@ -442,25 +506,19 @@ export class Runner{
  submit(requestId:string,text:string,sessionId?:string,mayDispatch?:MayDispatch,from?:string,cwd?:string){
    assertCommand({kind:'submit',requestId,text,sessionId})
    if(this.stopped)throw Error('BRIDGE_STOPPED')
-   const uniquePrefix=this.scope.startsWith('live:')?'live:':undefined
    const known=this.db.hasRequest(this.scope,requestId)
    if(!known){
      this.flushReceipts()
-     if(uniquePrefix&&this.db.hasRequestElsewhere(this.scope,requestId,uniquePrefix))throw Error('REQUEST_USED_ELSEWHERE')
+     if(this.requestUsedElsewhere(requestId))throw Error('REQUEST_USED_ELSEWHERE')
      // With work sessions, only the session this job names is fenced; a new one has nothing to review.
      const fenced=this.cfg.workers?sessionId:this.cfg.session
-     if(fenced){
-       for(const [id,receipt] of this.receipts){
-         if(receipt.to==='uncertain'&&receipt.session===fenced)throw reconcileError(id)
-       }
-       const review=this.db.pendingReview(this.scope,fenced)
-       if(review)throw reconcileError(review)
-     }
+     if(fenced)this.assertReviewClear(fenced)
    }
    // Integrity binding for idempotency. The input is never persisted in the bridge journal.
    // Keep the fingerprint shape unchanged so pre-upgrade jobs still replay by requestId.
-   const bound=this.cfg.workers?this.cfg.session??null:sessionId??null
-   const fingerprint=digest(this.cfg.simulation?'blake2s256':'sha256',JSON.stringify([this.scope,requestId,bound,text,...(cwd===undefined?[]:[cwd])]))
+   // New grants bind the requested target, including "new" (null), before a worker is assigned.
+   const bound=this.cfg.workers&&!this.scope.startsWith('v2/')?this.cfg.session??null:sessionId??null
+   const fingerprint=digest(this.cfg.simulation,JSON.stringify([this.scope,requestId,bound,text,...(cwd===undefined?[]:[cwd])]))
    const worker=this.isWorker(sessionId)
    const full=worker
      ?this.workerQueueFull(from)
@@ -469,7 +527,7 @@ export class Runner{
    // 0.2.21: a main-session job names its session in the journal at registration, so its receipt carries it
    // from the start and reads the same after a forced restart (own column; session_id keeps its meaning).
    const boundSession=!worker&&this.cfg.session!==undefined&&(sessionId===undefined||sessionId===this.cfg.session)?this.cfg.session:undefined
-   const {created,job}=this.db.withoutBusyWait(()=>this.db.create(this.scope,requestId,fingerprint,undefined,false,uniquePrefix,boundSession))
+   const {created,job}=this.db.withoutBusyWait(()=>this.db.create(this.scope,requestId,fingerprint,undefined,false,this.uniquePrefix,boundSession))
    if(!created){
      // A concrete work session must match the original job's session once assigned; omitted/"new" still replay.
      if(this.cfg.workers&&sessionId!==undefined&&sessionId!==this.cfg.session){
@@ -577,12 +635,12 @@ export class Runner{
  }
  /** Pre-send review check: wait out transient journal contention (busy writer or brief file hold)
   * instead of failing an unsent job. */
- private async readPendingReview(id:string,l:Live,sid:string):Promise<string|undefined>{
+ private async readPendingReview(id:string,l:Live,sid:string):Promise<boolean|undefined>{
    for(let delay=10;;delay=Math.min(250,delay*2)){
      if(!l.terminal&&Date.now()>=l.deadlineAt)this.expire(id,l)
      if(l.terminal)return undefined
      try{
-       return this.db.withoutBusyWait(()=>this.db.pendingReview(this.scope,sid))
+       return this.db.withoutBusyWait(()=>!!this.pendingHold(sid))
      }catch(error){
        if(!journalTransient(error))throw error
        await retryAfter(delay,l.abort.signal)
@@ -610,19 +668,19 @@ export class Runner{
      if(l.terminal)return
      if(denied())return
      l.preparing=true
-     const sid=await this.backend.acquire(item.session,item.session===undefined?{text:item.text,...(item.cwd===undefined?{}:{cwd:item.cwd})}:undefined)
+     const sid=await this.backend.acquire(item.session,item.session===undefined?{text:item.text,...(item.cwd===undefined?{}:{cwd:item.cwd})}:undefined,l.abort.signal)
      l.acquired=sid
      // Withdrawn while acquiring: no send, even if its cancelled receipt is waiting for the journal.
-     if(l.terminal){await this.release(sid);return}
+     if(l.terminal){await this.release(sid,l.abort.signal);return}
      if(!CHECK.test(sid)||item.session&&sid!==item.session)throw Error('SESSION_MISMATCH')
      if(!item.session&&this.sessionHeld(sid))throw Error('SESSION_BUSY')
      this.locked.add(sid);l.session=sid
      if(!item.session&&await this.readPendingReview(id,l,sid))throw Error('SESSION_MUST_RECONCILE')
-     if(l.terminal){await this.release(sid);return}
+     if(l.terminal){await this.release(sid,l.abort.signal);return}
      if(l.abort.signal.aborted){this.finish(id,l,'cancelled',{error:'NOT_SENT'});return}
      // Last look (round 11): what was true when it queued may not be now. Not sent, so `cancelled`.
      const refusal=this.backend.preflight?await this.backend.preflight(sid).catch(()=>'WORKER_UNAVAILABLE'):undefined
-     if(l.terminal){await this.release(sid);return}
+     if(l.terminal){await this.release(sid,l.abort.signal);return}
      if(refusal){this.finish(id,l,'cancelled',{error:CODE.test(refusal)?refusal:'WORKER_UNAVAILABLE'});return}
      // One pre-start loop: check termination/revocation/cancel/deadline and busy, then call db.start()
      // in the same synchronous turn (no await between busy and start). On transient journal contention,
@@ -630,7 +688,7 @@ export class Runner{
      // After waiting out a busy session, the last look is taken again: the owner may have used it.
      for(let busyDelay=50,journalDelay=10,waited=false;;){
        if(!l.terminal&&Date.now()>=l.deadlineAt)this.expire(id,l)
-       if(l.terminal){await this.release(sid);return}
+       if(l.terminal){await this.release(sid,l.abort.signal);return}
        if(denied())return
        if(l.abort.signal.aborted){this.finish(id,l,'cancelled',{error:l.timedOut?'TIMEOUT':'NOT_SENT'});return}
        let busy=false
@@ -640,7 +698,7 @@ export class Runner{
        if(busy&&l.worker&&this.backend.preflight&&Date.now()-(l.checkedAt??0)>=1000){
          l.checkedAt=Date.now()
          const again=await this.backend.preflight(sid).catch(()=>'WORKER_UNAVAILABLE')
-         if(l.terminal){await this.release(sid);return}
+         if(l.terminal){await this.release(sid,l.abort.signal);return}
          if(again){this.finish(id,l,'cancelled',{error:CODE.test(again)?again:'WORKER_UNAVAILABLE'});return}
          continue
        }
@@ -670,7 +728,7 @@ export class Runner{
        if(waited&&this.backend.preflight){
          waited=false
          const again=await this.backend.preflight(sid).catch(()=>'WORKER_UNAVAILABLE')
-         if(l.terminal){await this.release(sid);return}
+         if(l.terminal){await this.release(sid,l.abort.signal);return}
          if(again){this.finish(id,l,'cancelled',{error:CODE.test(again)?again:'WORKER_UNAVAILABLE'});return}
          continue
        }
@@ -684,7 +742,11 @@ export class Runner{
        try{
          let refused:string|undefined
          const started=this.db.withoutBusyWait(()=>this.db.withStartGuard(
-           item.mayDispatch?()=>{const v=verdict(sid);if(v===true)return true;refused=v;return false}:undefined,
+           ()=>{
+             // A different desktop grant can enter review while this job waits for a busy session.
+             if(this.isDesktopMain(sid)&&this.pendingHold(sid)){refused='SESSION_MUST_RECONCILE';return false}
+             const v=verdict(sid);if(v===true)return true;refused=v;return false
+           },
            ()=>this.db.start(this.scope,id,sid)))
          if(refused){this.finish(id,l,'cancelled',{error:refused});return}
          if(!started)return
@@ -727,10 +789,14 @@ export class Runner{
          // It is how the bridge later tells its own lines from the owner's; unjournaled, it is never handed over.
          if(type==='message'){
            const mid=(data as {id?:unknown}|undefined)?.id
-           if(l.terminal||l.unconfirmed||typeof mid!=='string'||!this.db.recordMessage(this.scope,id,mid))throw Error('NOT_RECORDED')
+           if(l.terminal||l.unconfirmed||typeof mid!=='string')throw Error('NOT_RECORDED')
+           if(!this.db.withoutBusyWait(()=>this.db.recordMessage(this.scope,id,mid)))throw Error('NOT_RECORDED')
            return
          }
          if(l.terminal||l.unconfirmed)return
+         // An interaction is a transient wake-up only. It never advances the journal,
+         // resets the idle deadline, or exposes an agent or pause identifier.
+         if(type==='interaction'){this.changed.emit(id,'interaction');return}
          // Still working: the limit moves on. Its timer looks again when it fires (expire).
          if(progress&&last!==undefined&&l.lineWaitLeft===undefined)l.deadlineAt=Math.max(l.deadlineAt,Math.min(Date.now()+this.cfg.timeoutMs,last))
          if(type==='route'&&safeEndpoint((data as {endpoint?:unknown}|undefined)?.endpoint))routed=true
@@ -777,7 +843,7 @@ export class Runner{
          // 0.2.21: the job's own grant, read again before every step (a revoked or read-only grant stops it).
          if(l.terminal||l.unconfirmed)return false
          return stillGranted(l.mayDispatch,l.session??l.acquired)
-       },l.mayDispatch?.by===undefined?{}:{by:l.mayDispatch.by}))
+       },l.mayDispatch?.by===undefined?{}:{by:l.mayDispatch.by}),Object.freeze({jobId:id,...(this.grantId===undefined?{}:{grantId:this.grantId})}))
      }finally{flushText()}
      if(l.terminal||l.unconfirmed)return
      if(done.stopReason==='cancelled'||done.stopReason==='aborted'){
@@ -789,7 +855,7 @@ export class Runner{
          this.finish(id,l,'cancelled',{error:'SESSION_BUSY'})
        }else{
          // Once any step went out, never classify the failure as a pre-send refusal or unentered turn.
-         const preSendOnly=reason==='TURN_NOT_ENTERED'||reason==='TURN_REFUSED'
+         const preSendOnly=reason==='TURN_NOT_ENTERED'||reason==='TURN_REFUSED'||reason==='JOURNAL_BUSY'
          const specific=reason && !(sent&&preSendOnly) && SPECIFIC_ERRORS.has(reason)
          const error=specific?reason:(!sent&&done.stopReason==='refusal')?'TURN_REFUSED':'TURN_FAILED'
          // Once a request went out on the wire, reloading/unloading Smart Flash or the bridge, closing the session,
@@ -804,7 +870,9 @@ export class Runner{
        const result=done.stopReason==='max_tokens'?appendMaxTokensNotice(cleaned):cleaned
        if(!result.trim())this.finish(id,l,'uncertain',{error:'NO_PUBLIC_RESULT'})
        else this.finish(id,l,'completed',{result})
-     }else this.finish(id,l,'uncertain',{error:done.stopReason==='cancel_unconfirmed'?'CANCEL_NOT_CONFIRMED':'NO_CONFIRMED_ANSWER'})
+     }else if(done.stopReason==='cancel_unconfirmed'){
+       this.finish(id,l,'uncertain',{error:done.code==='PAIR_REVOKED'?'PAIR_REVOKED':'CANCEL_NOT_CONFIRMED'})
+     }else this.finish(id,l,'uncertain',{error:'NO_CONFIRMED_ANSWER'})
    }catch(cause){
      if(l.terminal||l.unconfirmed)return
      const thrownCode=(cause as {code?:unknown}|null)?.code
@@ -830,13 +898,13 @@ export class Runner{
        }
      }else{
        // Only a session this job acquired and locked is handed back.
-       if(l.session&&l.session===l.acquired)void this.release(l.session)
+       if(l.session&&l.session===l.acquired)void this.release(l.session,l.abort.signal)
        this.done(id,l)
      }
    }
  }
- private release(sid:string):Promise<void>{
-   try{return Promise.resolve(this.backend.release?.(sid)).then(()=>{},()=>{})}
+ private release(sid:string,signal:AbortSignal):Promise<void>{
+   try{return Promise.resolve(this.backend.release?.(sid,signal)).then(()=>{},()=>{})}
    catch{return Promise.resolve()}
  }
  private unconfirmed(id:string,l:Live,reason:string){
@@ -983,13 +1051,25 @@ export class Runner{
  }
  /** The owner sees every open job. For T3, filter before counting and compute queue positions only for this page. */
  listOpen(page?:{afterId?:string;limit:number;visible:(job:{id:string;sessionId?:string})=>boolean}){
-   const rows=[],titles=new Map<string,string|undefined>()
-   for(const job of this.db.listOpen(this.scope,page?.afterId)){
-     if(page&&!page.visible({id:job.id,sessionId:job.sessionId??job.boundSession}))continue
-     rows.push(this.listRow(job,titles))
-     if(page&&rows.length===page.limit)break
+   const rows:Array<ReturnType<Runner['listRow']>>=[],titles=new Map<string,string|undefined>()
+   if(!page){
+     for(const job of this.db.listOpen(this.scope))rows.push(this.listRow(job,titles))
+     return rows
    }
-   return rows
+   if(page.limit<=0)return rows
+   let cursor=page.afterId
+   let take=Math.max(20,page.limit)
+   for(;;){
+     const slice=this.db.listOpen(this.scope,cursor,take)
+     for(const job of slice){
+       if(!page.visible({id:job.id,sessionId:job.sessionId??job.boundSession}))continue
+       rows.push(this.listRow(job,titles))
+       if(rows.length===page.limit)return rows
+     }
+     if(slice.length<take)return rows
+     cursor=slice[slice.length-1]!.id
+     if(take<256)take=Math.min(256,take*2)
+   }
  }
  /** Keep running as total occupancy, even when an upstream slot or a stop is pending. */
  workerCounts(){
@@ -1012,8 +1092,9 @@ export class Runner{
  }
  /** Re-read limits now (the owner changed them, or Smart Flash freed a line). */
  kick(){this.pump()}
- /** 0.2.19 bridge_wait ids + until:'any': returns once any of them has ended, or at the deadline. */
+ /** A user interaction can also interrupt a wait, without ending the job. */
  async waitAny(ids:readonly string[],timeoutMs=HEARTBEAT,signal?:AbortSignal){
+   let interactionChanged=false
    const read=()=>{
      const done:Array<ReturnType<Runner['status']>|{id:string;error:'UNKNOWN_JOB'}>=[],running:Array<ReturnType<Runner['status']>>=[]
      for(const id of ids){
@@ -1021,7 +1102,7 @@ export class Runner{
        try{job=this.status(id)}catch{done.push({id,error:'UNKNOWN_JOB'});continue}
        ;(TERMINAL.has(job.state)?done:running).push(job)
      }
-     return {done,running}
+     return {done,running,...(interactionChanged?{interactionChanged:true as const}:{})}
    }
    const first=read()
    // An unknown id is reported in `done` but ends nothing: wait while any named job still runs.
@@ -1030,7 +1111,10 @@ export class Runner{
    for(const id of ids)if(this.changed.listenerCount(id)>=64)throw Error('TOO_MANY_SUBSCRIBERS')
    await new Promise<void>(resolve=>{
      const done=()=>{for(const id of ids)this.changed.off(id,wake);clearTimeout(limit);signal?.removeEventListener('abort',done);this.waiters.delete(done);resolve()}
-     const wake=(state?:TaskState)=>{if(state!==undefined&&TERMINAL.has(state))done()}
+     const wake=(state?:TaskState|'interaction')=>{
+       if(state==='interaction'){interactionChanged=true;done()}
+       else if(state!==undefined&&TERMINAL.has(state))done()
+     }
      const limit=setTimeout(done,Math.min(timeoutMs,HEARTBEAT))
      for(const id of ids)this.changed.on(id,wake)
      this.waiters.add(done)
@@ -1039,9 +1123,11 @@ export class Runner{
    return read()
  }
  async wait(id:string,after=0,timeoutMs=HEARTBEAT,until:WaitUntil='event',signal?:AbortSignal){
+   let interactionChanged=false
    const snapshot=()=>{
      const events=this.events(id,after),job=this.status(id),cursor=events.at(-1)?.seq??after,head=events[0]?.seq
-     const reply:{job:typeof job;events:typeof events;cursor:number;more?:true;gap?:{from:number;to:number}}={job,events,cursor}
+     const reply:{job:typeof job;events:typeof events;cursor:number;more?:true;gap?:{from:number;to:number};interactionChanged?:true}={job,events,cursor}
+     if(interactionChanged)reply.interactionChanged=true
      // Already stored past this page: read on from cursor.
      if(cursor<job.lastSeq)reply.more=true
      // Retention dropped these before they were read; no cursor can bring them back.
@@ -1054,7 +1140,10 @@ export class Runner{
    await new Promise<void>(resolve=>{
      const done=()=>{this.changed.off(id,wake);clearTimeout(limit);signal?.removeEventListener('abort',done);this.waiters.delete(done);resolve()}
      // One listener and one timer per wait: progress neither ends a terminal wait nor extends it.
-     const wake=until==='terminal'?(state?:TaskState)=>{if(state!==undefined&&TERMINAL.has(state))done()}:done
+     const wake=(state?:TaskState|'interaction')=>{
+       if(state==='interaction'){interactionChanged=true;done()}
+       else if(until!=='terminal'||state!==undefined&&TERMINAL.has(state))done()
+     }
      const limit=setTimeout(done,Math.min(timeoutMs,HEARTBEAT))
      this.changed.on(id,wake)
      this.waiters.add(done)
@@ -1105,6 +1194,23 @@ export class Runner{
      l.abort.abort()
    }
  }
+ /** Stop every queued or running job belonging to `sessions` immediately without reading SQLite
+  * or failing on a write lock. Unsent work is withdrawn as NOT_SENT; sent work tries a non-waiting
+  * `running -> cancelling` write best-effort, clears any active wait, and always emits abort via
+  * `abortSent` so confirmed cancels settle `cancelled` and unconfirmed ones settle `uncertain`
+  * via receipt retry. Ordinary single `cancel(id)` keeps its write-first contract. */
+ stopSessions(sessions:ReadonlySet<string>){
+   if(!sessions.size)return
+   this.withdrawUnsent(s=>s!==undefined&&sessions.has(s))
+   for(const [id,l] of [...this.live]){
+     if(!l.sent||l.terminal||l.unconfirmed)continue
+     const sid=l.session??l.acquired
+     if(sid===undefined||!sessions.has(sid))continue
+     try{this.db.withoutBusyWait(()=>this.update(id,['running'],'cancelling'))}catch{/* still abort; receipt retry persists terminal state */}
+     if(l.wait){l.waitEndedAt=Date.now();l.wait=undefined}
+     this.abortSent(id,l)
+   }
+ }
  /** Stop every queued or running work-session job immediately (e.g. when revoking or downgrading
   * a remembered grant to read-only), without disturbing unrelated manual main-session turns. */
  interruptWorkers(reason='PAIR_REVOKED'){
@@ -1150,7 +1256,12 @@ export class Runner{
    this.interrupt(reason)
    // Last non-waiting write before ownership passes. If still locked, recover()
    // classifies the durable running/cancelling rows; this owner must not write again.
-   clearTimeout(this.retry);this.flushReceipts();this.receipts.clear()
+   clearTimeout(this.retry);this.flushReceipts()
+   if(this.receipts.size){
+     this.unflushedOnStop=true
+     for(const r of this.receipts.values())if(r.to==='uncertain'&&r.session)this.unwrittenHoldsOnStop.add(r.session)
+   }
+   this.receipts.clear()
    // Pending waits answer now, while the journal is still open, instead of at their deadline.
    for(const wake of [...this.waiters])wake()
  }

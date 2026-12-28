@@ -42,16 +42,19 @@ const TARGETS = ['desktop', 'acp'] as const
 const MODES = ['subscription', 'simulation'] as const
 const HOST_STATES = ['started', 'starting', 'inactive', 'not-confirmed'] as const
 /** health.diagnostics.state（health-report）：经真实 RPC 或启动回执得出的连接结论。 */
-const HEALTH_STATES = ['unavailable', 'unknown', 'loaded', 'unpaired', 'read-only', 'ready', 'disconnected'] as const
+const HEALTH_STATES = ['unavailable', 'unknown', 'loaded', 'unpaired', 'read-only', 'ready', 'disconnected', 'incompatible'] as const
 /** 宿主随 canSendNow:false 给出的会话状态；只认影响判断的这几个，其余为 null。 */
-const SESSION_STATES = ['busy', 'review-required', 'session-not-live', 'subscription-exhausted', 'subscription-not-configured', 'region-unavailable'] as const
+const SESSION_STATES = ['busy', 'review-required', 'session-not-live', 'subscription-exhausted', 'subscription-not-configured', 'work-routes-restricted', 'smart-flash-outdated', 'bridge-outdated', 'region-unavailable'] as const
+const WAITING_FOR_USER = ['approval', 'question', 'other'] as const
 const PICKS = ['auto', 'go', 'ollama'] as const
 const ROUTES = ['go', 'ollama'] as const
 const DIAG_ROUTE_RE = /^(?=.*[a-z])[a-z0-9][a-z0-9-]{0,31}$/
 const DIAG_SECRET_PREFIX = /^(?:sk|pk|rk|gh[pousr]|github_pat|glpat|xox|akia|eyj)[-_]/i
 const MAX_ROUTE_METERS = 16
+const MAX_ROUTE_CHARS = 32
 function isDiagRoute(v: unknown): v is string {
-  return typeof v === 'string' && DIAG_ROUTE_RE.test(v) && v !== 'auto' && v !== 'official' && !DIAG_SECRET_PREFIX.test(v)
+  return typeof v === 'string' && v.length <= MAX_ROUTE_CHARS && DIAG_ROUTE_RE.test(v)
+    && v !== 'auto' && v !== 'official' && !DIAG_SECRET_PREFIX.test(v)
 }
 const TERMINAL_PHASES: readonly TracePhase[] = ['completed', 'failed', 'cancelled', 'uncertain']
 const FLASH_CAPABILITY = 'smart-flash.subscriptions'
@@ -91,12 +94,15 @@ export type ConnectionFacts = {
   /** 绑定的会话此刻能否接新任务；旧宿主不报，为 null。 */
   canSendNow: boolean | null
   sessionState: typeof SESSION_STATES[number] | null
+  /** 当前会话或其子智能体树在 DSH 桌面有待用户确认的阻塞弹窗；无弹窗或旧宿主不报。 */
+  waitingForUser?: typeof WAITING_FOR_USER[number]
+  availableLines?: number
+  /** 存在待用户确认弹窗且宿主确认当前无前端窗口在线时为 true；有窗口或旧宿主不报。 */
+  waitingNoClient?: true
   /** 待核实时主会话是否仍忙。旧宿主不报，不据此改变下一步。 */
   sessionBusy?: boolean
   /** DSH 当前是否有对话或桥接任务在进行/排队（升级或关闭 DSH 前参考）。旧宿主不报。 */
   dshBusy?: boolean
-  /** 宿主开启了官方余额（订阅满额或不可用时可能按量扣费）。未开启或旧宿主不报。 */
-  officialBalance?: true
   /** 已记住的连接：会话没打开时，发新任务会按需打开。 */
   remembered: boolean | null
   /** 独立执行进程是否连着（仅 acp 目标报告）。 */
@@ -122,6 +128,10 @@ export type JobFacts = {
   /** 终态任务从登记到结束的毫秒数（updatedAt − startedAt）；未结束或时间缺失时为 null。 */
   durationMs: number | null
   error: string | null
+  /** 活动任务所在会话（含独立工作会话及其子智能体树）正等待用户在 DSH 确认；无弹窗或旧宿主不报。 */
+  waitingForUser?: typeof WAITING_FOR_USER[number]
+  /** 活动任务在等待用户确认且宿主确认当前无前端窗口在线时为 true；有窗口或旧宿主不报。 */
+  waitingNoClient?: true
 }
 
 export type TraceSegments = {
@@ -154,6 +164,7 @@ export type TraceFacts = {
 }
 
 export type RouteFacts = {
+  workRoutesRestricted?: true
   simulation: boolean | null
   pick: typeof PICKS[number] | null
   /** 最近派发的端点代号，不代表在途。 */
@@ -195,37 +206,39 @@ type CodeRow = readonly [code: string, stage: DiagnosticStage, breakpoint: Diagn
 const COMMAND_ROWS: readonly CodeRow[] = [
   // 配对与连接
   ['PAIR_REQUIRED', 'not-connected', 'connection', 'pair', '尚未配对。请从 DSH「桥接」面板复制完整连接名发起配对，由本人在 DSH 确认。'],
-  ['UNPAIRED', 'not-connected', 'connection', 'pair', '连接未配对或已更换。请从 DSH「桥接」面板复制完整连接名，重新发起配对。'],
+  ['UNPAIRED', 'not-connected', 'connection', 'pair', '连接未配对或已更换。请用户从 DSH「桥接」面板复制完整连接名，再重新发起配对。'],
   ['PAIR_EXPIRED', 'connection-lost', 'connection', 'pair', '配对已过期。请本人重新配对；连上后先按原任务号查询，不要重发。'],
   ['STALE_PAIR', 'not-connected', 'connection', 'pair', '配对请求已变化或失效，没有作任何确认。请重新发起配对。'],
   ['ALREADY_PAIRING_OR_PAIRED', 'waiting-human', 'connection', 'check-connection', '已有连接或待确认的配对。请先查看当前连接状态；换会话前先断开。'],
   ['LINK_FAILED', 'not-connected', 'connection', 'pair', '配对没有完成。请重新发起配对，由本人在 DSH 确认。'],
   ['LINK_LOST', 'connection-lost', 'connection', 'pair', '连接已丢失。请重新配对；连上后先按原任务号查询，不要重发。'],
-  ['LINK_UNAVAILABLE', 'unavailable', 'host', 'check-dsh', '连不上 DSH，本机授权仍在。请打开 DSH Desktop 会自动接上，不用重新配对；已有任务按原号查询，不要重发。'],
+  ['LINK_UNAVAILABLE', 'unavailable', 'host', 'check-dsh', '连不上 DSH，本机授权仍在。请用户打开 DSH Desktop，会自动接上，不用重新配对；已有任务按原号查询，不要重发。'],
   ['WAIT_UNCONFIRMED', 'result-unverified', 'connection', 'query-original', '等待超时，任务状态尚未确认。请按原任务号继续用 bridge_wait 查询，不要重发任务。'],
-  ['UNVERIFIED_DESKTOP', 'not-connected', 'connection', 'pair', '无法确认对端是本机 DSH，连接已放弃。请从 DSH「桥接」面板重新复制连接名再配对。'],
-  ['UNEXPECTED_PEER', 'unavailable', 'host', 'check-version', '对端模式不符（模拟版与真实订阅版混用）。请确认安装的是正确版本的 Bridge。'],
+  ['UNVERIFIED_DESKTOP', 'not-connected', 'connection', 'pair', '无法确认对端是本机 DSH，连接已放弃。请用户从 DSH「桥接」面板重新复制连接名，再配对。'],
+  ['UNEXPECTED_PEER', 'unavailable', 'host', 'check-version', '对端模式不符（模拟版与真实订阅版混用）。请用户确认安装的是正确版本的 Bridge。'],
   ['E_LINK_CLOSED', 'connection-lost', 'connection', 'pair', '本地连接已断开。请重新配对；连上后先按原任务号查询，不要重发。'],
   ['E_LINK_DISCONNECTED', 'connection-lost', 'connection', 'pair', '本地连接已断开。请重新配对；连上后先按原任务号查询，不要重发。'],
   ['E_LINK_REVOKED', 'connection-lost', 'connection', 'pair', '授权已被撤回。请本人重新配对；连上后先按原任务号查询，不要重发。'],
   ['E_LINK_REJECTED', 'not-connected', 'connection', 'pair', '本人拒绝或没有及时确认配对。需要时请重新发起配对。'],
   ['E_LINK_CANCELLED', 'not-connected', 'connection', 'pair', '配对已取消。需要时请重新发起配对。'],
-  ['E_LINK_NAME', 'not-connected', 'connection', 'pair', '连接名格式不对。请从 DSH「桥接」面板复制完整连接名。'],
+  ['E_LINK_NAME', 'not-connected', 'connection', 'pair', '连接名格式不对。请用户从 DSH「桥接」面板复制完整连接名。'],
   ['E_LINK_UNAVAILABLE', 'unavailable', 'host', 'check-dsh', '找不到可连接的 DSH 桥接。请确认 DSH 已打开，且该会话已启用桥接。'],
-  ['E_LINK_IN_USE', 'unavailable', 'host', 'check-dsh', '连接名已被其他进程占用。请在 DSH「桥接」面板重新启用桥接。'],
+  ['E_LINK_IN_USE', 'unavailable', 'host', 'check-dsh', '连接名已被其他进程占用。请用户在 DSH「桥接」面板重新启用桥接。'],
   ['E_LINK_PROTOCOL', 'unavailable', 'connection', 'check-version', '连接握手或协议校验失败。请确认两端是同一版本的 Bridge，再重新配对。'],
   ['E_LINK_TIMEOUT', 'result-unverified', 'connection', 'query-original', '连接没有按时回复，这次请求的结果不明。请按原任务号查询状态，不要换请求号重发。'],
   ['E_LINK_BUSY', 'waiting-slot', 'connection', 'retry-later', '本连接的请求位已满。请等进行中的等待结束后再查询，不要为此换号重发。'],
   ['JOURNAL_BUSY', 'waiting-slot', 'job', 'retry-later', '任务记录正忙，本次操作未登记。请先按原号核对，不要换号重发。'],
-  ['JOURNAL_UNAVAILABLE', 'failed', 'job', 'check-dsh', '任务记录写不进去，这个任务没有发出。请检查磁盘空间和权限，再作为新任务提交。'],
+  ['JOURNAL_UNAVAILABLE', 'failed', 'job', 'check-dsh', '任务记录写不进去，这个任务没有发出。请用户检查磁盘空间和权限，再作为新任务提交。'],
   ['E_LINK_FRAME', 'failed', 'connection', 'fix-request', '请求或回复超过大小限制。请缩短任务文本，或减少一次查询的任务数。'],
   ['E_LINK_REMOTE', 'unknown', 'connection', 'report', '对端处理请求时出错，原因无法识别。请导出本报告供排查；结果不明时不要重发。'],
   ['E_LINK_OPTIONS', 'unknown', 'connection', 'report', '本地连接参数无效。请导出本报告供排查。'],
   // 许可
   ['READ_ONLY', 'waiting-human', 'connection', 'grant-send', '此连接只能查看状态。需要发送时，请本人重新配对并允许发送。'],
-  ['NOT_AUTHORIZED', 'result-unverified', 'connection', 'reconcile', '发送许可在执行前失效，任务按结果不明处理。请先在 DSH 核对并确认停止，不要重发。'],
+  ['NOT_AUTHORIZED', 'result-unverified', 'connection', 'reconcile', '发送许可在执行前失效，任务按结果不明处理。请用户先在 DSH 核对并确认停止，不要重发。'],
   ['ACTION_NOT_ALLOWED', 'failed', 'job', 'fix-request', 'DSH 只收普通文本，开头不能是 /，任务没有发出。请改成普通文字再交。'],
   // 请求本身
+  ['SESSION_REFERENCE_NOT_ALLOWED', 'failed', 'job', 'fix-request', '任务里不能带 DSH 会话引用，本次未提交。请删除引用，保留原会话设置再提交。'],
+  ['PLUGIN_REFERENCE_NOT_ALLOWED', 'failed', 'job', 'fix-request', '任务里不能带 DSH 插件引用，本次未提交。请删除引用，保留原会话设置再提交。'],
   ['BAD_COMMAND', 'failed', 'job', 'fix-request', '命令格式不正确。请按工具说明的字段调用。'],
   ['BOUND_SESSION_ONLY', 'failed', 'job', 'fix-request', '这个会话不归这条连接用，任务没有发出。请核对 sessionId，或用 sessionId:"new" 另开。不要只去掉它：那会发进用户的主对话。'],
   ['UNKNOWN_SESSION', 'failed', 'job', 'fix-request', '该会话不属于当前桥接或已关闭。请改用任务所在的会话，或不指定会话。'],
@@ -247,29 +260,33 @@ const COMMAND_ROWS: readonly CodeRow[] = [
   ['ACTIVE_JOBS', 'waiting-slot', 'job', 'wait', '独立通道仍有在途任务。请等它们结束后再切换目标。'],
   // 宿主与执行能力
   ['SESSION_NOT_READY', 'unavailable', 'host', 'check-dsh', '当前 DSH 会话暂不能使用桥接（未在运行，或不是普通根会话）。请在 DSH 打开该会话后再查。'],
-  ['NOT_ENABLED', 'unavailable', 'host', 'check-dsh', '该会话尚未启用桥接。请在 DSH「桥接」面板启用。'],
-  ['CLOSED', 'unavailable', 'host', 'wait', '桥接正在关闭。请稍后在 DSH 刷新状态。'],
-  ['BRIDGE_CLOSING', 'unavailable', 'host', 'wait', '桥接正在关闭。请稍后在 DSH 刷新状态；结果不明时不要重发。'],
-  ['BRIDGE_STOPPED', 'unavailable', 'host', 'restart-bridge', 'Bridge 已停止，本次没有提交。请重新启动 Bridge 后先按原任务号查询。'],
-  ['SUBSCRIPTION_UNAVAILABLE', 'unavailable', 'host', 'check-dsh', 'Smart Flash 订阅服务不可用。请在 DSH 确认 Smart Flash 插件已启用。'],
-  ['SUBSCRIPTION_RELOADED', 'failed', 'host', 'check-dsh', 'Smart Flash 已重载。请在 DSH 按原任务号核对已执行的部分，不要重发。'],
-  ['BRIDGE_UNLOADED', 'result-unverified', 'host', 'reconcile', '桥接在执行期间卸载，结果待核实。请重新启用后在 DSH 按原任务号核对结果，不要重发。'],
-  ['PERMISSION_BYPASS', 'failed', 'job', 'check-dsh', '会话处于完全权限；前面的步骤可能已经执行，请先到 DSH 切回「只能查看」或「工作区内修改」，不要直接重提。'],
-  ['PERMISSION_UNVERIFIED', 'failed', 'job', 'check-dsh', '无法确认会话权限；前面的步骤可能已经执行，请先到 DSH 核对「只能查看」或「工作区内修改」，不要直接重提。'],
-  ['EFFORT_NOT_SUPPORTED', 'failed', 'job', 'check-dsh', '当前模型不支持指定推理强度；前面的步骤可能已经执行，请先到 DSH 核对，不要直接重提。'],
-  ['ROUTE_CHANGED', 'failed', 'job', 'check-dsh', '执行期间线路改变。请在 DSH 按原任务号核对已执行的部分，不要重发。'],
-  ['SESSION_CLOSED', 'failed', 'job', 'check-dsh', '会话已关闭或删除。请到 DSH 核对结果，不要直接重提。'],
-  ['DESKTOP_AGENT_ROUTE_BLOCKED', 'failed', 'job', 'check-dsh', '该线路不属于已授权订阅；前面的步骤可能已经执行，请先到 DSH 核对，不要直接重提。'],
-  ['TURN_NOT_ENTERED', 'failed', 'job', 'check-dsh', '宿主未进入本回合。请在 DSH 确认原会话状态。'],
-  ['SUBSCRIPTION_EXHAUSTED', 'failed', 'job', 'check-subscription', '订阅额度已用尽；前面的步骤可能已经执行，请先到 DSH 核对，不要直接重提。'],
-  ['MODE_NARROWED', 'result-unverified', 'job', 'reconcile', '用户中途调低了会话权限，这笔任务和它派出的子代理已停下，结果待核实。请在 DSH 按原任务号核对已执行的部分，不要重发。'],
-  ['SUBSCRIPTION_ONLY', 'failed', 'job', 'check-subscription', '当前线路不能用于这笔任务。请先在 DSH 核对已执行的部分，不要直接重提。只用订阅时，请保持 Smart Flash 的官方余额关闭。'],
+  ['NOT_ENABLED', 'unavailable', 'host', 'check-dsh', '该会话尚未启用桥接。请用户在 DSH「桥接」面板启用。'],
+  ['CLOSED', 'unavailable', 'host', 'wait', '桥接正在关闭。请用户稍后在 DSH 刷新状态。'],
+  ['BRIDGE_CLOSING', 'unavailable', 'host', 'wait', '桥接正在关闭。请用户稍后在 DSH 刷新状态；结果不明时不要重发。'],
+  ['BRIDGE_STOPPED', 'unavailable', 'host', 'restart-bridge', 'Bridge 已停止，本次没有提交。请用户重新启动 Bridge，之后先按原任务号查询。'],
+  ['SUBSCRIPTION_UNAVAILABLE', 'unavailable', 'host', 'check-dsh', 'Smart Flash 订阅服务不可用。请用户在 DSH 确认 Smart Flash 插件已启用。'],
+  ['SUBSCRIPTION_RELOADED', 'failed', 'host', 'check-dsh', 'Smart Flash 已重载。请用户在 DSH 按原任务号核对已执行的部分，不要重发。'],
+  ['BRIDGE_UNLOADED', 'result-unverified', 'host', 'reconcile', '桥接在执行期间卸载，结果待核实。请用户重新启用后在 DSH 按原任务号核对结果，不要重发。'],
+  ['PERMISSION_BYPASS', 'failed', 'job', 'check-dsh', '会话处于完全权限；前面的步骤可能已经执行，请用户先到 DSH 切回「仅可查看」或「工作区内修改」，不要直接重提。'],
+  ['PERMISSION_UNVERIFIED', 'failed', 'job', 'check-dsh', '无法确认会话权限；前面的步骤可能已经执行，请用户先到 DSH 核对「仅可查看」或「工作区内修改」，不要直接重提。'],
+  ['BILLING_UNVERIFIED', 'failed', 'job', 'check-subscription', '无法确认执行端的计费方式，任务没有发出。请用户在 ACP 宿主确认使用本地或订阅模式。'],
+  ['EFFORT_NOT_SUPPORTED', 'failed', 'job', 'check-dsh', '当前模型不支持指定推理强度；前面的步骤可能已经执行，请用户先到 DSH 核对，不要直接重提。'],
+  ['ROUTE_CHANGED', 'failed', 'job', 'check-dsh', '执行期间线路改变。请用户在 DSH 按原任务号核对已执行的部分，不要重发。'],
+  ['SESSION_CLOSED', 'failed', 'job', 'check-dsh', '会话已关闭或删除。请用户到 DSH 核对结果，不要直接重提。'],
+  ['DESKTOP_AGENT_ROUTE_BLOCKED', 'failed', 'job', 'check-dsh', '该线路不属于已授权订阅；前面的步骤可能已经执行，请用户先到 DSH 核对，不要直接重提。'],
+  ['TURN_NOT_ENTERED', 'failed', 'job', 'check-dsh', '宿主未进入本回合。请用户在 DSH 确认原会话状态。'],
+  ['SUBSCRIPTION_EXHAUSTED', 'failed', 'job', 'check-subscription', '订阅额度已用尽；前面的步骤可能已经执行，请用户先到 DSH 核对，不要直接重提。'],
+  ['MODE_NARROWED', 'result-unverified', 'job', 'reconcile', '用户中途调低了会话权限，这笔任务和它派出的子代理已停下，结果待核实。请用户在 DSH 按原任务号核对已执行的部分，不要重发。'],
+  ['SUBSCRIPTION_ONLY', 'failed', 'job', 'check-subscription', '当前线路不能用于这笔任务。不要直接重提；请用户先在 DSH 核对已执行的部分，再到 Smart Flash 选用订阅线路。'],
   ['SUBSCRIPTION_NOT_CONFIGURED', 'failed', 'job', 'check-subscription', '还没接入订阅账号，任务没有发出。请用户先到 DSH「设置 → 模型」添加订阅账号。'],
-  ['SMART_FLASH_LIVE_NO_ROUTE', 'failed', 'job', 'check-subscription', '没有可用的订阅线路；前面的步骤可能已经执行，请先到 DSH 核对，不要直接重提。'],
-  ['OWNER_JOINED', 'failed', 'job', 'check-dsh', '已执行，用户在中途加了话，后面的回答不转给 T3，请到 DSH 对话里看，不要自动重发。工作会话从此归用户，新任务用 sessionId:"new" 另开。'],
-  ['EMPTY_ANSWER', 'failed', 'job', 'check-dsh', '已执行，但没有给出正文。请先到 DSH 对话里核对回答，不要直接重提。'],
+  ['WORK_ROUTES_RESTRICTED', 'failed', 'job', 'check-subscription', '当前工作线路过滤未放行任何订阅线路，请用户在 DSH 检查工作线路设置。'],
+  ['SMART_FLASH_OUTDATED', 'failed', 'job', 'check-version', '桥暂不派单：请用户把 Smart Flash 升级到 0.6.13 或更新；已是新版就重开 DSH。前面的步骤可能已执行，请用户先到 DSH 核对，不要重发。'],
+  ['SMART_FLASH_LIVE_NO_ROUTE', 'failed', 'job', 'check-subscription', '没有可用的订阅线路；前面的步骤可能已经执行，请用户先到 DSH 核对，不要直接重提。'],
+  ['OWNER_JOINED', 'failed', 'job', 'check-dsh', '已执行，用户在中途加了话，后面的回答不转给 T3，请用户到 DSH 对话里看，不要自动重发。工作会话从此归用户，新任务用 sessionId:"new" 另开。'],
+  ['EMPTY_ANSWER', 'failed', 'job', 'check-dsh', '已执行，但没有给出正文。请用户先到 DSH 对话里核对回答，不要直接重提。'],
   ['WORKER_UNAVAILABLE', 'failed', 'job', 'retry-later', 'DSH 未能创建工作会话，任务没有发出。不要往主会话补发需要上文的活；另开工作会话、把上文写进正文，换新请求号再交。'],
-  ['PARALLEL_OFF', 'failed', 'job', 'fix-request', '现在不能另开会话，任务没有发出。互不相干的任务可以去掉 sessionId 发到主会话；要接着旧会话问的，请用户在面板打开「T3 可以同时派多笔」。'],
+  ['REMOTE_EXEC_HOST_UNSUPPORTED', 'failed', 'job', 'check-dsh', 'DSH 会话已切到远程主机，已拦下本地工作会话派单。请用户在 DSH 核对目标机器和已执行的步骤，不要自动重发。'],
+  ['PARALLEL_OFF', 'failed', 'job', 'fix-request', '现在不能另开会话，任务没有发出。带 cwd 或接着旧会话问的，请用户在面板打开「T3 可以同时派多笔」；其他任务可去掉 sessionId 发到主会话。'],
   ['FOLDERS_OFF', 'failed', 'job', 'fix-request', '用户没有打开（或刚关掉）「T3 可以自己选文件夹」，这笔没有继续。请用户在桥接面板的「连接与授权」里打开。不要自己去掉 cwd：那样会在主会话的文件夹里动手。'],
   ['FOLDER_NOT_FOUND', 'failed', 'job', 'fix-request', '指定的文件夹不存在或打不开，任务没有发出。请核对完整路径，换新请求号再交。'],
   ['FOLDER_NOT_ALLOWED', 'failed', 'job', 'fix-request', '这个文件夹不能指定（整个硬盘、整个用户文件夹、放设置的文件夹、DSH 或系统文件夹、网络位置），任务没有发出。请换成具体的项目文件夹，换新请求号再交。'],
@@ -278,74 +295,75 @@ const COMMAND_ROWS: readonly CodeRow[] = [
   ['TEXT_TOO_LONG', 'failed', 'job', 'fix-request', '任务文本超过长度上限，本次未提交。请精简文本或拆成多个任务再提交。'],
   ['BUSY', 'waiting-slot', 'job', 'wait', '当前会话正忙，请求没有发出。请等当前对话空闲后再提交。'],
   ['DEVICE_DETACHED', 'connection-lost', 'connection', 'check-connection', '这个对话主动断开过。请重开 T3 对话，连上后先按原任务号核对，不要重发。'],
-  ['SESSION_NOT_LIVE', 'unavailable', 'host', 'check-dsh', '目标会话未在运行。请在 DSH 打开该会话后再试。'],
-  ['NOT_ROOT_SESSION', 'failed', 'job', 'fix-request', '桥接仅支持普通根会话（子代理会话不可用）。请切换回根会话后再试。'],
-  ['NOT_ORDINARY_SESSION', 'failed', 'job', 'fix-request', '当前会话类型不支持桥接。请切换回普通根会话后再试。'],
-  ['NOT_SIMULATION_ROUTE', 'unavailable', 'route', 'check-dsh', '当前模型不在桥接许可范围内。请在 DSH 模型菜单选择允许的模型后再试。'],
-  ['SIMULATION_UNVERIFIED', 'unavailable', 'host', 'check-dsh', '未能核实当前模型线路。请在 DSH 确认对应插件已加载后再试。'],
-  ['SECURITY_DISABLED', 'unavailable', 'host', 'check-dsh', '宿主缺少桥接所需的安全接口。请检查 DSH 版本与插件状态。'],
+  ['SESSION_NOT_LIVE', 'unavailable', 'host', 'check-dsh', '目标会话未在运行。请用户在 DSH 打开该会话后再试。'],
+  ['NOT_ROOT_SESSION', 'failed', 'job', 'fix-request', '桥接仅支持普通根会话（子代理会话不可用）。请用户切换回根会话后再试。'],
+  ['NOT_ORDINARY_SESSION', 'failed', 'job', 'fix-request', '当前会话类型不支持桥接。请用户切换回普通根会话后再试。'],
+  ['NOT_SIMULATION_ROUTE', 'unavailable', 'route', 'check-dsh', '当前模型不在桥接许可范围内。请用户在 DSH 模型菜单选择允许的模型后再试。'],
+  ['SIMULATION_UNVERIFIED', 'unavailable', 'host', 'check-dsh', '未能核实当前模型线路。请用户在 DSH 确认对应插件已加载后再试。'],
+  ['SECURITY_DISABLED', 'unavailable', 'host', 'check-dsh', '宿主缺少桥接所需的安全接口。请用户检查 DSH 版本与插件状态。'],
   ['DISCARDED_BY_HOST', 'failed', 'job', 'check-dsh', '请求在进入执行前被宿主丢弃，没有发出。请确认会话状态后再试。'],
   ['CONTROL_NOT_ACCEPTED', 'failed', 'job', 'fix-request', '桥接不接受斜杠控制指令。请改用普通文本提交。'],
   ['INVALID_REQUEST', 'failed', 'job', 'fix-request', '请求内容不符合格式要求（仅支持长度上限内的纯文本）。请修正后再提交。'],
-  ['WITHDRAW_FAILED', 'result-unverified', 'job', 'reconcile', '未能确认撤回排队消息，结果待核实。请先在 DSH 当前会话核对，不要重发。'],
+  ['WITHDRAW_FAILED', 'result-unverified', 'job', 'reconcile', '未能确认撤回排队消息，结果待核实。请用户先在 DSH 当前会话核对，不要重发。'],
   // 上游订阅公开错误码（固定白名单，不含原文）
-  ['HTTP_401', 'failed', 'route', 'check-subscription', '该线路的密钥无效或已失效（HTTP 401），已暂停。请到 DSH 设置检查密钥并点 ↻ 刷新后再发起。'],
-  ['HTTP_402', 'failed', 'route', 'check-subscription', '该线路需要付款或余额不足（HTTP 402），已暂停。请在服务商充值或在 DSH 切换其他可用订阅线路。'],
-  ['HTTP_403', 'failed', 'route', 'check-subscription', '该线路账户没有权限（HTTP 403），已暂停。请在 DSH 检查账户权限或切换其他可用订阅线路。'],
-  ['REGION_UNAVAILABLE', 'failed', 'route', 'check-subscription', '当前地区或网络不可用，已暂停该线路。请检查网络或代理地区设置，或在 DSH 切换其他可用订阅线路。'],
-  ['HTTP_404', 'failed', 'route', 'check-subscription', '该线路未找到对应模型（HTTP 404），已暂停。请到 DSH「设置 → 模型」核对模型名并点 ↻ 刷新恢复。'],
-  ['HTTP_429', 'failed', 'route', 'retry-later', '上游线路触发限流（HTTP 429），已进入冷却。请等冷却结束并先在 DSH 核对已有步骤，再决定是否重新发起。'],
-  ['RATE_LIMITED', 'failed', 'route', 'retry-later', '上游线路触发限流，已进入冷却。请等冷却结束并先在 DSH 核对已有步骤，再决定是否重新发起。'],
-  ['QUOTA_EXCEEDED', 'failed', 'route', 'check-subscription', '上游订阅额度已用尽。请等额度重置或在 DSH 切换其他订阅线路；先核对已有步骤，不要重发。'],
-  ['HTTP_408', 'result-unverified', 'route', 'reconcile', '上游响应超时（HTTP 408），结果未知。请先在 DSH 核对是否已有输出，不要重发。'],
-  ['HTTP_504', 'result-unverified', 'route', 'reconcile', '上游网关超时（HTTP 504），结果未知。请先在 DSH 核对是否已有输出，不要重发。'],
-  ['UPSTREAM_TIMEOUT', 'result-unverified', 'route', 'reconcile', '上游响应超时，结果未知。请先在 DSH 核对是否已有输出，不要重发。'],
-  ['HTTP_500', 'failed', 'route', 'retry-later', '上游服务内部异常（HTTP 500）。请先在 DSH 核对已有步骤，不要自动重发。'],
-  ['HTTP_502', 'failed', 'route', 'retry-later', '上游网关异常（HTTP 502）。请先在 DSH 核对已有步骤，不要自动重发。'],
-  ['HTTP_503', 'failed', 'route', 'retry-later', '上游服务暂时不可用（HTTP 503）。请先在 DSH 核对已有步骤，不要自动重发。'],
-  ['UPSTREAM_UNAVAILABLE', 'failed', 'route', 'retry-later', '上游服务暂时不可用。请先在 DSH 核对已有步骤，不要自动重发。'],
+  ['HTTP_401', 'failed', 'route', 'check-subscription', '该线路的密钥无效或已失效（HTTP 401），已暂停。不要自动重发；请用户到 DSH 设置检查密钥并点 ↻ 刷新。'],
+  ['HTTP_402', 'failed', 'route', 'check-subscription', '该线路需要付款或余额不足（HTTP 402），已暂停。不要自动重发；请用户在服务商充值，或在 DSH 切换其他可用订阅线路。'],
+  ['HTTP_403', 'failed', 'route', 'check-subscription', '该线路账户没有权限（HTTP 403），已暂停。不要自动重发；请用户在 DSH 检查账户权限或切换其他可用订阅线路。'],
+  ['REGION_UNAVAILABLE', 'failed', 'route', 'check-subscription', '当前地区或网络不可用，已暂停该线路。不要自动重发；请用户检查网络或代理地区设置，或在 DSH 切换其他可用订阅线路。'],
+  ['HTTP_404', 'failed', 'route', 'check-subscription', '该线路未找到对应模型（HTTP 404），已暂停。不要自动重发；请用户到 DSH「设置 → 模型」核对模型名并点 ↻ 刷新恢复。'],
+  ['HTTP_429', 'failed', 'route', 'retry-later', '上游线路触发限流（HTTP 429），已进入冷却。不要自动重发；请用户等冷却结束，先在 DSH 核对已有步骤，再决定是否重新发起。'],
+  ['RATE_LIMITED', 'failed', 'route', 'retry-later', '上游线路触发限流，已进入冷却。不要自动重发；请用户等冷却结束，先在 DSH 核对已有步骤，再决定是否重新发起。'],
+  ['QUOTA_EXCEEDED', 'failed', 'route', 'check-subscription', '上游订阅额度已用尽。不要重发；请用户先在 DSH 核对已有步骤，再等额度重置，或切换其他订阅线路。'],
+  ['HTTP_408', 'result-unverified', 'route', 'reconcile', '上游响应超时（HTTP 408），结果未知。请用户先在 DSH 核对是否已有输出，不要重发。'],
+  ['HTTP_504', 'result-unverified', 'route', 'reconcile', '上游网关超时（HTTP 504），结果未知。请用户先在 DSH 核对是否已有输出，不要重发。'],
+  ['UPSTREAM_TIMEOUT', 'result-unverified', 'route', 'reconcile', '上游响应超时，结果未知。请用户先在 DSH 核对是否已有输出，不要重发。'],
+  ['HTTP_500', 'failed', 'route', 'retry-later', '上游服务内部异常（HTTP 500）。请用户先在 DSH 核对已有步骤，不要自动重发。'],
+  ['HTTP_502', 'failed', 'route', 'retry-later', '上游网关异常（HTTP 502）。请用户先在 DSH 核对已有步骤，不要自动重发。'],
+  ['HTTP_503', 'failed', 'route', 'retry-later', '上游服务暂时不可用（HTTP 503）。请用户先在 DSH 核对已有步骤，不要自动重发。'],
+  ['UPSTREAM_UNAVAILABLE', 'failed', 'route', 'retry-later', '上游服务暂时不可用。请用户先在 DSH 核对已有步骤，不要自动重发。'],
   ['CONTEXT_WINDOW_EXCEEDED', 'failed', 'job', 'fix-request', '输入超过模型上下文长度上限。请精简任务文本或新开会话后再提交。'],
-  ['STREAM_CLOSED', 'result-unverified', 'route', 'reconcile', '上游连接在确认结束前断开，结果未知。请先在 DSH 核对是否已有输出，不要重发。'],
-  ['WORKER_DISCONNECTED', 'unavailable', 'host', 'restart-bridge', '执行进程已断开，本任务没有发出。请重启 Bridge 后再提交。'],
-  ['ACP_HANDSHAKE_FAILED', 'unavailable', 'host', 'restart-bridge', '执行进程握手失败，本任务没有发出。请检查本地运行环境后重启 Bridge。'],
+  ['CONTEXT_TOO_LONG', 'failed', 'job', 'fix-request', '输入超过模型上下文长度上限。请精简任务文本或新开会话后再提交。'],
+  ['STREAM_CLOSED', 'result-unverified', 'route', 'reconcile', '上游连接在确认结束前断开，结果未知。请用户先在 DSH 核对是否已有输出，不要重发。'],
+  ['WORKER_DISCONNECTED', 'unavailable', 'host', 'restart-bridge', '执行进程已断开，本任务没有发出。请用户重启 Bridge 后再提交。'],
+  ['ACP_HANDSHAKE_FAILED', 'unavailable', 'host', 'restart-bridge', '执行进程握手失败，本任务没有发出。请用户检查本地运行环境后重启 Bridge。'],
   ['BRIDGE_START_FAILED', 'unavailable', 'host', 'report', 'Bridge 启动失败。请导出本报告，检查安装与运行环境。'],
   // 线路
   ['ROUTE_UNAVAILABLE', 'unavailable', 'route', 'wait', '线路信息暂时读不到。请先按原任务号查看任务本身，稍后再查线路，不要因此重发任务。'],
   ['ROUTE_REFUSED', 'unavailable', 'route', 'check-dsh', '线路请求被拒绝。请确认会话空闲、线路选择有效。'],
-  ['LIVE_VIEW_INVALID', 'unavailable', 'route', 'check-dsh', '订阅视图无效，读不到线路。请在 DSH 查看 Smart Flash 状态。'],
+  ['LIVE_VIEW_INVALID', 'unavailable', 'route', 'check-dsh', '订阅视图无效，读不到线路。请用户在 DSH 查看 Smart Flash 状态。'],
   // 任务记录（runner 写入的 error）
-  ['TURN_FAILED', 'failed', 'job', 'check-dsh', '本回合在执行中失败，已发出的内容不会重放。请在 DSH 查看失败原因，再人工决定是否重新发起。'],
-  ['TURN_REFUSED', 'failed', 'job', 'check-dsh', '执行端拒绝了本次请求（没有发出，或在发出前被拦下）。请在 DSH 核对该会话的模型与线路设置。'],
-  ['BACKEND_ERROR', 'failed', 'job', 'check-dsh', '执行端出错。请在 DSH 查看会话状态；结果不明时不要重发。'],
+  ['TURN_FAILED', 'failed', 'job', 'check-dsh', '本回合在执行中失败，已发出的内容不会重放。不要自动重发；请用户在 DSH 查看失败原因，再决定是否重新发起。'],
+  ['TURN_REFUSED', 'failed', 'job', 'check-dsh', '执行端拒绝了本次请求（没有发出，或在发出前被拦下）。请用户在 DSH 核对该会话的模型与线路设置。'],
+  ['BACKEND_ERROR', 'failed', 'job', 'check-dsh', '执行端出错。请用户在 DSH 查看会话状态；结果不明时不要重发。'],
   ['QUEUE_FULL', 'waiting-slot', 'job', 'retry-later', '队列已满，本任务未登记（不占请求号）。等现有任务结束后，用原请求号和相同文本再交。'],
   ['SESSION_BUSY', 'waiting-slot', 'job', 'retry-later', '等会话空闲超过了时限，没有发出。要继续，请换一个新的请求号再交。'],
-  ['SESSION_MUST_RECONCILE', 'result-unverified', 'job', 'reconcile', '该会话上一个任务的结果不明。请先在 DSH 核实并确认停止，不要重发。'],
-  ['NO_PUBLIC_RESULT', 'result-unverified', 'job', 'reconcile', '任务结束，但没有可公开的结果。请在 DSH 会话中核对回答，不要重发。'],
-  ['NO_CONFIRMED_ANSWER', 'result-unverified', 'job', 'reconcile', '执行端没有给出确认的回答，结果不明。请在 DSH 核对，不要重发。'],
-  ['CANCEL_NOT_CONFIRMED', 'result-unverified', 'job', 'reconcile', '取消没有得到执行端确认，任务可能仍在运行。请在 DSH 核对并确认停止，不要重发。'],
-  ['TIMEOUT_UNCONFIRMED', 'result-unverified', 'job', 'reconcile', '任务超时，停止也没有得到确认。请在 DSH 核对实际状态，不要重发。'],
-  ['PREVIOUS_OWNER_LOST', 'result-unverified', 'job', 'reconcile', 'Bridge 重启前任务仍在进行，结果不明。请在 DSH 核对，不要重发。'],
-  ['BRIDGE_CLOSED', 'result-unverified', 'job', 'reconcile', 'Bridge 关闭时任务仍在执行，结果不明。请在 DSH 核对，不要重发。'],
-  ['DISCONNECTED', 'result-unverified', 'job', 'reconcile', '连接断开时任务仍在执行，结果不明。请在 DSH 核对，不要重发。'],
-  ['PAIR_REVOKED', 'result-unverified', 'job', 'reconcile', '授权撤回时任务仍在执行，结果不明。请在 DSH 核对，不要重发。'],
+  ['SESSION_MUST_RECONCILE', 'result-unverified', 'job', 'reconcile', '该会话上一个任务的结果不明。请用户先在 DSH 核实并确认停止，不要重发。'],
+  ['NO_PUBLIC_RESULT', 'result-unverified', 'job', 'reconcile', '任务结束，但没有可公开的结果。请用户在 DSH 会话中核对回答，不要重发。'],
+  ['NO_CONFIRMED_ANSWER', 'result-unverified', 'job', 'reconcile', '执行端没有给出确认的回答，结果不明。请用户在 DSH 核对，不要重发。'],
+  ['CANCEL_NOT_CONFIRMED', 'result-unverified', 'job', 'reconcile', '取消没有得到执行端确认，任务可能仍在运行。请用户在 DSH 核对并确认停止，不要重发。'],
+  ['TIMEOUT_UNCONFIRMED', 'result-unverified', 'job', 'reconcile', '任务超时，停止也没有得到确认。请用户在 DSH 核对实际状态，不要重发。'],
+  ['PREVIOUS_OWNER_LOST', 'result-unverified', 'job', 'reconcile', 'Bridge 重启前任务仍在进行，结果不明。请用户在 DSH 核对，不要重发。'],
+  ['BRIDGE_CLOSED', 'result-unverified', 'job', 'reconcile', 'Bridge 关闭时任务仍在执行，结果不明。请用户在 DSH 核对，不要重发。'],
+  ['DISCONNECTED', 'result-unverified', 'job', 'reconcile', '连接断开时任务仍在执行，结果不明。请用户在 DSH 核对，不要重发。'],
+  ['PAIR_REVOKED', 'result-unverified', 'job', 'reconcile', '授权撤回时任务仍在执行，结果不明。请用户在 DSH 核对，不要重发。'],
   ['ACP_DISCONNECTED', 'result-unverified', 'job', 'reconcile', '执行进程退出时任务仍在执行，结果不明。请核对实际结果，不要重发。'],
   ['ACP_STOP_UNCONFIRMED', 'result-unverified', 'job', 'reconcile', '执行进程没有确认停止。请核对实际结果，不要重发。'],
-  ['TIMEOUT', 'failed', 'job', 'check-dsh', '任务超时，已确认停止。如仍需要，请先在 DSH 查看已执行的部分，再人工决定是否重新发起。'],
+  ['TIMEOUT', 'failed', 'job', 'check-dsh', '任务超时，已确认停止。不要自动重发；如仍需要，请用户先在 DSH 查看已执行的部分，再决定是否重新发起。'],
   ['NOT_SENT', 'ok', 'job', 'none', '任务在发出前已取消，没有执行。原请求号只能查回这张回执。如仍需要，请用新请求号提交。'],
   ['STALE_REVIEW', 'failed', 'job', 'check-dsh', '连接状态已变化，本次未解除任何暂停。请刷新列表核对后再操作。'],
-  ['INSUFFICIENT_CREDITS', 'unavailable', 'route', 'check-subscription', '该线路订阅额度已用完。请等额度恢复，或改用其他可用线路。'],
-  ['QUOTA_LOW', 'unavailable', 'route', 'check-subscription', '该线路订阅额度已用完。请等额度恢复，或改用其他可用线路。'],
+  ['INSUFFICIENT_CREDITS', 'unavailable', 'route', 'check-subscription', '该线路订阅额度已用完。请用户等额度恢复，或在 DSH 换用其他可用线路。'],
+  ['QUOTA_LOW', 'unavailable', 'route', 'check-subscription', '该线路订阅额度已用完。请用户等额度恢复，或在 DSH 换用其他可用线路。'],
 ]
 
-const METER_AUTH = '该线路密钥无效或已失效，已暂停。请到 DSH「设置 → 模型」检查密钥并点 ↻ 刷新。'
-const METER_BALANCE = '该线路需要付款或余额不足，已暂停。请在服务商充值或改用其他可用线路。'
-const METER_FORBIDDEN = '该线路账户没有权限，已暂停。请在 DSH 检查账户权限或改用其他可用线路。'
-const METER_REGION = '该线路当前地区不可用，已暂停。请检查网络或代理地区设置，或改用其他可用线路。'
-const METER_MODEL = '该线路未找到对应模型，已暂停。请到 DSH「设置 → 模型」核对模型名并点 ↻ 刷新恢复。'
-const METER_FAULT = '该线路上游暂时故障。请稍后再查，或改用其他可用线路。'
-const METER_PROTECTION = '该线路已到保护线，暂不继续派单。请等额度窗口恢复，或改用其他可用线路。'
-const METER_EXHAUSTED = '该线路订阅额度已用完。请等额度窗口恢复，或改用其他可用线路。'
-const METER_NOT_CONF = '该线路尚未配置供应商或凭据。请在 DSH 的 Smart Flash 设置中核对。'
+const METER_AUTH = '该线路密钥无效或已失效，已暂停。请用户到 DSH「设置 → 模型」检查密钥并点 ↻ 刷新。'
+const METER_BALANCE = '该线路需要付款或余额不足，已暂停。请用户在服务商充值，或在 DSH 换用其他可用线路。'
+const METER_FORBIDDEN = '该线路账户没有权限，已暂停。请用户在 DSH 检查账户权限或换用其他可用线路。'
+const METER_REGION = '该线路当前地区不可用，已暂停。请用户检查网络或代理地区设置，或在 DSH 换用其他可用线路。'
+const METER_MODEL = '该线路未找到对应模型，已暂停。请用户到 DSH「设置 → 模型」核对模型名并点 ↻ 刷新恢复。'
+const METER_FAULT = '该线路上游暂时故障。请稍后再查，或请用户在 DSH 换用其他可用线路。'
+const METER_PROTECTION = '该线路已到保护线，暂不继续派单。请用户等额度窗口恢复，或在 DSH 换用其他可用线路。'
+const METER_EXHAUSTED = '该线路订阅额度已用完。请用户等额度窗口恢复，或在 DSH 换用其他可用线路。'
+const METER_NOT_CONF = '该线路尚未配置供应商或凭据。请用户在 DSH 的 Smart Flash 设置中核对。'
 const METER_RATE = '该线路触发限流（429），正在冷却中。请稍后再试。'
 const METER_TIMEOUT = '用量查询超时，暂按不可用处理。请稍后再查。'
 
@@ -355,10 +373,11 @@ const METER_ROWS: readonly CodeRow[] = [
   ['PROVIDER_NOT_CONFIGURED', 'unavailable', 'route', 'check-subscription', METER_NOT_CONF],
   ['PROVIDER_REMOVED', 'unavailable', 'route', 'check-subscription', METER_NOT_CONF],
   ['METER_UNAVAILABLE', 'unavailable', 'route', 'wait', '该线路的用量暂时读不到，暂按不可用处理。请稍后再查。'],
+  ['UNSUPPORTED_QUOTA_KIND', 'unavailable', 'route', 'wait', '该线路的用量暂时读不到，暂按不可用处理。请稍后再查。'],
   ['INCLUDED_USAGE_UNKNOWN', 'unavailable', 'route', 'check-subscription', '该线路的内含额度未知，暂按不可用处理。请在 DSH 核对订阅用量。'],
   ['PROTECTION_LINE', 'unavailable', 'route', 'wait', METER_PROTECTION],
   ['AT_PROTECTION_LINE', 'unavailable', 'route', 'wait', METER_PROTECTION],
-  ['INSUFFICIENT_INCLUDED_ALLOWANCE', 'unavailable', 'route', 'check-subscription', '该线路的内含额度不足。请等额度窗口恢复，或改选其他线路。'],
+  ['INSUFFICIENT_INCLUDED_ALLOWANCE', 'unavailable', 'route', 'check-subscription', '该线路的内含额度不足。请用户等额度窗口恢复，或在 DSH 换用其他可用线路。'],
   ['SUBSCRIPTION_EXHAUSTED', 'unavailable', 'route', 'check-subscription', METER_EXHAUSTED],
   ['QUOTA_EXCEEDED', 'unavailable', 'route', 'check-subscription', METER_EXHAUSTED],
   ['INSUFFICIENT_CREDITS', 'unavailable', 'route', 'check-subscription', METER_EXHAUSTED],
@@ -368,9 +387,9 @@ const METER_ROWS: readonly CodeRow[] = [
   ['PROVIDER_CHANGED', 'unavailable', 'route', 'check-subscription', '供应商配置已变化。请在 DSH 重新核对接入设置。'],
   ['INVALID_PROVIDER_BINDING', 'unavailable', 'route', 'check-subscription', '供应商配置无效。请在 DSH 的接入设置中修正。'],
   ['UNAPPROVED_PROVIDER_TARGET', 'unavailable', 'route', 'check-subscription', '供应商地址不在允许范围内，已拒绝使用。请在 DSH 核对接入设置。'],
-  ['PAYG_NOT_APPROVED', 'unavailable', 'route', 'check-subscription', '这条付费线路未启用。请选用订阅线路。Smart Flash 的官方余额开关打开后，T3 任务也可能扣费。'],
-  ['INSUFFICIENT_BALANCE', 'unavailable', 'route', 'check-subscription', '该线路余额不足，已暂停。请在服务商充值或改用其他可用线路。'],
-  ['PAYMENT_REQUIRED', 'unavailable', 'route', 'check-subscription', '该线路需要付款或余额不足（402），已暂停。请在服务商充值或改用其他可用线路。'],
+  ['PAYG_NOT_APPROVED', 'unavailable', 'route', 'check-subscription', '这条付费线路未启用。请用户在 DSH 选用订阅线路。'],
+  ['INSUFFICIENT_BALANCE', 'unavailable', 'route', 'check-subscription', '该线路余额不足，已暂停。请用户在服务商充值，或在 DSH 换用其他可用线路。'],
+  ['PAYMENT_REQUIRED', 'unavailable', 'route', 'check-subscription', '该线路需要付款或余额不足（402），已暂停。请用户在服务商充值，或在 DSH 换用其他可用线路。'],
   ['HTTP_401', 'unavailable', 'route', 'check-subscription', METER_AUTH],
   ['SERVICE_HTTP_401', 'unavailable', 'route', 'check-subscription', METER_AUTH],
   ['UNAUTHORIZED', 'unavailable', 'route', 'check-subscription', METER_AUTH],
@@ -389,7 +408,7 @@ const METER_ROWS: readonly CodeRow[] = [
   ['RATE_LIMITED', 'unavailable', 'route', 'retry-later', METER_RATE],
   ['HTTP_429', 'unavailable', 'route', 'retry-later', METER_RATE],
   ['SERVICE_HTTP_429', 'unavailable', 'route', 'retry-later', METER_RATE],
-  ['MODEL_NOT_FOUND', 'unavailable', 'route', 'check-subscription', '该线路未找到对应模型（404），已暂停。请到 DSH「设置 → 模型」核对模型名，改好后点 ↻ 刷新恢复。'],
+  ['MODEL_NOT_FOUND', 'unavailable', 'route', 'check-subscription', '该线路未找到对应模型（404），已暂停。请用户到 DSH「设置 → 模型」核对模型名，改好后点 ↻ 刷新恢复。'],
   ['HTTP_500', 'unavailable', 'route', 'retry-later', METER_FAULT],
   ['HTTP_502', 'unavailable', 'route', 'retry-later', METER_FAULT],
   ['HTTP_503', 'unavailable', 'route', 'retry-later', METER_FAULT],
@@ -444,13 +463,28 @@ const TEXT = {
   ready: '连接正常。需要时可按原任务号查询任务。',
   readOnly: '连接正常（只读）。需要发送时，请本人重新配对并允许发送。',
   // 以下与 health-report.ts 的 NEXT 同文：本文件不做运行时 import，由考题核对两边一致。
+  incompatible: '当前 DeepSeek Harness 版本的接口已变化。为免影响 DSH，桥接器已安全暂停。请用户更新 Harness Bridge。',
   rememberedHostFull: 'DSH 端连接位已满，这个对话暂时连不上。请关掉几个不用的 T3 对话后再试，不用重新配对。',
   sessionBusy: '会话忙：请等当前回合结束；已提交的任务按原任务号查状态，不要重发。',
-  sessionReview: '会话有待核实任务：请在 DSH 按原任务号核对并确认已停止，再解除会话暂停。不要重发。',
+  sessionWaitingApproval: '会话正等用户审批：DSH 桌面正在等用户在弹窗里批准或拒绝工具调用；已提交的任务按原任务号查状态，不要重发。',
+  sessionWaitingQuestion: '会话正等用户回答：DSH 桌面正在等用户在弹窗里回答问题；已提交的任务按原任务号查状态，不要重发。',
+  sessionWaitingOther: '会话正等用户确认：DSH 桌面有待用户确认的弹窗；已提交的任务按原任务号查状态，不要重发。',
+  sessionWaitingApprovalNoClient: '会话等待确认（当前无前端窗口）：DSH 桌面正在等用户在弹窗里批准或拒绝工具调用，请用户先打开 DSH 窗口；已提交的任务按原任务号查状态，不要重发。',
+  sessionWaitingQuestionNoClient: '会话等待确认（当前无前端窗口）：DSH 桌面正在等用户在弹窗里回答问题，请用户先打开 DSH 窗口；已提交的任务按原任务号查状态，不要重发。',
+  sessionWaitingOtherNoClient: '会话等待确认（当前无前端窗口）：DSH 桌面有待用户确认的弹窗，请用户先打开 DSH 窗口；已提交的任务按原任务号查状态，不要重发。',
+  jobWaitingApproval: '任务正等用户审批：请在 DSH 弹窗里批准或拒绝工具调用；按原任务号查询，不要重发。',
+  jobWaitingQuestion: '任务正等用户回答：请在 DSH 弹窗里回答问题；按原任务号查询，不要重发。',
+  jobWaitingOther: '任务正等用户确认：请在 DSH 处理待确认弹窗；按原任务号查询，不要重发。',
+  jobWaitingNoClient: '任务等待确认（当前无前端窗口）：请先打开 DSH 窗口处理弹窗；按原任务号查询，不要重发。',
+  sessionReview: '会话有待核实任务：请用户在 DSH 按原任务号核对，确认已停止后再解除暂停。不要重发。',
   quotaUsedUp: '订阅额度用完了，现在发单会被拒：请用户等额度恢复，或在 DSH 换用其他订阅。已有任务按原任务号查询。',
   noSubscription: '还没接入订阅账号，现在发单会被拒：请用户到 DSH「设置 → 模型」添加。',
+  workRoutesRestricted: '当前工作线路过滤未放行任何订阅线路，请用户在 DSH 检查工作线路设置。放行后再发单。',
+  flashOutdated: '桥暂不派单：请用户把 Smart Flash 升级到 0.6.13 或更新；已是新版就重开 DSH。',
+  bridgeOutdated: 'DSH 里的 Bridge 是旧版，没有确认任务只用订阅额度，可能扣官方余额，桥先不派单：请用户升级 DSH 里的 Bridge 和 Smart Flash。',
+  waitingForLines: '线路暂时都不可用，任务将排队等待线路恢复。已有任务按原任务号查询，不要重发。',
   regionUnavailable: '当前地区或网络不可用，现在发单会被拒：请用户检查网络或代理地区设置，或改用其他可用线路。已有任务按原任务号查询。',
-  sessionUnavailable: '已连接，但会话当前不能接收新任务：请在 DSH 桥接面板查看原因；已有任务按原任务号查询。',
+  sessionUnavailable: '已连接，但会话当前不能接收新任务：请用户在 DSH 桥接面板查看原因；已有任务按原任务号查询。',
   unrecognized: '出现无法识别的错误。请导出本报告供排查；结果不明时不要重发。',
   unknown: '信息不足，无法判断问题所在。请先确认 Bridge 工具已载入，再查询连接状态。',
 } as const
@@ -539,12 +573,22 @@ const OPAQUE_RUN = /[A-Za-z0-9]{25,}|\d{7,}/
 // A separator can be part of a phone number or PIN; qualifiers may precede it.
 // Preserve dated request labels (req_2026.12.16:a) rather than flattening an entire ID.
 const DATE_PART = /^(?:19|20)\d{2}([.:-]|_)(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])$/
-function privateNumber(value: string): boolean {
+/** A digit run that could identify a person (phone, PIN, document number). Linear and length-capped. */
+export function privateNumber(value: string): boolean {
+  if (value.length > 256) return true
+  const hasLetter = /[A-Za-z]/.test(value)
+  const hasKeyword = /(?:^|[_.:-])(?:pin|otp|code|verification|passcode|pair|auth)[_.:-]*/i.test(value)
+  if (hasLetter && !hasKeyword) {
+    // A four-digit group only counts next to a PIN/OTP keyword or in digit-only text.
+    for (const [part] of value.matchAll(/\d+(?:[_.:-]+\d+)*/g)) {
+      if (DATE_PART.test(part)) continue
+      if (part.replace(/\D/g, '').length >= 6) return true
+    }
+    return false
+  }
   for (const [part] of value.matchAll(/\d+(?:[_.:-]+\d+)*/g)) {
     if (DATE_PART.test(part)) continue
-    const digits = part.replace(/\D/g, '').length
-    if (digits >= 6 || (digits >= 4 && (!/[A-Za-z]/.test(value) ||
-        /(?:^|[_.:-])(?:pin|otp|code|verification|passcode|pair|auth)[_.:-]*/i.test(value)))) return true
+    if (part.replace(/\D/g, '').length >= 4) return true
   }
   return false
 }
@@ -580,12 +624,13 @@ type Recorder = {
 
 /** 只读任务元数据沿用命令允许的长度；随机 UUID 可用，其余筛掉令牌、PIN 和长数字串。 */
 export function isShareableRequestId(value: unknown): value is string {
-  return typeof value === 'string' && (UUID.test(value) || ID_SHAPE.test(value) && !sensitive(value))
+  if (typeof value !== 'string' || value.length > 100) return false
+  return UUID.test(value) || ID_SHAPE.test(value) && !sensitive(value)
 }
 
 /** 可导出的诊断仍只保留不超过 64 个字符的安全编号。 */
 export function isDiagnosticId(value: unknown): value is string {
-  return isShareableRequestId(value) && value.length <= 64
+  return typeof value === 'string' && value.length <= 64 && isShareableRequestId(value)
 }
 
 function correlationId(value: unknown, field: string, r: Recorder): string | null {
@@ -598,7 +643,7 @@ function correlationId(value: unknown, field: string, r: Recorder): string | nul
 /** 端点代号（如 go-1）：不是令牌、长串、域名或 IP。 */
 function endpointCode(value: unknown, field: string, r: Recorder): string | null {
   if (value === undefined || value === null) return null
-  if (typeof value === 'string' && ENDPOINT_SHAPE.test(value) && !sensitive(value) && !HOST_LIKE.test(value)) return value
+  if (typeof value === 'string' && value.length <= 64 && ENDPOINT_SHAPE.test(value) && !sensitive(value) && !HOST_LIKE.test(value)) return value
   r.withheld.add(field)
   return null
 }
@@ -704,13 +749,21 @@ function readConnection(raw: unknown, r: Recorder): Section<ConnectionFacts> & {
     capabilities,
     error: noteError(r, 'connection', error),
   }
+  const waitingForUser = oneOf(WAITING_FOR_USER, own(raw, 'waitingForUser'))
+  if (waitingForUser !== null && facts.paired !== false && facts.pending !== true
+    && (facts.state === null || facts.state === 'ready' || facts.state === 'read-only')
+    && (error == null || error === '')) {
+    facts.waitingForUser = waitingForUser
+    if (own(raw, 'waitingNoClient') === true) facts.waitingNoClient = true
+  }
   const livePairedDesktop = facts.target === 'desktop' && facts.mode === 'subscription' && facts.simulation === false
     && facts.paired === true && facts.pending !== true && facts.ready === true
     && (error == null || error === '')
   if (livePairedDesktop && (facts.state === null || facts.state === 'ready' || facts.state === 'read-only')) {
+    const available = counter(own(raw, 'availableLines'))
+    if (available !== null) facts.availableLines = available
     const dshBusy = bool(own(raw, 'dshBusy'))
     if (dshBusy !== null) facts.dshBusy = dshBusy
-    if (own(raw, 'officialBalance') === true) facts.officialBalance = true
   }
   if (livePairedDesktop && write === true
     && (!Object.hasOwn(raw, 'allowSend') || own(raw, 'allowSend') === true)
@@ -740,6 +793,8 @@ function readJob(raw: unknown, r: Recorder): Section<JobFacts> {
   // Client supplied correlation text is never part of a portable diagnostic.
   // Even a syntactically ordinary label can contain a personal identifier.
   if (own(raw, 'requestId') != null) r.withheld.add('job.requestId')
+  const waitingForUser = state === 'running' ? oneOf(WAITING_FOR_USER, own(raw, 'waitingForUser')) : null
+  const waitingNoClient = waitingForUser !== null && own(raw, 'waitingNoClient') === true
   const facts: JobFacts = {
     id: correlationId(own(raw, 'id'), 'job.id', r),
     requestId: null,
@@ -750,6 +805,8 @@ function readJob(raw: unknown, r: Recorder): Section<JobFacts> {
     lastSeq: counter(own(raw, 'lastSeq')),
     durationMs: ended && startedAt !== null && updatedAt !== null && updatedAt >= startedAt ? updatedAt - startedAt : null,
     error: noteError(r, 'job', own(raw, 'error')),
+    ...(waitingForUser !== null ? { waitingForUser } : {}),
+    ...(waitingNoClient ? { waitingNoClient: true as const } : {}),
   }
   return { facts, replyCode: null, provided: true }
 }
@@ -862,9 +919,22 @@ function readRoute(raw: unknown, r: Recorder): Section<RouteFacts> {
   const metersValue = own(raw, 'meters')
   if (isFields(metersValue)) {
     const keys: string[] = []
-    for (const r of ROUTES) if (Object.hasOwn(metersValue, r)) keys.push(r)
-    for (const r of Object.keys(metersValue)) if (isDiagRoute(r) && !keys.includes(r)) keys.push(r)
-    for (const route of keys.slice(0, MAX_ROUTE_METERS)) {
+    const seen = new Set<string>()
+    for (const r of ROUTES) {
+      if (Object.hasOwn(metersValue, r) && !seen.has(r)) {
+        seen.add(r)
+        keys.push(r)
+      }
+    }
+    if (keys.length < MAX_ROUTE_METERS) {
+      for (const r of Object.keys(metersValue)) {
+        if (keys.length >= MAX_ROUTE_METERS) break
+        if (seen.has(r) || !isDiagRoute(r)) continue
+        seen.add(r)
+        keys.push(r)
+      }
+    }
+    for (const route of keys) {
       const meter = own(metersValue, route)
       if (!isFields(meter)) continue
       const eligible = bool(own(meter, 'eligible'))
@@ -884,13 +954,15 @@ function readRoute(raw: unknown, r: Recorder): Section<RouteFacts> {
       meters.push({
         route: route as RouteFacts['meters'][number]['route'],
         eligible,
-        reason: eligible ? null : noteError(r, 'route', own(meter, 'reason'), METER_CODES),
+        reason: eligible ? null : noteError(r, 'route', own(meter, 'meterReasonCode') ?? own(meter, 'reason'), METER_CODES),
         windows,
       })
     }
   }
   const rawMode = own(raw, 'mode')
+  const routes = own(raw, 'subscriptionRoutes')
   const facts: RouteFacts = {
+    ...(own(raw, 'workRoutesRestricted') === true && Array.isArray(routes) && routes.length === 0 ? { workRoutesRestricted: true } : {}),
     simulation: bool(own(raw, 'simulation')),
     pick: (oneOf(PICKS, rawMode) ?? (isDiagRoute(rawMode) ? rawMode : null)) as RouteFacts['pick'],
     lastEndpoint: endpointCode(own(raw, 'lastUsed') ?? (own(raw,'protocol') === undefined ? own(raw,'active') : undefined), 'route.lastEndpoint', r),
@@ -930,6 +1002,7 @@ function fromCode(code: string, table: ReadonlyMap<string, CodeEntry> = COMMAND_
 
 /** 原始字段给出的判断在前；健康检查的结论（state）随后补上，同级时前者的具体原因优先。 */
 function connectionCandidates(c: ConnectionFacts): Candidate[] {
+  if (c.state === 'incompatible') return [candidate('unavailable', 'host', 'check-version', null, TEXT.incompatible)]
   const out: Candidate[] = []
   // 已记住本机但连不上 DSH 或连接位已满：保留本机授权语义，绝不引导重新配对。
   if (c.paired === false && c.pending !== true) {
@@ -990,12 +1063,21 @@ function rawConnectionCandidates(c: ConnectionFacts): Candidate[] {
 /** 连着时的末位判断：只读 > 会话此刻接不了新任务 > 正常，与 health-report.ts 和 doctor 的先后一致。 */
 function linkedCandidate(c: ConnectionFacts): Candidate {
   if (c.canSend === false || c.state === 'read-only') return candidate('ok', null, 'none', null, TEXT.readOnly, 12)
+  if (c.canSendNow === true && c.availableLines === 0) return candidate('waiting-slot', 'route', 'wait', null, TEXT.waitingForLines, 12)
   if (c.canSendNow !== false || (c.remembered === true && c.sessionState === 'session-not-live')) {
     return candidate('ok', null, 'none', null, TEXT.ready, 12)
   }
-  if (c.sessionState === 'busy') return candidate('waiting-slot', 'job', 'wait', null, TEXT.sessionBusy, 12)
+  if (c.sessionState === 'busy') {
+    if (c.waitingForUser === 'approval') return candidate('waiting-human', 'job', 'check-dsh', null, c.waitingNoClient ? TEXT.sessionWaitingApprovalNoClient : TEXT.sessionWaitingApproval, 12)
+    if (c.waitingForUser === 'question') return candidate('waiting-human', 'job', 'check-dsh', null, c.waitingNoClient ? TEXT.sessionWaitingQuestionNoClient : TEXT.sessionWaitingQuestion, 12)
+    if (c.waitingForUser === 'other') return candidate('waiting-human', 'job', 'check-dsh', null, c.waitingNoClient ? TEXT.sessionWaitingOtherNoClient : TEXT.sessionWaitingOther, 12)
+    return candidate('waiting-slot', 'job', 'wait', null, TEXT.sessionBusy, 12)
+  }
   if (c.sessionState === 'review-required') return candidate('result-unverified', 'job', 'reconcile', null, TEXT.sessionReview, 12)
   if (c.sessionState === 'subscription-exhausted') return candidate('unavailable', 'route', 'check-subscription', null, TEXT.quotaUsedUp, 12)
+  if (c.sessionState === 'work-routes-restricted') return candidate('unavailable', 'route', 'check-subscription', null, TEXT.workRoutesRestricted, 12)
+  if (c.sessionState === 'smart-flash-outdated') return candidate('unavailable', 'host', 'check-version', null, TEXT.flashOutdated, 12)
+  if (c.sessionState === 'bridge-outdated') return candidate('unavailable', 'host', 'check-version', null, TEXT.bridgeOutdated, 12)
   if (c.sessionState === 'subscription-not-configured') return candidate('unavailable', 'route', 'check-subscription', null, TEXT.noSubscription, 12)
   if (c.sessionState === 'region-unavailable') return candidate('unavailable', 'route', 'check-subscription', null, TEXT.regionUnavailable, 12)
   return candidate('unavailable', 'host', 'check-dsh', null, TEXT.sessionUnavailable, 12)
@@ -1003,7 +1085,7 @@ function linkedCandidate(c: ConnectionFacts): Candidate {
 
 /** 任务按所处状态给一步。确认停止不改变原任务的结果。 */
 function jobCandidate(state: DiagnosticTaskState, activity: JobFacts['activity'], code: string | null,
-  firstOutput: boolean | null, reviewed?: true): Candidate {
+  firstOutput: boolean | null, reviewed?: true, waitingForUser?: JobFacts['waitingForUser'], waitingNoClient?: true): Candidate {
   const row = code === null ? undefined : COMMAND_CODES.get(code)
   const kind = activity?.kind
   switch (state) {
@@ -1029,9 +1111,15 @@ function jobCandidate(state: DiagnosticTaskState, activity: JobFacts['activity']
       }
       return candidate('waiting-response', 'job', 'wait', null, TEXT.cancelling)
     case 'running':
-      if (kind === 'stalled') return candidate('waiting-response', 'job', 'check-dsh', null, TEXT.stalled)
       if (kind === 'overdue') return candidate('waiting-response', 'job', 'reconcile', null, TEXT.overdue)
       if (kind === 'disconnected') return candidate('connection-lost', 'job', 'reconcile', null, TEXT.linkUnconfirmed)
+      if (waitingForUser !== undefined) {
+        if (waitingNoClient) return candidate('waiting-human', 'job', 'check-dsh', null, TEXT.jobWaitingNoClient)
+        if (waitingForUser === 'approval') return candidate('waiting-human', 'job', 'check-dsh', null, TEXT.jobWaitingApproval)
+        if (waitingForUser === 'question') return candidate('waiting-human', 'job', 'check-dsh', null, TEXT.jobWaitingQuestion)
+        return candidate('waiting-human', 'job', 'check-dsh', null, TEXT.jobWaitingOther)
+      }
+      if (kind === 'stalled') return candidate('waiting-response', 'job', 'check-dsh', null, TEXT.stalled)
       if (kind === 'waiting') {
         return activity?.action === 'report'
           ? candidate('waiting-human', 'job', 'check-dsh', null, TEXT.waitingHuman)
@@ -1044,6 +1132,7 @@ function jobCandidate(state: DiagnosticTaskState, activity: JobFacts['activity']
 }
 
 function routeCandidate(route: RouteFacts): Candidate | undefined {
+  if (route.workRoutesRestricted) return candidate('unavailable', 'route', 'check-subscription', null, TEXT.workRoutesRestricted)
   const blocked = (reason: string | null, both: boolean): Candidate => {
     const row = reason === null ? undefined : METER_CODES.get(reason)
     if (both) return candidate('unavailable', 'route', row?.action ?? 'check-subscription', reason, TEXT.routesBlocked)
@@ -1126,7 +1215,7 @@ export function diagnosticReport(input: unknown): DiagnosticReport {
   const state = jobState ?? trace?.state ?? null
   if (state !== null) {
     const firstOutput = trace === null ? null : trace.steps.some(s => s.phase === 'first-output') ? true : trace.gap ? null : false
-    push(jobCandidate(state, job.facts?.activity ?? null, job.facts?.error ?? trace?.error ?? null, firstOutput, job.facts?.reviewed))
+    push(jobCandidate(state, job.facts?.activity ?? null, job.facts?.error ?? trace?.error ?? null, firstOutput, job.facts?.reviewed, job.facts?.waitingForUser, job.facts?.waitingNoClient))
   }
   if (route.replyCode !== null) push(fromCode(route.replyCode))
   const routeIssue = route.facts === null ? undefined : routeCandidate(route.facts)
@@ -1163,4 +1252,16 @@ export function diagnosticReport(input: unknown): DiagnosticReport {
     withheld: [...r.withheld].sort(),
     anomalies: [...r.anomalies].sort(),
   }
+}
+
+// ———————————————————————————— 导出上限 ————————————————————————————
+
+/** doctor --report 连接和任务诊断部分的 UTF-8 硬字节上限（含末尾换行）。 */
+export const MAX_DIAGNOSTIC_EXPORT_BYTES = 64 * 1024
+
+/** doctor --report 附加的脱敏诊断 JSON。超过上限就抛 RangeError，由调用方报错，不写出残缺的文件。 */
+export function diagnosticExportJson(report: unknown): string {
+  const text = JSON.stringify(report, null, 2) + '\n'
+  if (new TextEncoder().encode(text).byteLength > MAX_DIAGNOSTIC_EXPORT_BYTES) throw new RangeError('DIAGNOSTIC_TOO_LARGE')
+  return text
 }

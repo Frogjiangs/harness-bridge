@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import {
   T0, buttonNamed, enabledLiveView, hasButton, liveView, mountRealDock, press,
   settleMicrotasks, textOf, type RemoteResponder,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 type Reply = Awaited<ReturnType<RemoteResponder>>
 const sessionId = 'offline-late-success-080'
@@ -73,7 +73,7 @@ async function openSlow(surface: 'dialog' | 'settings') {
   }
   const expectConnected = () => {
     const status = scope().querySelector(dialog ? '.hb-panel .hb-status .hb-chip' : '[data-hb="settings-status"]')
-    expect(status && textOf(status)).toBe('已连接 T3 · 只能查看')
+    expect(status && textOf(status)).toBe('已连接 · 只能查看')
     expect(scope().querySelector('[role="alert"], [data-hb="settings-host-error"]')).toBeNull()
     expect(hasButton(scope(), '重试')).toBe(false)
     expect(usable(buttonNamed(scope(), '刷新状态'))).toBe(true)

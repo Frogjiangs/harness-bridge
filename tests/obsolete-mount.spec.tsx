@@ -6,7 +6,7 @@ import type { PanelAction } from '../src/client/remote.ts'
 import {
   buttonNamed, enabledLiveView, liveView, loadClientEntry, loadMergedClientCss,
   press, settleMicrotasks, textOf, type MountedDock,
-} from './r6/first-run/harness.tsx'
+} from './suites/first-run/harness.tsx'
 
 type Slot = MountedDock['registrations'][number]
 type Surface = 'dialog' | 'settings'
@@ -105,7 +105,7 @@ async function pendingMount(first: Surface) {
     const status = scope(remaining)?.querySelector(
       remaining === 'dialog' ? '.hb-panel .hb-status .hb-chip' : '[data-hb="settings-status"]',
     )
-    expect(status && textOf(status)).toBe(sessionId === A ? '未连接' : '已连接 T3 · 只能查看')
+    expect(status && textOf(status)).toBe(sessionId === A ? '未连接' : '已连接 · 只能查看')
   }
   await render(A, false)
   await open(first)
