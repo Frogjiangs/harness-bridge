@@ -18,6 +18,15 @@ export const continuePaths = {
   cli: '~/.continue/config.yaml', override: '$CONTINUE_GLOBAL_DIR/config.yaml',
 }
 
+// The editor reads only `shared`. The CLI reads the first one that exists, `cli` before `shared`.
+export const codebuddyPaths = { shared: '~/.codebuddy/mcp.json', cli: '~/.codebuddy/.mcp.json' }
+
+// VS Code forwards it to its new agent for now. New entries belong in the files listed before it.
+export const vscodeLegacyFile = '.vscode/mcp.json'
+
+/** Read by Windsurf until it became Devin Desktop, which ignores it unless discovery is turned on. */
+export const windsurfLegacyFile = '~/.codeium/windsurf/mcp_config.json'
+
 /** On Windows, so much as asking whether such a path exists can hang for long and signs in to that computer. */
 export const isNetworkPath = (path: string) => /^[\\/]{2}/.test(path)
 
@@ -42,12 +51,15 @@ export function envValue(env: Readonly<Record<string, string | undefined>>, name
  */
 export function userMoveRules(windows: boolean, darwin?: boolean): Partial<Record<McpClient, readonly string[]>> {
   return {
+    'claude-code': ['$CLAUDE_CONFIG_DIR/'],
     codex: ['$CODEX_HOME/'],
     'gemini-cli': ['$GEMINI_CLI_HOME/.gemini/'],
     'qwen-code': ['$QWEN_HOME/'],
     opencode: ['$OPENCODE_CONFIG_DIR/', '$XDG_CONFIG_HOME/opencode/'],
     crush: ['$CRUSH_GLOBAL_CONFIG/', '$XDG_CONFIG_HOME/crush/'],
+    goose: ['$GOOSE_PATH_ROOT/config/', ...(windows ? [] : ['$XDG_CONFIG_HOME/goose/'])],
     amp: ['$AMP_SETTINGS_FILE', '?$XDG_CONFIG_HOME/amp/'],
+    'mistral-vibe': ['$VIBE_HOME/'],
     hermes: ['$HERMES_HOME/'],
     'oh-my-pi': ['?$OMP_PROFILE', '?$PI_PROFILE', '$PI_CODING_AGENT_DIR/', '?$PI_CONFIG_DIR'],
     'kimi-cli': ['$KIMI_CODE_HOME/'],
@@ -60,6 +72,9 @@ export function userMoveRules(windows: boolean, darwin?: boolean): Partial<Recor
     'mimo-code': [],
     'grok-build': ['$GROK_HOME/'],
     codewhale: ['$CODEWHALE_MCP_CONFIG', '$DEEPSEEK_MCP_CONFIG', '?$CODEWHALE_CONFIG_PATH', '?$DEEPSEEK_CONFIG_PATH', '$CODEWHALE_HOME/'],
+    windsurf: windows ? [] : ['$XDG_CONFIG_HOME/devin/'],
+    // macOS keeps ~/.config/zed whatever the variable says.
+    zed: !windows && darwin !== true ? ['$XDG_CONFIG_HOME/zed/'] : [],
     nanocoder: ['$NANOCODER_CONFIG_DIR/', ...(!windows && darwin !== true ? ['$XDG_CONFIG_HOME/nanocoder/'] : [])],
     kiro: ['?$KIRO_HOME/settings/'],
     void: ['~/.void-editor/mcp.json'],
@@ -68,6 +83,7 @@ export function userMoveRules(windows: boolean, darwin?: boolean): Partial<Recor
     cline: ['$CLINE_MCP_SETTINGS_PATH', '$CLINE_DATA_DIR/settings/', '$CLINE_DIR/data/settings/'],
     'kilo-code': ['$XDG_CONFIG_HOME/kilo/'],
     continue: ['$CONTINUE_GLOBAL_DIR/mcpServers/'],
+    'vscode-copilot': ['$COPILOT_HOME/'],
     openclaw: ['$OPENCLAW_CONFIG_PATH', '$OPENCLAW_STATE_DIR/', '?$OPENCLAW_PROFILE', '$OPENCLAW_HOME/.openclaw/'],
     // Its pages name only ~/.config on Linux. Electron, which it is built on, follows the variable.
     'claude-desktop': windows ? [
@@ -76,6 +92,7 @@ export function userMoveRules(windows: boolean, darwin?: boolean): Partial<Recor
     ] : darwin === false ? ['?$XDG_CONFIG_HOME/Claude/'] : [],
     zeroclaw: ['$ZEROCLAW_CONFIG_DIR/', '?$ZEROCLAW_DATA_DIR', '?$ZEROCLAW_WORKSPACE',
       '?/opt/homebrew/var/zeroclaw/', '?/usr/local/var/zeroclaw/'],
+    picoclaw: ['$PICOCLAW_CONFIG', '$PICOCLAW_HOME/'],
   }
 }
 
@@ -152,6 +169,8 @@ function baseFiles(windows: boolean, { darwin, env = {} }: LocationOptions = {})
   const mimo = envValue(env, 'MIMOCODE_HOME', windows) ? '$MIMOCODE_HOME/config'
     : envValue(env, 'XDG_CONFIG_HOME', windows) ? '$XDG_CONFIG_HOME/mimocode' : '~/.config/mimocode'
   const mimoDirs = [mimo, ...(envValue(env, 'MIMOCODE_CONFIG_DIR', windows) ? ['$MIMOCODE_CONFIG_DIR'] : []), '.mimocode']
+  // The variable moves this folder only. ~/.config/mcp stays where it is.
+  const pi = envValue(env, 'PI_CODING_AGENT_DIR', windows) ? '$PI_CODING_AGENT_DIR' : '~/.pi/agent'
   const perSystem = (win: string, linux: string, mac: string) => windows ? [win]
     : [...(darwin !== true ? [linux] : []), ...(darwin !== false ? [mac] : [])]
   return {
@@ -167,7 +186,7 @@ function baseFiles(windows: boolean, { darwin, env = {} }: LocationOptions = {})
     auggie: ['~/.augment/settings.json'],
     openhands: [],
     'mistral-vibe': ['~/.vibe/config.toml'],
-    pi: ['~/.config/mcp/mcp.json', '.mcp.json', '~/.pi/agent/mcp.json', '.pi/mcp.json'],
+    pi: ['~/.config/mcp/mcp.json', '.mcp.json', pi + '/mcp.json', '.pi/mcp.json'],
     hermes: [windows ? '%LOCALAPPDATA%\\hermes\\config.yaml' : '~/.hermes/config.yaml'],
     'oh-my-pi': ['~/.omp/agent/mcp.json', '.omp/mcp.json'],
     'kimi-cli': ['~/.kimi-code/mcp.json', '.kimi-code/mcp.json'],
@@ -185,18 +204,18 @@ function baseFiles(windows: boolean, { darwin, env = {} }: LocationOptions = {})
     codewhale: [codewhalePaths.user, codewhalePaths.legacy, codewhalePaths.project],
     nanocoder: [...perSystem('%APPDATA%\\nanocoder\\.mcp.json', '~/.config/nanocoder/.mcp.json', '~/Library/Preferences/nanocoder/.mcp.json'), '.mcp.json'],
     cursor: ['.cursor/mcp.json', '~/.cursor/mcp.json'],
-    windsurf: [],
+    windsurf: [windows ? '%APPDATA%\\devin\\mcp_config.json' : '~/.config/devin/mcp_config.json', '.devin/mcp_config.json'],
     zed: [windows ? '%APPDATA%\\Zed\\settings.json' : '~/.config/zed/settings.json', '.zed/settings.json'],
     kiro: ['~/.kiro/settings/mcp.json', '.kiro/settings/mcp.json'],
     trae: ['.trae/mcp.json'],
     void: [windows ? '%APPDATA%\\void\\mcp_servers.json' : '~/.config/void/mcp_servers.json'],
     qoder: ['~/.qoder/settings.json', '.qoder/settings.json'],
-    codebuddy: ['~/.codebuddy/.mcp.json', '~/.codebuddy/mcp.json'],
+    codebuddy: [codebuddyPaths.shared, codebuddyPaths.cli],
     cline: ['~/.cline/data/settings/cline_mcp_settings.json'],
     'roo-code': ['.roo/mcp.json'],
     'kilo-code': ['~/.config/kilo/kilo.jsonc', '.kilo/kilo.json'],
     continue: [continuePaths.project, continuePaths.user],
-    'vscode-copilot': ['.vscode/mcp.json'],
+    'vscode-copilot': ['~/.copilot/mcp-config.json', '.mcp.json', vscodeLegacyFile],
     'jetbrains-ai': junie,
     augment: ['~/.augment/settings.json'],
     'mcphub-nvim': ['~/.config/mcphub/servers.json'],
@@ -244,6 +263,7 @@ export function clientLocations(windows: boolean, t: (zh: string, en: string) =>
     return { files: replaceUserFiles(base, nextUser), user: nextUser, moved }
   }
   const cw = resolved('codewhale')
+  const vscode = resolved('vscode-copilot').files
   const codewhaleUserLabel = cw.moved
     ? cw.user.join(or)
     : codewhalePaths.user + t(`（不存在时才读 ${codewhalePaths.legacy}）`, ` (fallback only if missing: ${codewhalePaths.legacy})`)
@@ -258,7 +278,7 @@ export function clientLocations(windows: boolean, t: (zh: string, en: string) =>
     droid: at(resolved('droid').files),
     amp: at(resolved('amp').files),
     auggie: at(resolved('auggie').files),
-    openhands: manual('OpenHands Settings → MCP'),
+    openhands: manual('OpenHands Customize → MCP Servers → Add custom server'),
     'mistral-vibe': at(resolved('mistral-vibe').files),
     pi: at(resolved('pi').files),
     hermes: at(resolved('hermes').files),
@@ -270,7 +290,7 @@ export function clientLocations(windows: boolean, t: (zh: string, en: string) =>
     'copilot-cli': at(resolved('copilot-cli').files),
     'rovo-dev': at(resolved('rovo-dev').files),
     'amazon-q': at(resolved('amazon-q').files),
-    warp: at(resolved('warp').files, paths => paths + or + 'Settings → AI → MCP servers'),
+    warp: at(resolved('warp').files, paths => paths + or + 'Settings → Agents → MCP servers'),
     'junie-cli': at(resolved('junie-cli').files),
     'command-code': manual(t('仅手动配置，运行 ', 'Manual setup only with ') + commandCodeCli(windows) + ' mcp add'),
     'mimo-code': at(resolved('mimo-code').files),
@@ -281,13 +301,13 @@ export function clientLocations(windows: boolean, t: (zh: string, en: string) =>
     },
     nanocoder: at(resolved('nanocoder').files),
     cursor: at(resolved('cursor').files),
-    windsurf: manual('Windsurf Cascade → mcp_config.json'),
+    windsurf: at(resolved('windsurf').files),
     zed: at(resolved('zed').files),
     kiro: at(resolved('kiro').files),
     trae: at(resolved('trae').files),
-    void: at(resolved('void').files, paths => 'Void MCP → mcp.json' + or + paths),
+    void: at(resolved('void').files),
     qoder: at(resolved('qoder').files),
-    codebuddy: legacy('~/.codebuddy/.mcp.json', '~/.codebuddy/mcp.json'),
+    codebuddy: at(resolved('codebuddy').files, paths => paths + t('（只有命令行版读）', ' (CLI only)')),
     cline: at(resolved('cline').files, paths => 'Cline → MCP Servers / CLI: ' + paths),
     'roo-code': at(resolved('roo-code').files),
     'kilo-code': at(resolved('kilo-code').files),
@@ -295,11 +315,14 @@ export function clientLocations(windows: boolean, t: (zh: string, en: string) =>
       t('IDE 插件（VS Code、JetBrains，Agent Mode）', 'IDE extension (VS Code/JetBrains, Agent Mode)') +
       ' · ' + paths + ' / Continue CLI (cn) · ' + continuePaths.cli +
       t(`（设置 CONTINUE_GLOBAL_DIR 时改用 ${continuePaths.override}）`, ` (use ${continuePaths.override} when CONTINUE_GLOBAL_DIR is set)`)),
-    'vscode-copilot': at(resolved('vscode-copilot').files),
+    'vscode-copilot': {
+      files: vscode,
+      label: vscode.filter(file => file !== vscodeLegacyFile).join(or) + t(`（旧版 ${vscodeLegacyFile}）`, ` (legacy ${vscodeLegacyFile})`),
+    },
     'jetbrains-ai': at(resolved('jetbrains-ai').files),
     augment: at(resolved('augment').files),
     'mcphub-nvim': at(resolved('mcphub-nvim').files),
-    t3: manual(t('T3 项目 MCP 设置', 'T3 project MCP settings')),
+    t3: manual(t('T3 设置 → Tools', 'T3 Settings → Tools')),
     antigravity: at(resolved('antigravity').files, paths => paths + ' (stdio)'),
     openclaw: at(resolved('openclaw').files),
     'claude-desktop': at(resolved('claude-desktop').files),

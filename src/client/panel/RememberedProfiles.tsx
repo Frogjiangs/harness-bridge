@@ -113,7 +113,7 @@ function ToolSetup({ row, view, open, connectorCliPath, connectorNodePath, insta
       </summary>
       <div className="hb-details-body">
         {onClientConfig && canWriteFor(profile, view, connectorCliPath, connectorNodePath)
-          ? <ClientConfigWriter client={client!} profile={profile} locale={locale} locked={locked} onClientConfig={onClientConfig} fallbackCommand={byHand} />
+          ? <ClientConfigWriter client={client!} profile={profile} view={view} locale={locale} locked={locked} onClientConfig={onClientConfig} fallbackCommand={byHand} />
           : byHand}
         {row.connected !== undefined && <p className="hb-hint hb-link-state" role="status" data-hb-link={row.connected ? 'on' : 'off'}>
           {row.connected ? t(`${profile} 已连上当前会话。`, `${profile} is connected to this chat.`, locale)

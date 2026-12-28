@@ -2,19 +2,19 @@
 
 **English** · [简体中文](MULTI-HARNESS-GUIDE.zh-CN.md) · [Overview](../README.md) · [Installation](DEPLOY.md) · [Pairing and tasks](LIVE-BRIDGE.md)
 
-For most tools the shortest way is **Write config** in the DSH panel. The [quick start](../README.md#install) covers it in three steps. This page is for the other cases: tools the panel cannot write, settings files in unusual places, and setup from a terminal. It covers Harness Bridge 0.6.4.
+For most tools the shortest way is **Write config** in the DSH panel. The [quick start](../README.md#install) covers it in three steps. This page is for the other cases: tools the panel cannot write, settings files in unusual places, and setup from a terminal. It covers Harness Bridge 0.6.6.
 
 | Your tool | How to add Bridge |
 | --- | --- |
-| One of 37 tools, including Codex CLI, Cursor, Hermes, Gemini CLI and OpenCode | Click **Write config** in the panel. [What it does and when it refuses](PROFILE-REMEMBER-GUIDE.md#write-the-settings-from-the-panel) |
-| `claude-code`, `t3`, `windsurf`, `trae`, `roo-code`, `vscode-copilot` | Run the command from the panel, then add the printed settings or [let it edit a file you name](#edit-one-file) |
+| One of 39 tools, including Codex CLI, Cursor (now the Grok Build desktop app), Hermes, Gemini CLI and OpenCode | Click **Write config** in the panel. [What it does and when it refuses](PROFILE-REMEMBER-GUIDE.md#write-the-settings-from-the-panel) |
+| `claude-code`, `t3`, `trae`, `roo-code` | Run the command from the panel, then add the printed settings or [let it edit a file you name](#edit-one-file) |
 | 12 others, including Pi, Goose and Zed | Run the command from the panel and [add the settings by hand](#edit-one-file) |
 
 [Local peering](#optional-local-peering) is separate and experimental. It connects two independent local processes and stays off by default.
 
 ## Preview a configuration
 
-1. Open **Bridge** and unfold **T3 Code, or pair with a six-digit code → Connect another coding tool (55)**. Tools found on this computer are listed first. A mark shows whether Bridge is already in their settings: **Set up**, **Outdated** (it points to an old connector) or **Needs a check** (the entry may be turned off, incomplete or point elsewhere, or the file could not be read). You can also search by name, ID or alias, for example `hermes`, `pi` or `omp`, or use **Choose from all 55**.
+1. Open **Bridge** and unfold **T3 Code, or pair with a six-digit code → Connect another coding tool (55)**. Tools found on this computer are listed first. A mark shows whether Bridge is already in their settings: **Set up**, **Outdated** (it points to an old connector or [lacks a time limit](#long-waits)) or **Needs a check** (the entry may be turned off, incomplete or point elsewhere, or the file could not be read). You can also search by name, ID or alias, for example `hermes`, `pi` or `omp`, or use **Choose from all 55**.
 2. Select the tool and check the suggested location and format. Where there is no **Write config** button, copy the command and run it in a terminal (PowerShell on Windows). It already contains the full paths to Node and the connector.
 3. To type commands yourself, go to the [connector folder and use DSH’s Node 24](DEPLOY.md#find-node-and-the-connector). `node dsh-bridge.mjs init --detect` lists the tools found on this computer. Those not set up yet come with a command to copy. With no `--config`, `init` prints a template and removal instructions. It does not edit settings, open conversations, pair or send work. Review any add command printed in the output before running it separately.
 
@@ -61,7 +61,7 @@ node dsh-bridge.mjs init --client pi --lang en
 
 Pi has two setup paths. Choose one and merge `mcpServers.dsh-bridge` **manually** into one file. Pi has no `--config` action.
 
-- **Built-in MCP.** Remove the `lifecycle` field from the generated entry, keeping valid JSON. Use `~/.pi/agent/mcp.json` for your user or `.pi/mcp.json` at the project root.
+- **Built-in MCP.** Remove the `lifecycle` field from the generated entry, keeping valid JSON. For all your projects, use `~/.pi/agent/mcp.json`, or `mcp.json` in `PI_CODING_AGENT_DIR` if that is set. For one project, use `.pi/mcp.json` at its root.
 - **pi-mcp-adapter.** If you need the adapter, run `pi install npm:pi-mcp-adapter` in a terminal. Restart Pi, run `/mcp-adapter setup` in Pi and choose a file such as `~/.config/mcp/mcp.json` or the project’s `.mcp.json`. Keep `"lifecycle": "keep-alive"`. This prevents the adapter’s default 10-minute lazy idle shutdown. Pairing still expires on its own schedule.
 
 Restart Pi and [check the chosen file](#check-client-settings) with `--client pi`. To undo setup, delete only the `dsh-bridge` member of `mcpServers` in that file and reload Pi.
@@ -94,6 +94,8 @@ node dsh-bridge.mjs init --client codex --config "$HOME/.codex/config.toml" --dr
 node dsh-bridge.mjs init --client continue --lang en
 ```
 
+Continue is no longer maintained. Version 2.0.0 of 2026-06-19 is its [last release](https://github.com/continuedev/continue), and existing installations still work.
+
 The IDE extension and the command-line tool `cn` read different files, so the output has two blocks. Use the one for the tool you run. If the IDE extension finds Bridge in both places, it may load it twice.
 
 - **IDE extension.** Use the JSON block in `.continue/mcpServers/dsh-bridge.json` in your project, or in the same folder under your user directory. Only this file supports `--config` with `--write` and `--remove`.
@@ -104,7 +106,7 @@ The IDE extension and the command-line tool `cn` read different files, so the ou
 cn --mcp ./dsh-bridge.yaml
 ```
 
-`cn` 1.5.47 stops each tool call after 60 seconds. `bridge_wait` waits 55 seconds by default, so it fits. If you ask for a longer wait and it times out, call `bridge_wait` again with the same task ID. Do not send the task again.
+Both the IDE extension and `cn` stop each tool call after 60 seconds. `bridge_wait` waits 55 seconds by default, so it fits. If you ask for a longer wait and it times out, call `bridge_wait` again with the same task ID. Do not send the task again.
 
 To check the result, run `node doctor.mjs --clients --client continue --lang en`. It tells you if Bridge is only in the IDE folder, is in both places, or is written as a mapping instead of a list.
 
@@ -149,7 +151,7 @@ Keep backups private and out of version control. They can contain other servers�
 
 ### Windows paths with spaces
 
-On Windows, Cline CLI 3.0.77 cuts the launch command at every space. If the path to Node, the connector folder or `--workspace` contains one, Bridge does not start and Cline shows no error. Roo Code does the same when the Node path and another part both contain a space. Command Code 1.100.3 also splits these paths when it starts.
+On Windows, Cline CLI 3.0.77 cuts the launch command at every space. If the path to Node, the connector folder or `--workspace` contains one, Bridge does not start and Cline shows no error. Roo Code does the same when the Node path and another part both contain a space. Command Code 1.100.3 also splits these paths when it starts. Trae does not accept a Node path with spaces either.
 
 `init` warns you when this applies and prints PowerShell commands that use Windows short paths, such as `C:\PROGRA~1\nodejs\node.exe`. Run them as shown. If you had already added the entry with `--write`, the first command removes it. `doctor --clients` finds entries that still have the problem.
 
@@ -164,7 +166,7 @@ node "<CONNECTOR_DIR>/doctor.mjs" --clients --lang en
 node "<CONNECTOR_DIR>/doctor.mjs" --clients --client hermes,pi,oh-my-pi,codex --json --lang en
 ```
 
-The read-only report covers **55 entries**. It checks listed user and current-directory candidates for **48**, and follows variables such as `CODEX_HOME`, `HERMES_HOME` and `XDG_CONFIG_HOME` that move them. Seven require a manual check in the client — `openhands`, `letta-code`, `command-code`, `windsurf`, `t3`, `cherry-studio` and `generic`. T3 and Windsurf can still use `--config` when you supply a compatible file. Pi has known paths but requires a manual merge. Add `--detected` to list only tools that are installed, set up or need attention.
+The read-only report covers **55 entries**. It checks listed user and current-directory candidates for **49**, and follows variables such as `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `HERMES_HOME` and `XDG_CONFIG_HOME` that move them. Six require a manual check in the client — `openhands`, `letta-code`, `command-code`, `t3`, `cherry-studio` and `generic`. T3 can still use `--config` when you supply a compatible file. Pi has known paths but requires a manual merge. Add `--detected` to list only tools that are installed, set up or need attention.
 
 The checker reads TOML 1.0, including multiline strings and lists. It also reads the `mcpServers` list in Continue’s `config.yaml`. Invalid UTF-8 returns `unknown`. Editing is more limited, so preview the change first.
 
@@ -177,9 +179,36 @@ The checker reads TOML 1.0, including multiline strings and lists. It also reads
 
 Use `--client` repeatedly or with comma-separated IDs or aliases. The report looks at files. It does not start the tool or test a live connection. Run connection diagnostics [separately](LIVE-BRIDGE.md#local-commands-and-troubleshooting).
 
+## Long waits
+
+`bridge_wait` waits 55 seconds by default and 600 at most. Many tools set a time limit on each tool call and stop waiting when it runs out. Only the wait ends. The task keeps running in DSH. Call `bridge_wait` again with the same task ID, and do not send the task again.
+
+New entries set a limit of 620 seconds where a tool needs one. Zed, ZeroClaw and the new Void allow 600 at most. With these three, keep `bridge_wait` at 590 seconds or less.
+
+**Entries you added earlier may have no limit.** How to add it depends on the tool.
+
+- **Cline, Copilot CLI, Gemini CLI, Kimi Code, Nanobot, OpenClaw, Qwen Code and ZeroClaw.** The panel marks them **Outdated**. Click **Write config**, then **Update config**.
+- **Droid, Goose, Trae and Zed.** [Run `doctor.mjs --clients`](#check-client-settings). It names the missing setting. Add that to the entry by hand.
+- **VS Code Copilot.** The old entry is in your project’s `.vscode/mcp.json`. Delete it, then click **Write config** to add Bridge in the [new place](#clients-with-a-new-name-or-location).
+- **Cherry Studio.** Delete the old entry and import the printed JSON again.
+
+In a terminal, `init --write` also names the missing setting. Keep the same options, run the command once with `--remove` in place of `--write`, then add the entry with `--write`.
+
+**These tools take the limit somewhere else, or it is fixed.**
+
+| Tool | Limit per call | How to extend it |
+| --- | --- | --- |
+| ForgeCode | 300 seconds by default | Set `tool_timeout_secs = 620` in the `.forge.toml` beside your user-level `.mcp.json`. |
+| Neovim (mcphub.nvim) | 60 seconds by default | Add `mcp_request_timeout = 620000` (milliseconds) to `require("mcphub").setup`. |
+| Amp, OpenHands | 300 seconds | It cannot be changed. |
+| Continue, Letta Agent SDK, Nanocoder 1.32.0 | 60 seconds | It cannot be changed. |
+| Mistral Vibe | 60 seconds | It cannot be changed. Vibe calls tools from small programs that the model writes, and ends each one after 60 seconds, whatever `tool_timeout_sec` says in the entry. |
+
+Where the limit is fixed, keep `bridge_wait` at its default of 55 seconds. If the task is not done, wait again with the same task ID.
+
 ## 55 configuration entries
 
-Harness Bridge 0.6.4 has setup templates for **55 MCP clients**, including one for any other MCP client. Three more tools receive guidance only, which makes 58 recognized tools.
+Harness Bridge 0.6.6 has setup templates for **55 MCP clients**, including one for any other MCP client. Three more tools receive guidance only, which makes 58 recognized tools.
 
 | Group | IDs accepted by `--client` |
 | --- | --- |
@@ -191,12 +220,12 @@ Harness Bridge 0.6.4 has setup templates for **55 MCP clients**, including one f
 | What Bridge can do | How many |
 | --- | --- |
 | Print a setup preview | All 55 |
-| Write its entry from the DSH panel, in your user settings | 37 |
+| Write its entry from the DSH panel, in your user settings | 39 |
 | Add or remove its entry in a file you name | 43 |
-| Look for its entry in the usual settings files | 48 |
+| Look for its entry in the usual settings files | 49 |
 
 - **Set up by hand (12).** `goose`, `droid`, `openhands`, `mistral-vibe`, `pi`, `letta-code`, `command-code`, `zed`, `cherry-studio`, `nanoclaw`, `picoclaw` and `generic`.
-- **Check inside the client (7).** `openhands`, `letta-code`, `command-code`, `windsurf`, `t3`, `cherry-studio` and `generic`.
+- **Check inside the client (6).** `openhands`, `letta-code`, `command-code`, `t3`, `cherry-studio` and `generic`.
 
 A template shows how to write the settings. It does not mean the app was installed and tested. See [verification by version](VERIFICATION.md).
 
@@ -220,8 +249,8 @@ node dsh-bridge.mjs init --client grok-build --lang en
 
 | Client | Settings file | What to know |
 | --- | --- | --- |
-| **Junie CLI** `junie-cli` | `~/.junie/mcp/mcp.json`, or `.junie/mcp/mcp.json` in a project | Shares this file with `jetbrains-ai`. The entry sets a 620-second timeout because Junie’s own default is 60 seconds. |
-| **Grok Build** `grok-build` | `~/.grok/config.toml`, or `.grok/config.toml` in a project | If `GROK_HOME` is set, use `config.toml` in that folder. |
+| **Junie CLI** `junie-cli` | `~/.junie/mcp/mcp.json`, or `.junie/mcp/mcp.json` in a project | Shares this file with `jetbrains-ai`. Only Junie reads it. The entry sets a 620-second timeout because Junie’s own default is 60 seconds. |
+| **Grok Build CLI** `grok-build` | `~/.grok/config.toml`, or `.grok/config.toml` in a project | If `GROK_HOME` is set, use `config.toml` in that folder. This is the terminal version. For the desktop app, formerly Cursor, use `cursor`. |
 | **MiMo Code** `mimo-code` | `mimocode.jsonc` or `mimocode.json` in `~/.config/mimocode` or a project’s `.mimocode` folder | Its default timeout is 5 seconds. The entry sets 620 seconds. See the note below about which file is used. |
 | **Codewhale** `codewhale` | `~/.codewhale/mcp.json`, or `.codewhale/mcp.json` in a project | See the note below before creating this file. |
 | **Nanocoder** `nanocoder` | `.mcp.json` in a project, or the same file name in your user folder. That is `~/.config/nanocoder` on Linux, `~/Library/Preferences/nanocoder` on macOS and `%APPDATA%\nanocoder` on Windows | If `NANOCODER_CONFIG_DIR` is set, your user `.mcp.json` goes in that folder. The entry sets `toolTimeout` to 620 seconds. See the note below about long waits. |
@@ -233,7 +262,7 @@ node dsh-bridge.mjs init --client grok-build --lang en
 
 **Nanocoder.** The entry sets `toolTimeout` to `620000`, which is 620 seconds. For no limit, change it to `0` by hand. The released 1.32.0 package does not read `toolTimeout`, so its built-in limit may still end a long wait early.
 
-**Command Code.** The entry applies to you in the current project. For all your projects, put `--scope user` before the server name in the add command. The command is `cmdc` on Windows and `cmd` on macOS and Linux.
+**Command Code.** The entry applies to you in the current project. For all your projects, put `--scope user` before the server name in the add command. The command is `cmdc` on Windows and `cmd` on macOS and Linux. It stops waiting only after 80 seconds without progress. `bridge_wait` reports progress regularly, so there is nothing to set.
 
 ### If you used the name `junie` before
 
@@ -250,16 +279,18 @@ If the preview looks right, replace `--dry-run` with `--write`. You can also kee
 
 To keep using a permission saved under the old name, add `--remembered --profile jetbrains-ai` to the new command.
 
-We have not confirmed whether the JetBrains IDE plugin reads this file.
+Only Junie reads this file. JetBrains AI Assistant is set up separately. In the IDE, open Settings | Tools | AI Assistant | Model Context Protocol (MCP), click **Add**, paste the JSON and click **Apply**.
 
-## Clients that have shut down
+## Clients that have shut down or are no longer maintained
 
-| Client | Shut down | What to do |
+| Client | Status | What to do |
 | --- | --- | --- |
-| iFlow CLI `iflow` | 2026-04-17 | Remove the entry if you no longer use an installed copy. |
-| Roo Code `roo-code` | 2026-05-15 | Remove the entry. The project suggests Zoo Code or Cline. `cline` has a template here. |
+| iFlow CLI `iflow` | Shut down on 2026-04-17 | Remove the entry if you no longer use an installed copy. |
+| Roo Code `roo-code` | Shut down on 2026-05-15 | Remove the entry. The project suggests Zoo Code or Cline. `cline` has a template here. |
+| Amazon Q CLI `amazon-q` | Not maintained since 2025-12-08 | Existing installations still work. The [project suggests](https://github.com/aws/amazon-q-developer-cli) Kiro CLI. `kiro` has a template here. |
+| Continue `continue` | Not maintained since 2026-06-19 | Existing installations still work. Version 2.0.0 is the [last release](https://github.com/continuedev/continue). |
 
-Both stay in the list so that you can find and remove old entries. Repeat the options you used to add the entry, with `--remove` in place of `--write`.
+All four stay in the list so that you can find and remove old entries. Repeat the options you used to add the entry, with `--remove` in place of `--write`.
 
 ```sh
 node dsh-bridge.mjs init --client iflow --config "$HOME/.iflow/settings.json" --remove --lang en
@@ -272,11 +303,26 @@ Bridge removes only an entry it recognizes in full. If you changed the entry, or
 
 | Client | Which output to use |
 | --- | --- |
-| T3 Code / Cursor | Merge `mcpServers.dsh-bridge` into the T3 project’s MCP settings. For Cursor, use **Write config** for all projects, or merge it into one project’s `.cursor/mcp.json`. |
+| T3 Code | Add it in T3 under Settings → Tools, or merge `mcpServers.dsh-bridge` into `userdata/settings.json` in the T3 data folder (`~/.t3` by default). Then choose Restart agent session in open threads. |
+| Cursor | Use **Write config** for all projects, or merge the entry into one project’s `.cursor/mcp.json`. |
 | Claude Code | Default output is a project-local add command for the current user. `--project` prints shared `.mcp.json` instead. |
-| Neovim | Use the `mcphub-nvim` entry in `~/.config/mcphub/servers.json`. Avante and CodeCompanion use that same integration. |
+| Neovim | Use the `mcphub-nvim` entry in `~/.config/mcphub/servers.json`. Avante and CodeCompanion use that same integration. mcphub.nvim stops waiting after 60 seconds by default, and you can [extend that](#long-waits). |
+| Trae | Merge into `.trae/mcp.json` in your project. Then turn on Enable Project MCP under Settings > MCP in Trae and confirm. Trae ignores project settings otherwise. |
+| Augment | For the editor extension, open the MCP section of its Settings Panel, click Import from JSON and paste the settings. `~/.augment/settings.json` belongs to the Auggie CLI. |
 | OpenCode | Copy one block. Use the first for V1, or for a file that both versions share. Use the second for V2 alone when `mcp.servers` already exists. V1 ignores the time limit in the second block and may cut off `bridge_wait`. |
 | Generic MCP | Choose the block with the wrapper your client expects. Copy just one. |
+
+## Clients with a new name or location
+
+The IDs after `--client` have not changed, so your old commands still work.
+
+| Client | What to know |
+| --- | --- |
+| Cursor `cursor` | Now the Grok Build desktop app. Its settings files are the same. Grok Build in the terminal reads another file. Use `grok-build` for it. |
+| Windsurf `windsurf` | Now Devin Desktop. **Write config** uses its new file, `~/.config/devin/mcp_config.json`, or `%APPDATA%\devin\mcp_config.json` on Windows. It no longer reads the old `~/.codeium/windsurf/mcp_config.json` by default. If only the old file has the Bridge entry, the panel says **Needs a check**. Click **Write config** to add it to the new file. You can then delete the old entry. |
+| CodeBuddy `codebuddy` | Now WorkBuddy Code. The editor reads only `~/.codebuddy/mcp.json`. The CLI prefers `~/.codebuddy/.mcp.json` and reads `mcp.json` only when that one is missing. If you have both, the panel writes one at a time. After the first, click **Continue with the other file**. Until both are written, the panel marks it **Outdated**. Each has its own undo. If you have only `.mcp.json`, the panel writes only that one and the editor does not see Bridge. To use it there, add it to `mcp.json` too with the terminal command. |
+| VS Code Copilot `vscode-copilot` | **Write config** uses `~/.copilot/mcp-config.json`. Copilot CLI reads that file too, so give access to one of them, write its settings, and both work. If you then open the other, the panel says there is nothing to write. Both use the same access, and their tasks show the name of the one you set up, for example **From copilot-cli**. Revoking that access disconnects both. If it was revoked or belongs to another conversation, click **Write config** for the other one. The panel says which access it replaces, and after you confirm both use the new one. For one project, merge the entry into `.mcp.json` in the project root. A project’s `.vscode/mcp.json` is the old location. Delete the Bridge entry there to avoid a duplicate. |
+| Void `void` | The new Void does not read the old settings and has no field for a command. Add Bridge to Claude Code, Codex or Cursor first. Then add it in Void under Settings → Plugins → In your other apps. |
 
 ## What the connector tests cover
 

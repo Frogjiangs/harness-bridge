@@ -43,7 +43,7 @@ test('Continue keeps the original IDE JSON first and gives cn a standalone YAML 
       assert.ok(row.includes(token), token)
       assert.ok(guide.includes(token), token)
     }
-    for (const token of ['VS Code', 'JetBrains', '--write', 'cn --mcp ./dsh-bridge.yaml', 'Smart Flash', '1.5.47', 'bridge_wait']) {
+    for (const token of ['VS Code', 'JetBrains', '--write', 'cn --mcp ./dsh-bridge.yaml', 'Smart Flash', '2.0.0', 'bridge_wait']) {
       assert.ok(guide.includes(token), token)
     }
     assert.match(guide, lang === 'en' ? /load.*twice/i : /重复加载/)
@@ -115,7 +115,12 @@ function boxFor(root: string) {
   function report(lang: Language = 'en') {
     const result: Report = JSON.parse(run(lang, true))
     assert.deepEqual(result.clients.map(c => c.id), ['continue'])
-    return result.clients[0]
+    const [client] = result.clients
+    // Every report says that Continue is no longer maintained. The tests below are about the rest.
+    const notice = client.advice.findIndex(text => (lang === 'en' ? /no longer maintained.*2\.0\.0/ : /已停止维护.*2\.0\.0/).test(text))
+    assert.notEqual(notice, -1)
+    client.advice.splice(notice, 1)
+    return client
   }
   return { put, env, report, text: (lang: Language) => run(lang, false) }
 }

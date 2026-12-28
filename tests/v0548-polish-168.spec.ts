@@ -108,7 +108,7 @@ function initPlan(client: McpClient, file: string, mode: '--write' | '--remove' 
 }
 
 describe('1. 面板配置位置与写入位置出自同一份数据（逐款比对）', () => {
-  it('全部 37 款可写工具：clientLocations 展开后的用户级文件覆盖 settingsFiles 返回的写入目标', () => {
+  it('全部 39 款可写工具：clientLocations 展开后的用户级文件覆盖 settingsFiles 返回的写入目标', () => {
     const locations = clientLocations(WIN, zh => zh, { darwin: DARWIN, env: process.env })
     for (const client of USER_WRITABLE_CLIENTS) {
       const shownPaths = locations[client].files.flatMap(token => expandToken(token, process.env) ?? [])

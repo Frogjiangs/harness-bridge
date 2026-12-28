@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { parseJsonc } from './jsonc-read.ts'
-import { usesTomlFile, type ClientFilePlan } from './client-config-gen.ts'
+import { callLimits, usesTomlFile, type ClientFilePlan } from './client-config-gen.ts'
 
 export class EditRefusal extends Error {
   declare readonly message: 'format' | 'conflict' | 'codex-tools' | 'codewhale-keys' | 'junie-timeout' | 'disabled' | 'path' | 'changed' | 'mimo-files' | 'missing-parent' | 'jsonc'
@@ -111,8 +111,12 @@ function editJson(source: string, template: string, { name, client, mode }: Clie
     // Only the legacy ID can remove that exact shape. Never relax matching on write.
     const legacyJunie = client === 'jetbrains-ai' && current && !Object.hasOwn(current, 'timeout')
     if (legacyJunie) delete expected.timeout
-    // Before 0.5.20 Nanobot entries had no timeout. Still require an exact match on every other field.
-    if (remove && client === 'nanobot' && current && !Object.hasOwn(current, 'toolTimeout')) delete expected.toolTimeout
+    // Earlier entries had no limit on a tool call. Still require an exact match on every other field.
+    const limit = callLimits[client]
+    if (remove && limit) {
+      const [held, wanted] = limit.env ? [current?.env, expected.env] : [current, expected]
+      if (held && !Object.hasOwn(held, limit.field)) delete wanted[limit.field]
+    }
     if (!isDeepStrictEqual(current, expected)) throw new EditRefusal('conflict')
     if (legacyJunie && !remove) throw new EditRefusal('junie-timeout')
     if (!remove) return source
@@ -348,6 +352,10 @@ function editToml(lines: string[], template: string[], { name, client, mode }: C
       if (key === name) target = table
     }
     fragment = template.slice(2)
+    // Earlier entries had no call limit.
+    if (mode === 'remove' && target && !target.fields.has('tool_timeout_secs')) {
+      fragment = fragment.filter(line => !line.startsWith('tool_timeout_secs = '))
+    }
     if (mode !== 'remove' && related.length && parent?.fields.get('enabled') !== 'true') {
       throw new EditRefusal('disabled')
     }
@@ -401,6 +409,17 @@ export function prepareSettingsEdit(plan: ClientFilePlan, source: string, before
       // Keep the dry run and the actual edit on the same root, including for --remove.
       const [block, guide] = preview.split('\n\n')
       preview = JSON.stringify({ servers: JSON.parse(block).mcpServers }, null, 2) + '\n\n' +
+        guide.replace('mcpServers.' + plan.name, 'servers.' + plan.name)
+    }
+  }
+  if (plan.client === 'vscode-copilot') {
+    // The old files hold `servers`, and take neither tools nor a call limit. The new ones ignore that key, so it can only be removed there.
+    const config = text.trim() ? strictJson(text) : undefined, holds = (key: string) => Object.hasOwn(Object(config?.[key]), plan.name)
+    if (/(?:^|[\\/])mcp\.json$/i.test(plan.path) || (plan.mode === 'remove' ? holds('servers') && !holds('mcpServers')
+      : !/(?:^|[\\/])(?:\.mcp|mcp-config)\.json$/i.test(plan.path) && config && Object.hasOwn(config, 'servers') && !Object.hasOwn(config, 'mcpServers'))) {
+      const [block, guide] = preview.split('\n\n')
+      const { tools: _, timeout: __, ...entry } = JSON.parse(block).mcpServers[plan.name]
+      preview = JSON.stringify({ servers: { [plan.name]: entry } }, null, 2) + '\n\n' +
         guide.replace('mcpServers.' + plan.name, 'servers.' + plan.name)
     }
   }

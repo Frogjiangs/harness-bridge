@@ -231,7 +231,7 @@ describe('写到工具真正读取的那份文件', () => {
   it('只有存在这类变量的工具才提示核对路径', () => {
     const quiet = ['auggie', 'iflow', 'rovo-dev', 'amazon-q', 'warp', 'cursor', 'void', 'augment', 'mcphub-nvim', 'antigravity', 'nanobot',
       // On Linux it may follow XDG_CONFIG_HOME.
-      ...(process.platform === 'linux' ? [] : ['claude-desktop'])]
+      ...(process.platform === 'linux' ? [] : ['claude-desktop']), ...(WIN ? ['windsurf'] : [])]
     const { run, must } = panel()
     const without = USER_WRITABLE_CLIENTS.filter(client => {
       // The first answer names no folder, so make every default one.
@@ -239,7 +239,7 @@ describe('写到工具真正读取的那份文件', () => {
         '.qwen', '.config/opencode', '.config/crush', '.config/amp', '.omp/agent', '.kimi-code', '.forge', '.copilot', '.junie/mcp', '.config/mimocode', '.grok',
         '.codewhale', '.kiro/settings', '.qoder', '.codebuddy', '.cline/data/settings', '.config/kilo', '.continue/mcpServers', '.openclaw', '.zeroclaw', '.config/void',
         '.config/nanocoder', 'Library/Preferences/nanocoder', 'Library/Application Support/Claude', '.config/Claude', '.hermes',
-        'AppData/Roaming/nanocoder', 'AppData/Roaming/void', 'AppData/Roaming/Claude', 'AppData/Local/hermes']) mkdirSync(at(dir), { recursive: true })
+        'AppData/Roaming/devin', '.config/devin', 'AppData/Roaming/nanocoder', 'AppData/Roaming/void', 'AppData/Roaming/Claude', 'AppData/Local/hermes']) mkdirSync(at(dir), { recursive: true })
       return !must('preview', run('preview', client)).notices?.includes('location-variable')
     })
     expect(without.sort()).toEqual(quiet.sort())

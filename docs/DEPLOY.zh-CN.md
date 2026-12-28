@@ -8,7 +8,7 @@
 | 含两个插件包、连接器目录和部署脚本的完整离线包 | [离线维护](#离线维护) |
 | 只有源码 | [从源码预览](#从源码预览) |
 
-本文对应 **0.6.4**。更早的[已发布安装包](https://github.com/Frogjiangs/harness-bridge/releases)安装方法不同，请先核对手头的版本。
+本文对应 **0.6.6**。0.6.4 以前的[已发布安装包](https://github.com/Frogjiangs/harness-bridge/releases)安装方法不同，请先核对手头的版本。
 
 ## 安装桌面插件
 
@@ -61,7 +61,7 @@ node dsh-bridge.mjs init --detect
 node "<CONNECTOR_DIR>/doctor.mjs" --clients
 ```
 
-这条会列出全部 55 项，只查一款就加 `--client cursor`。这项只读检查会查找 48 项的配置文件，另外 7 项（含 T3）提示手动核对。想手动配置，请看[客户端指南](MULTI-HARNESS-GUIDE.zh-CN.md#选择客户端)和[手动配对](LIVE-BRIDGE.zh-CN.md#手动配对)。
+这条会列出全部 55 项，只查一款就加 `--client cursor`。这项只读检查会查找 49 项的配置文件，另外 6 项（含 T3）提示手动核对。想手动配置，请看[客户端指南](MULTI-HARNESS-GUIDE.zh-CN.md#选择客户端)和[手动配对](LIVE-BRIDGE.zh-CN.md#手动配对)。
 
 ## 从源码预览
 
@@ -77,7 +77,7 @@ node dsh-bridge.mjs init --client hermes
 
 构建会把四个脚本写入 `dist/subscription/`。版本号显示 `0.0.0-dev`，源码构建就是这样。这里的 `init` 只打印配置，不需要 DSH 会话或订阅。没有自定义过 `DSH_HOME` 时，Hermes 的配置里不会写这一项。
 
-**`pnpm run build` 生成的是模拟插件，请勿装进日用 DSH。** 它不会执行真实任务，版本号显示 `0.1.0-sim.2`。私有包清单标识的是源码版本 0.6.4。桌面端请使用正式发布的插件安装包。
+**`pnpm run build` 生成的是模拟插件，请勿装进日用 DSH。** 它不会执行真实任务，版本号显示 `0.1.0-sim.2`。私有包清单标识的是源码版本 0.6.6。桌面端请使用正式发布的插件安装包。
 
 ## 切换版本前
 
@@ -86,7 +86,7 @@ node dsh-bridge.mjs init --client hermes
 - 保留旧版插件安装包。离线升级还应保留旧版完整目录和安装报告。
 - 退出客户端，在 DSH 选择「应用 → 退出」。关闭窗口可能只是缩到托盘。macOS 和 Linux 上，共用同一账本的所有宿主都要正常退出。保留锁文件。
 - 手动升级或回退时，按上文步骤安装另一个版本的插件安装包，再重启 DSH。先确认它支持当前的 DSH。重启各个工具后，用原编号查询旧任务。
-- **要升级到 0.6.4？** Smart Flash 须为 0.6.13 或更新版本。连接器现在是四个文件，目录里若还留着 `desktop-session.mjs`，可以删掉。见[升级须知](../CHANGELOG.zh-CN.md#升级前先看)。
+- **从 0.6.4 以前的版本升级？** Smart Flash 须为 0.6.13 或更新版本。连接器现在是四个文件，目录里若还留着 `desktop-session.mjs`，可以删掉。见[升级须知](../CHANGELOG.zh-CN.md#升级前先看)。
 
 ## 离线维护
 

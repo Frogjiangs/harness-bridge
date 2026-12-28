@@ -53,17 +53,27 @@ export const hasLocationVariables = (client: McpClient) =>
 const same = (a: string, b: string) => windows ? a.toLowerCase() === b.toLowerCase() : a === b
 const usual = (value: string) => /^(default|true)?$/i.test(value)
 
-/** Absolute path for a user-level location. Undefined for a project file or an unset variable. */
-function expand(token: string, env: Env): string | undefined {
-  const [root, ...rest] = token.split(/[\\/]/)
-  const home = homedir()
-  const base = root === '~' ? home
-    : root === '' ? '/'
+/**
+ * Whether a folder is the same one wherever the client starts, and on this computer. On Windows only a drive with a slash says so:
+ * `\foo`, `C:` and `C:foo` lead on from the current drive or folder.
+ */
+export const isFixedPath = (path: string) => !isNetworkPath(path) && (windows ? /^[a-z]:[\\/]/i.test(path) : isAbsolute(path))
+
+/** What a user-level location starts with. Undefined for a project file or an unset variable. */
+function baseOf(token: string, env: Env): string | undefined {
+  const root = token.split(/[\\/]/, 1)[0]!, home = homedir()
+  return root === '~' ? home
+    // The rules with a full path are for Homebrew, which Windows does not have.
+    : root === '' ? windows ? undefined : '/'
     : root === '$CODEX_HOME' ? env.CODEX_HOME ?? join(home, '.codex')
     : root === '%APPDATA%' ? env.APPDATA ?? join(home, 'AppData', 'Roaming')
     : root === '%LOCALAPPDATA%' ? env.LOCALAPPDATA ?? join(home, 'AppData', 'Local')
-    : root!.startsWith('$') ? env[root!.slice(1)] : undefined
-  return base && join(base, ...rest)
+    : root.startsWith('$') ? env[root.slice(1)] : undefined
+}
+
+function expand(token: string, env: Env): string | undefined {
+  const base = baseOf(token, env)
+  return base && join(base, ...token.split(/[\\/]/).slice(1))
 }
 
 // Windows ignores the case of variable names.
@@ -76,9 +86,10 @@ function rootVariable(token: string, env: Env) {
   return variable && env[variable] ? variable : windows ? 'USERPROFILE' : 'HOME'
 }
 
-/** Runs before anything looks at an expanded location. */
-function assertLocal(path: string, token: string, env: Env) {
-  if (isNetworkPath(path)) throw new MovedElsewhere({ variable: rootVariable(token, env), network: true })
+/** Runs before anything looks at an expanded location. Joining a path hides what the variable lacks, so this looks at its start. */
+function assertFixed(token: string, env: Env) {
+  const base = baseOf(token, env)!
+  if (!isFixedPath(base)) throw new MovedElsewhere({ variable: rootVariable(token, env), ...(isNetworkPath(base) ? { network: true } : {}) })
 }
 
 /** Undefined when there is no such file, null when it is too large. Password managers put a pipe at `.env`, which would block. */
@@ -128,19 +139,21 @@ export function settingsFiles(client: McpClient): { files: SettingsFile[]; check
     const unsure = rule.startsWith('?'), token = unsure ? rule.slice(1) : rule
     const variable = /^\$(\w+)/.exec(token)?.[1], at = expand(token, env), folder = /[\\/]$/.test(token)
     if (!at || (variable && (!env[variable] || (unsure && usual(env[variable]))))) continue
-    assertLocal(at, token, env)
     // Never look in a folder of the same name under the current one, and never show the variable's value.
-    if (!variable && !isAbsolute(at)) throw new MovedElsewhere({ variable: rootVariable(token, env) })
+    assertFixed(token, env)
     if (!variable && !existsSync(folder ? at : dirname(at))) continue
     const moved = folder ? defaults.map(path => join(at, basename(path))) : [at]
-    if (!moved.every(path => isAbsolute(path)) || (unsure && !moved.some(path => defaults.some(known => same(path, known))))) {
+    if (unsure && !moved.some(path => defaults.some(known => same(path, known)))) {
       throw new MovedElsewhere(variable ? { variable } : { at })
     }
     paths = moved
     named = !folder
     break
   }
-  if (paths === defaults) for (const token of tokens) assertLocal(expand(token, env) ?? '', token, env)
+  if (paths === defaults) for (const token of tokens) {
+    // Where a relative value leads depends on the folder the client starts in.
+    if (expand(token, env) !== undefined) assertFixed(token, env)
+  }
   const files: SettingsFile[] = []
   for (const path of paths) {
     if (files.some(file => same(file.path, path))) continue

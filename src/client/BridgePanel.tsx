@@ -147,7 +147,7 @@ function SessionPanel(props: BridgePanelProps) {
       running={enabling} locale={locale} onEnable={actions.enableBridge} />
   ), [s.unconfigured, s.live, s.liveModel, s.flashMissing, s.enableBlock, reasonAbove, s.locked, enabling, locale, actions.enableBridge])
   const connectCard = (toolsHere || view.connectorTooOld || isSafeConnectorCliPath(props.connectorCliPath)) && (
-    <ClientConnectCard locale={locale} tooOld={view.connectorTooOld} connectorCliPath={props.connectorCliPath} connectorNodePath={props.connectorNodePath}
+    <ClientConnectCard locale={locale} view={view} tooOld={view.connectorTooOld} connectorCliPath={props.connectorCliPath} connectorNodePath={props.connectorNodePath}
       canWriteConfig={view.canWriteConfig === true} locked={s.locked} onClientConfig={onClientConfig}
       installed={installed} onToggle={onCardToggle} />
   )

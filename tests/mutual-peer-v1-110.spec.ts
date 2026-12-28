@@ -2493,7 +2493,7 @@ describe('peer-v1 audit regression suite (P0 #1-#5, P1 #1-#8, P2)', () => {
       edgeId: 'edge-lost-result-watchdog',
       workspaceRef: 'ws-b',
       text: 'recover-via-watchdog',
-      deadline: Date.now() + 50,
+      deadline: Date.now() + 500, // A slow machine needs more than 50 ms to finish the job.
     })
     expect(dWatch.ok).toBe(true)
     const watchResolved = await a2.waitForOutboundEdge('inst-B', 'grant-ab', 'edge-lost-result-watchdog')

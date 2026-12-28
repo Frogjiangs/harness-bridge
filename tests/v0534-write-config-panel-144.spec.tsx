@@ -358,7 +358,7 @@ describe('2. 入口 1（连接其他编程工具）与入口 2（已授权工具
     }
   })
 
-  it('全部 21 种拒绝码、6 种附加提示和新建文件撤回在中英文下均清晰显示且英文零汉字残留', async () => {
+  it('全部拒绝码、附加提示和新建文件撤回在中英文下均清晰显示且英文零汉字残留', async () => {
     const base = enabledLiveView({ sessionId: SID, connected: false, canWriteConfig: true })
     let nextResult: ClientConfigResult = {
       status: 'preview', client: 'cursor', mode: 'add', path: '/home/u/.cursor/mcp.json',
@@ -376,7 +376,7 @@ describe('2. 入口 1（连接其他编程工具）与入口 2（已授权工具
     act(() => { card.open = true })
     act(() => { card.querySelector<HTMLInputElement>('input[value="cursor"]')!.click() })
 
-    // 1) All 6 notices in ZH & EN
+    // 1) All notices in ZH & EN
     await press(card.querySelector<HTMLButtonElement>('[data-hb-config="preview"]')!)
     act(() => setUiLocale('en'))
     expect(textWithoutLangToggle(card)).not.toMatch(HAN)
@@ -398,7 +398,7 @@ describe('2. 入口 1（连接其他编程工具）与入口 2（已授权工具
     expect(textWithoutLangToggle(card)).not.toMatch(HAN)
     expect(textOf(card)).toContain('newly created config file has been removed')
 
-    // 3) All 21 refusal error codes in ZH & EN
+    // 3) All refusal error codes in ZH & EN
     for (const code of CLIENT_CONFIG_ERROR_CODES as ReadonlySet<ClientConfigErrorCode>) {
       nextResult = { status: 'refused', client: 'cursor', op: 'preview', code, ...(code === 'moved' ? { by: 'KIRO_HOME' } : {}) }
       await press(card.querySelector<HTMLButtonElement>('[data-hb-config="preview"]')!)

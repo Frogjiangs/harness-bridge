@@ -34,6 +34,7 @@ const aliases = {
   rovodev: 'rovo-dev', 'atlassian-rovo': 'rovo-dev', 'q-cli': 'amazon-q', 'amazon-q-cli': 'amazon-q',
   'warp-ai': 'warp', 'warp-terminal': 'warp', 'kiro-cli': 'kiro', agy: 'antigravity',
   'qoder-cli': 'qoder', 'qoder-ide': 'qoder', 'codebuddy-cli': 'codebuddy',
+  'grok-build-desktop': 'cursor', devin: 'windsurf', workbuddy: 'codebuddy',
   neovim: 'mcphub-nvim', nvim: 'mcphub-nvim', avante: 'mcphub-nvim', 'avante-nvim': 'mcphub-nvim',
   codecompanion: 'mcphub-nvim', 'codecompanion-nvim': 'mcphub-nvim',
   cherrystudio: 'cherry-studio', cherry: 'cherry-studio', 'hkuds-nanobot': 'nanobot',
@@ -162,7 +163,7 @@ for (const id of ids) test('init ' + id + ' preserves stdio arguments in both la
       assert.deepEqual(block.split('\n'), [
         '[mcp]', 'enabled = true', '[[mcp.servers]]', 'name = "dsh-bridge"', 'transport = "stdio"',
         'command = ' + JSON.stringify(command), 'args = ' + JSON.stringify(args),
-        'env = { DSH_HOME = ' + JSON.stringify(defaults.dshHome) + ' }',
+        'env = { DSH_HOME = ' + JSON.stringify(defaults.dshHome) + ' }', 'tool_timeout_secs = 600',
       ])
       assert.ok(en.includes('~/.zeroclaw/config.toml') && en.includes('mcp_bundles'))
     } else if (id === 'grok-build') {
@@ -176,12 +177,12 @@ for (const id of ids) test('init ' + id + ' preserves stdio arguments in both la
         ...(codex ? ['[mcp_servers.dsh-bridge]'] : ['[[mcp_servers]]', 'name = "dsh-bridge"', 'transport = "stdio"']),
         'command = ' + JSON.stringify(command), 'args = ' + JSON.stringify(args),
         ...(codex ? ['startup_timeout_sec = 15', 'tool_timeout_sec = 620', '[mcp_servers.dsh-bridge.env]',
-          'DSH_HOME = ' + JSON.stringify(defaults.dshHome)] : ['env = { DSH_HOME = ' + JSON.stringify(defaults.dshHome) + ' }']),
+          'DSH_HOME = ' + JSON.stringify(defaults.dshHome)] : ['env = { DSH_HOME = ' + JSON.stringify(defaults.dshHome) + ' }', 'tool_timeout_sec = 620']),
       ])
     } else if (id === 'goose') {
       assert.deepEqual(block.split('\n'), [
         'extensions:', '  dsh-bridge:', '    name: DSH Bridge', '    type: stdio', '    cmd: ' + JSON.stringify(command),
-        '    args:', ...args.map(a => '      - ' + JSON.stringify(a)), '    enabled: true', '    envs:',
+        '    args:', ...args.map(a => '      - ' + JSON.stringify(a)), '    enabled: true', '    timeout: 620', '    envs:',
         '      DSH_HOME: ' + JSON.stringify(defaults.dshHome),
       ])
       assert.ok(en.includes(win ? '%APPDATA%\\Block\\goose\\config\\config.yaml' : '~/.config/goose/config.yaml'))
@@ -193,16 +194,23 @@ for (const id of ids) test('init ' + id + ' preserves stdio arguments in both la
         'mimo-code': { mcp: { 'dsh-bridge': { ...local, timeout: 620_000 } } },
         nanocoder: { mcpServers: { 'dsh-bridge': { transport: 'stdio', ...server, toolTimeout: 620_000 } } },
         opencode: { mcp: { 'dsh-bridge': { ...local, enabled: true, timeout: 620_000 } } },
-        crush: { mcp: typed }, droid: typed, amp: { 'amp.mcpServers': named },
+        crush: { mcp: typed }, droid: { 'dsh-bridge': { type: 'stdio', ...server, timeout: 620_000 } },
+        'gemini-cli': { mcpServers: { 'dsh-bridge': { ...server, timeout: 620_000 } } },
+        'qwen-code': { mcpServers: { 'dsh-bridge': { ...server, timeout: 620_000 } } },
+        'kimi-cli': { mcpServers: { 'dsh-bridge': { ...server, toolTimeoutMs: 620_000 } } },
+        amp: { 'amp.mcpServers': named },
         pi: { mcpServers: { 'dsh-bridge': { ...server, lifecycle: 'keep-alive' } } },
-        'oh-my-pi': { mcpServers: typed }, 'cherry-studio': { mcpServers: typed },
-        'copilot-cli': { mcpServers: { 'dsh-bridge': { type: 'stdio', ...server, tools: ['*'] } } },
+        'oh-my-pi': { mcpServers: typed }, 'cherry-studio': { mcpServers: { 'dsh-bridge': { type: 'stdio', ...server, timeout: 620 } } },
+        'copilot-cli': { mcpServers: { 'dsh-bridge': { type: 'stdio', ...server, tools: ['*'], timeout: 620_000 } } },
         'rovo-dev': { mcpServers: { 'dsh-bridge': { transport: 'stdio', ...server } } },
         nanobot: { tools: { mcpServers: { 'dsh-bridge': { ...server, toolTimeout: 620 } } } },
         picoclaw: { tools: { mcp: { enabled: true, servers: { 'dsh-bridge': { enabled: true, ...server } } } } },
-        zed: { context_servers: named },
+        zed: { context_servers: { 'dsh-bridge': { ...server, timeout: 600 } } },
+        cline: { mcpServers: { 'dsh-bridge': { ...server, timeout: 620 } } },
+        trae: { mcpServers: { 'dsh-bridge': { ...server, env: { ...env, RUN_MCP_TIMEOUT_MS: '620000' } } } },
         'kilo-code': { mcp: { 'dsh-bridge': { ...local, enabled: true } } },
-        'vscode-copilot': { servers: typed }, openclaw: { mcp: { servers: named } },
+        'vscode-copilot': { mcpServers: { 'dsh-bridge': { type: 'stdio', ...server, tools: ['*'], timeout: 620_000 } } },
+        openclaw: { mcp: { servers: { 'dsh-bridge': { ...server, requestTimeoutMs: 620_000 } } } },
         antigravity: { mcpServers: { 'dsh-bridge': { ...server, timeoutSeconds: 620 } } },
         generic: server,
       }
@@ -239,14 +247,14 @@ test('community setup points to each client’s own file and removal key in both
   const hints = {
     pi: ['pi install npm:pi-mcp-adapter', '/mcp-adapter setup', '~/.config/mcp/mcp.json', '.mcp.json', '~/.pi/agent/mcp.json', '.pi/mcp.json', 'lazy', '10'],
     'oh-my-pi': ['~/.omp/agent/mcp.json', '.omp/mcp.json'],
-    'kimi-cli': ['~/.kimi-code/mcp.json', '$KIMI_CODE_HOME/mcp.json', '.kimi-code/mcp.json', 'kimi mcp add'],
+    'kimi-cli': ['~/.kimi-code/mcp.json', '$KIMI_CODE_HOME/mcp.json', '.kimi-code/mcp.json', '/mcp-config'],
     forgecode: ['.mcp.json', 'forge mcp import'],
     iflow: ['~/.iflow/settings.json', 'iflow mcp add alternate'],
     'letta-code': ['Letta Agent SDK', '/v1/mcp-servers/'],
     'copilot-cli': ['~/.copilot/mcp-config.json', '$COPILOT_HOME/mcp-config.json', '.github/mcp.json'],
     'rovo-dev': ['~/.rovodev/mcp.json', 'acli rovodev mcp'],
     'amazon-q': ['~/.aws/amazonq/mcp.json', '.amazonq/mcp.json', 'useLegacyMcpJson'],
-    warp: ['~/.warp/.mcp.json', ' .warp/.mcp.json', 'Settings → AI → MCP servers'],
+    warp: ['~/.warp/.mcp.json', ' .warp/.mcp.json', 'Settings → Agents → MCP servers'],
     qoder: ['~/.qoder/settings.json', '.qoder/settings.json', 'qoder mcp add'],
     codebuddy: ['~/.codebuddy/.mcp.json', '~/.codebuddy/mcp.json'],
     'mcphub-nvim': ['~/.config/mcphub/servers.json'],
@@ -282,7 +290,7 @@ test('Hermes and ZeroClaw quote scalar-like names, omit empty env and preserve E
       assert.ok(actual.endsWith('    env:\n      ELECTRON_RUN_AS_NODE: "1"'))
     } else {
       assert.ok(actual.includes('name = "true"'))
-      assert.ok(actual.endsWith('env = { ELECTRON_RUN_AS_NODE = "1" }'))
+      assert.ok(actual.endsWith('env = { ELECTRON_RUN_AS_NODE = "1" }\ntool_timeout_secs = 600'))
     }
     for (const path of ['/x\n[mcp]', '/x\rkey: true', '/x\u0085next', '/x\u2028next', '/x\u2029next', '/x\ufffe', '/x\uffff']) {
       assert.throws(() => init(...args, '--entry', path), /--entry/)
@@ -437,6 +445,11 @@ test('packaged init lists four localized groups and guides non-stdio users witho
           if (client.id === 'iflow' || client.id === 'roo-code') {
             assert.ok(name.startsWith(client.name))
             assert.match(name, lang === 'zh' ? /已停运/ : /discontinued/)
+          } else if (client.id === 'amazon-q' || client.id === 'continue') {
+            const date = client.id === 'continue' ? '2026-06-19' : '2025-12-08'
+            assert.equal(name, client.name + (lang === 'zh' ? `（${date} 起停止维护）` : ` (no longer maintained since ${date})`))
+          } else if (['cursor', 'windsurf', 'codebuddy'].includes(client.id)) {
+            assert.ok(name.startsWith(client.name + (lang === 'zh' ? '（现名 ' : ' (now ')))
           } else assert.equal(name, client.name)
           assert.equal(format, client.format)
           assert.ok(path)
@@ -458,7 +471,7 @@ test('packaged init lists four localized groups and guides non-stdio users witho
     const example = run('--client', 'copilot-byok', '--remembered', '--lang', 'en')
     assert.equal(example.status, 0, example.stderr)
     assert.doesNotMatch(example.stdout, /fixture-hidden-114/)
-    assert.deepEqual(JSON.parse(snippet(example.stdout)).servers['dsh-bridge'].args.slice(1),
+    assert.deepEqual(JSON.parse(snippet(example.stdout)).mcpServers['dsh-bridge'].args.slice(1),
       ['--remembered', '--profile', 'vscode-copilot'])
   } finally {
     rmSync(out, { recursive: true, force: true, maxRetries: 3 })

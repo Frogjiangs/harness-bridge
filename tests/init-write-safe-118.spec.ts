@@ -221,16 +221,17 @@ test('Codex keeps tool approvals and directs removal to the correct local config
   assert.match(run(...args, '--write'), /Already configured/)
   assert.match(run(...args, '--dry-run'), /Already configured/)
   for (const lang of ['en', 'zh']) {
-    const check = (message: string) => {
-      assert.match(message, /codex mcp remove my-local/)
+    const check = (message: string, name: string) => {
+      assert.ok(message.includes('codex mcp remove ' + name), message)
       assert.match(message, /\$CODEX_HOME\/config\.toml/)
       assert.match(message, /\.tools/)
       assert.match(message, lang === 'en' ? /manually/ : /手工/)
       assert.doesNotMatch(message, /private-value/)
     }
-    check(run(...cli, '--lang', lang))
+    check(run(...cli, '--lang', lang), 'my-local')
     assert.throws(() => run(...args, '--lang', lang, '--remove'), (error: Error) => {
-      check(error.message)
+      check(error.message, lang === 'en' ? '<original-name>' : '<原名称>')
+      assert.doesNotMatch(error.message, /my-local/)
       return true
     })
   }

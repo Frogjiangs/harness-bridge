@@ -32,8 +32,8 @@ const reason = (error: unknown) => error instanceof Error ? error.stack ?? error
 
 const catalog = CLIENT_CONNECT_CATALOG.map(client => client.id)
 const manualClients = catalog.filter(id => !FILE_CLIENTS.includes(id))
-// These two write to a file the user names. Doctor has no fixed location to look at.
-const unlocated: readonly McpClient[] = ['windsurf', 't3']
+// It writes to a file the user names. Doctor has no fixed location to look at.
+const unlocated: readonly McpClient[] = ['t3']
 
 type Locale = 'zh' | 'en'
 type Variant = { locale: Locale; paths: 'posix' | 'win32'; file: 'existing' | 'new' }

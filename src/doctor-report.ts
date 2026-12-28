@@ -82,18 +82,18 @@ function grantSection(home: string, profileNames?: boolean) {
 const reasonCodes: readonly (readonly [RegExp, string])[] = [
   [/has a disabled Bridge entry/, 'disabled'],
   [/set lifecycle to "keep-alive"/, 'lifecycle'],
-  [/[Ss]et (?:timeout|toolTimeout): \d+/, 'timeout'],
+  [/[Ss]et (?:(?:timeout|toolTimeout|toolTimeoutMs|requestTimeoutMs|env\.RUN_MCP_TIMEOUT_MS):|tool_timeout_secs? =) "?\d+/, 'timeout'],
   [/cuts the launch command at spaces/, 'path_spaces'],
   [/file format and read permissions manually/, 'unreadable'],
   [/Check which settings file it really uses/, 'moved_location'],
   [/Both mimocode\.json and mimocode\.jsonc/, 'duplicate_config'],
   [/uses only one key, servers or mcpServers/, 'mixed_keys'],
-  [/Claude Code ignores mcpServers here/, 'wrong_location'],
+  [/Claude Code ignores mcpServers here|Only the CLI reads this file|The CLI prefers/, 'wrong_location'],
   [/Read-only guide/, 'manual_check'],
-  [/Migrate any services from/, 'legacy_location'],
+  [/Migrate any services from|this old location|this old file|The new Void does not read this file/, 'legacy_location'],
   [/approve the file contents/, 'project_approval'],
-  [/share the same configuration file/, 'shared_file'],
-  [/shut down on \d/, 'retired'],
+  [/share the same configuration file|is the Auggie CLI configuration/, 'shared_file'],
+  [/shut down on \d|actively maintained since \d|is no longer maintained/, 'retired'],
 ]
 
 function clientSection(ids?: readonly McpClient[]) {
@@ -104,7 +104,8 @@ function clientSection(ids?: readonly McpClient[]) {
     const status = (found === 'not_configured' ? 'not_found' : off ? 'disabled' : found) as keyof typeof counts
     counts[status]++
     const reasons = advice.map(text => reasonCodes.find(([pattern]) => pattern.test(text))?.[1] ?? 'other')
-    if (status === 'not_found' && !ids && !reasons.includes('moved_location')) return []
+    // An entry where the tool does not look explains why it finds none.
+    if (status === 'not_found' && !ids && !reasons.some(code => ['moved_location', 'legacy_location', 'wrong_location'].includes(code))) return []
     // Paths are the unexpanded tokens of client-locations.ts, such as ~/.claude.json or $CODEX_HOME/config.toml.
     return [{ id, status, paths: [...visibleAt, ...unknownAt], advice: advice.length, reasons: [...new Set(reasons)] }]
   })

@@ -597,7 +597,9 @@ export function createDesktopHost(
    }catch{/* Unavailable connector does not block the panel. */}
    return {connectorCliPath:cli,connectorNodePath:node,...resolvePanelDshHome(deviceDir)}
  }
- const clientConfigs=createClientConfigController({markKey,resolveRuntime:resolveConnectorRuntime})
+ /** The conversation one tool's saved access belongs to. */
+ const holderOf=(profile:string)=>deviceDir===undefined?undefined:loadDevice(deviceDir,profile)?.sessionId
+ const clientConfigs=createClientConfigController({markKey,resolveRuntime:resolveConnectorRuntime,holder:holderOf})
  /** The owner's panel removes one named Desktop record, the very one it showed: its connections, its jobs and its file,
   * no one else's. Repeating it is harmless. A record that has changed since is kept, and the panel must look again. */
  async function revokeProfile({profile,mode,version}:Extract<BridgeAction,{kind:'revoke-profile'}>):Promise<BridgeView['revokedProfile']>{
@@ -1743,11 +1745,8 @@ export function createDesktopHost(
         const code=reasonToCode(reason)
         throw Object.assign(Error(code),{code})
       }
-      if(c.profile!==undefined&&c.op!=='undo'){
-        const dev=deviceDir?loadDevice(deviceDir,c.profile):undefined
-        if(!dev||dev.sessionId!==id){
-          throw Object.assign(Error('ACTION_NOT_ALLOWED'),{code:'ACTION_NOT_ALLOWED'})
-        }
+      if(c.profile!==undefined&&c.op!=='undo'&&holderOf(c.profile)!==id){
+        throw Object.assign(Error('ACTION_NOT_ALLOWED'),{code:'ACTION_NOT_ALLOWED'})
       }
       clientConfig=clientConfigs.handle(id,c)
       break

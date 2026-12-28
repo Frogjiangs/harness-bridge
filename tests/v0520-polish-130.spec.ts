@@ -106,7 +106,7 @@ fixture('Nanobot 0.5.1 uses seconds, accepts both field spellings and flags its 
     else assert.match(advice.join(' '), /toolTimeout.{1,4}620\b.*seconds/)
   }
   assert.match(doctor(root, 'nanobot', 'zh').advice.join(' '), /toolTimeout.{1,4}620.*秒/)
-  assert.throws(() => edit('nanobot', path, '--write'), /does not exactly match/)
+  assert.throws(() => edit('nanobot', path, '--write'), /added this entry without toolTimeout: 620/)
   edit('nanobot', path, '--remove') // unchanged pre-0.5.20 entry
   assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).tools.mcpServers, {})
 })

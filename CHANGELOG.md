@@ -2,6 +2,39 @@
 
 **English** · [简体中文](CHANGELOG.zh-CN.md) · [Overview](README.md) · [Upgrade and rollback](docs/DEPLOY.md)
 
+## 0.6.6 · 2026-12-28
+
+### Upgrading from 0.6.4
+
+- **The licence has changed.** Harness Bridge is still free, but for noncommercial use only, and AI crawlers may not collect it. See the [licence](LICENSE). Versions up to 0.6.4 were released under MIT, and copies received under it stay under it.
+- **Existing setups keep working.** After the upgrade, some tools may be marked **Outdated**, because their older entry has no time limit and a long wait can be cut off. Click **Write config**, then **Update config** to add it. Your other settings stay as they are. For tools the panel cannot write, see the [client guide](docs/MULTI-HARNESS-GUIDE.md#long-waits).
+- **Coming from an older version?** Read the [notes for 0.6.4](#before-you-upgrade) too.
+
+### Added
+
+- **Write config now works for Windsurf and VS Code Copilot.** The panel can write the settings of 39 tools, up from 37.
+- **Find renamed tools by either name.** Cursor is now the Grok Build desktop app, Windsurf is Devin Desktop and CodeBuddy is WorkBuddy Code.
+
+### Changed
+
+- **Settings that moved.** Windsurf and VS Code Copilot now read new files, and Bridge writes there. If only the old Windsurf file has the entry, the panel says **Needs a check**. [See each tool](docs/MULTI-HARNESS-GUIDE.md#clients-with-a-new-name-or-location).
+- **Set up Copilot once.** VS Code Copilot and Copilot CLI share one settings file. Write it for one and both work. Their tasks show the name of the one you set up. If its access was revoked or belongs to another conversation, click **Write config** for the other one to switch to that one’s own access.
+- **CodeBuddy’s two files are written one at a time.** Its editor and its CLI read different files. The panel used to refuse when both were there. Now, after the first, click **Continue with the other file**. Each file has its own undo.
+- **Tools that are no longer maintained show the date.** This applies to Continue and Amazon Q CLI. Existing installations still work, and you can still remove old entries.
+- **Setup steps follow each tool’s current screens.** The instructions for T3 Code, OpenHands, Warp, Kimi Code, Trae, Augment, the new Void and JetBrains AI Assistant are updated.
+
+### Fixed
+
+- **Tools no longer cut off long waits.** Many tools limit each tool call, some to 60 seconds, which ended a longer `bridge_wait` early. New entries for Cline, Kimi Code, OpenClaw, ZeroClaw, Factory Droid, Goose, Qwen Code, Zed and others now set a limit that is long enough.
+- **Fixed limits are explained.** Mistral Vibe, for example, ends each program after 60 seconds. With such tools, keep `bridge_wait` at its default of 55 seconds and wait again if the task is not done.
+- **More moved settings are found.** `doctor --clients` now follows the variables that move the settings of Claude Code, Goose, Mistral Vibe, Pi and PicoClaw. If a variable holds a relative path, or on Windows one without a full drive such as `\foo` or `C:foo`, it says that the location is uncertain. It no longer sends you to check the file format and permissions.
+- **Settings with comments.** `doctor --clients` can now read comments in CodeBuddy and Antigravity settings too.
+- **Errors leave out your entry name.** If you give the Bridge entry a name of its own with `--name`, command-line errors show `<original-name>` in its place, so you can share them without giving it away.
+
+### Test status
+
+See [verification](docs/VERIFICATION.md#v066-results) for each check. The [known limits of 0.6.4](#known-limits) still apply, and nothing has been run on a real Mac.
+
 ## 0.6.4 · 2026-12-28
 
 ### Before you upgrade
@@ -238,7 +271,7 @@ The tests count the work avoided. They do not measure how much faster the panel 
 
 ## [0.4.102] - 2026-12-27
 
-Harness Bridge adopted the [MIT License](LICENSE).
+Harness Bridge adopted the MIT License.
 
 ### Added
 

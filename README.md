@@ -31,7 +31,7 @@ You don’t need to install Node.
 
 ## Install
 
-1. **Install the plugin.** Download `personal-harness-bridge-0.6.4.tgz` from the [release page](https://github.com/Frogjiangs/harness-bridge/releases/latest). In DSH, choose “Plugins”, “Add plugin”, “Install third-party plugin”, pick the file and turn the plugin on. Smart Flash installs the same way. Then [add your subscription to it](https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/INSTALL.md).
+1. **Install the plugin.** Download `personal-harness-bridge-0.6.6.tgz` from the [release page](https://github.com/Frogjiangs/harness-bridge/releases/latest). In DSH, choose “Plugins”, “Add plugin”, “Install third-party plugin”, pick the file and turn the plugin on. Smart Flash installs the same way. Then [add your subscription to it](https://github.com/Frogjiangs/dsh-smart-flash/blob/main/docs/INSTALL.md).
 2. **Let your tool in.** In DSH, start a new conversation for your project and keep it for these tasks. Choose the model “Flash 1214 · 智能订阅” (smart subscription). Set the permission to “Read Only”, or to “Workspace Write” if DSH may edit files. Bridge refuses to work with full access. Click “Bridge” in the input bar, pick your tool, choose “Can send”, then click “Save for this chat”.
 3. **Write the settings.** Click “Write config”, check which file changes and what is added, then click “Confirm write”. The old file is backed up first. You can undo it in the panel until DSH restarts, unless you have changed the file since. No button for your tool? Run the command DSH shows and add what it prints. On Windows, use PowerShell.
 4. **Restart your tool and try it:** “Use dsh-bridge to have DSH summarise the README. Don’t change any files.”
@@ -65,7 +65,7 @@ Your tool and DSH talk on this computer only, and no network port is opened. The
 ## What doesn’t work yet
 
 - We haven’t tested it on a Mac, or with any DSH newer than `0.4.0-rc.1`.
-- The list has 55 tools. We tested the official Linux versions of 29, with a test program standing in for DSH. 19 sent a task themselves, a test program sent it for 6, and for 4 we only checked that they connect or see the tools. 4 of the 29 were tested again for 0.6.4. For all the others, we only checked the settings.
+- The list has 55 tools. We tested the official Linux versions of 29, with a test program standing in for DSH. 22 sent a task themselves, a test program sent it for 5, and for 2 we only checked that they connect or see the tools. 16 of the 29 were tested again for 0.6.6. For all the others, we only checked the settings.
 - Only [T3 Code](docs/LIVE-BRIDGE.md#remember-this-device-and-run-workers) can send several tasks at a time. DSH has to remember this computer first, and the default limit is 4. Other tools send one at a time.
 - The model names in DSH’s menu are in Chinese only.
 
@@ -85,4 +85,8 @@ To see the settings for one tool without changing any file, run this in the same
 
 ## More
 
-[Upgrade or uninstall](docs/DEPLOY.md) · [Notes for each tool](docs/MULTI-HARNESS-GUIDE.md) · [Tasks and troubleshooting](docs/LIVE-BRIDGE.md) · [Save or revoke access](docs/PROFILE-REMEMBER-GUIDE.md) · [How it works inside](docs/ARCHITECTURE.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [MIT licence](LICENSE)
+[Upgrade or uninstall](docs/DEPLOY.md) · [Notes for each tool](docs/MULTI-HARNESS-GUIDE.md) · [Tasks and troubleshooting](docs/LIVE-BRIDGE.md) · [Save or revoke access](docs/PROFILE-REMEMBER-GUIDE.md) · [How it works inside](docs/ARCHITECTURE.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
+## Licence
+
+Free for noncommercial use. You may use, change and share it, but not sell it or build it into something paid. AI crawlers, Claude’s included, may not collect the code, documentation or website. This is the MIT licence with those two limits added: [full text](LICENSE). Versions up to 0.6.4 were released under MIT.

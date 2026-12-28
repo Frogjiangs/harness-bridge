@@ -15,6 +15,8 @@ const test: (name: string, body: () => void) => void =
 const han = /\p{Script=Han}/u
 const langs = ['zh', 'en'] as const
 const retired = { iflow: '2026-04-17', 'roo-code': '2026-05-15' }
+// No longer maintained, but what is installed still works. See client-audit-216.spec.ts and terminal-tools-214.spec.ts.
+const dated = { ...retired, continue: '2026-06-19', 'amazon-q': '2025-12-08' }
 const file = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const read = (path: string) => readFileSync(path, 'utf8')
 const base: InitDefaults = {
@@ -47,10 +49,10 @@ test('retired clients keep their IDs, aliases, template and file support', () =>
   assert.equal(CLIENT_CONNECT_CATALOG.length, 55)
   const guided = ['aider', 'plandex', 'gptel', 'emacs-gptel']
   const names = CLIENT_CONNECT_CATALOG.flatMap(c => [c.id, ...c.aliases])
-  assert.equal(new Set([...names, ...guided]).size, 110)
+  assert.equal(new Set([...names, ...guided]).size, 113)
   assert.equal(resolveClientId('iflow-cli'), 'iflow')
   assert.equal(resolveClientId('roo'), 'roo-code')
-  const current = JSON.parse(init('--client', 'gemini-cli').split('\n\n')[0])
+  const current = JSON.parse(init('--client', 'warp').split('\n\n')[0])
   for (const id of Object.keys(retired)) {
     assert.ok(FILE_CLIENTS.some(c => c === id))
     assert.deepEqual(JSON.parse(init('--client', id).split('\n\n')[0]), current)
@@ -118,8 +120,9 @@ fixture('doctor --clients gives the same notice whether or not the retired clien
     assert.equal(clients.find(c => c.id === 'iflow')!.status, 'not_configured')
     assert.equal(clients.find(c => c.id === 'roo-code')!.status, 'config_visible')
     for (const { id, advice } of clients) {
-      const date = retired[id as keyof typeof retired]
+      const date = dated[id as keyof typeof dated]
       assert.equal(advice.length, date || id === 'command-code' ? 1 : 0, id)
+      if (id === 'amazon-q') assert.match(advice[0], /2025-12-08.*Kiro CLI/)
       if (!date) continue
       assert.ok(advice[0].includes(date) && advice[0].includes('--remove'))
       assert.equal(han.test(advice[0]), lang === 'zh')
@@ -180,13 +183,15 @@ test('prototype keys are refused in any ASCII case for every client in both lang
     for (const name of [...reserved, ...mixedCase]) {
       for (const lang of langs) {
         const message = refusal(() => init('--client', id, '--name', name, '--lang', lang))
-        assert.ok(message.includes('--name') && message.includes(name), id + ' ' + message)
+        // The names in the rule itself are fixed. What was typed is never repeated.
+        assert.ok(message.includes('--name') && (reserved.includes(name) || !message.includes(name)), id + ' ' + message)
         assert.match(message, lang === 'zh' ? /桥接的命名保护规则.*不分大小写.*保留键名.*换/ : /bridge naming rule.*reserved.*any letter case.*another name/)
         assert.equal(han.test(message), lang === 'zh')
       }
     }
     // Inherited member names which Smart Flash accepts stay available, as do names that only contain a reserved one.
-    for (const name of ['toString', 'constructor1', 'my-prototype']) {
+    // T3 takes no capitals at all.
+    for (const name of [...(id === 't3' ? [] : ['toString']), 'constructor1', 'my-prototype']) {
       assert.ok(init('--client', id, '--name', name).includes(name))
     }
   }
@@ -194,12 +199,12 @@ test('prototype keys are refused in any ASCII case for every client in both lang
 
 fixture('a refusal suggests --remove only where that command can work', (dir, run) => {
   const files = new Set<string>(FILE_CLIENTS)
-  const command = (id: string, name: string, project = '') =>
-    `node dsh-bridge.mjs init --client ${id}${project} --name ${name} --config "<abs-path>" --remove`
+  const command = (id: string, project = '') =>
+    `node dsh-bridge.mjs init --client ${id}${project} --name "<NAME>" --config "<abs-path>" --remove`
   const check = (args: string[], name: string, expected: string | undefined) => {
     for (const lang of langs) {
       const message = refusal(() => run(...args, '--name', name, '--lang', lang))
-      if (expected) assert.ok(message.includes(expected), message)
+      if (expected) assert.ok(message.includes(expected.replace('<NAME>', lang === 'zh' ? '<原名称>' : '<original-name>')), message)
       else {
         assert.ok(!message.includes('--remove'), message)
         assert.match(message, lang === 'zh' ? /手工核对/ : /manually/)
@@ -209,24 +214,24 @@ fixture('a refusal suggests --remove only where that command can work', (dir, ru
   }
   for (const { id } of CLIENT_CONNECT_CATALOG) {
     const automatic = files.has(id) && id !== 'claude-code'
-    for (const name of ['constructor', 'Prototype']) check(['--client', id], name, automatic ? command(id, name) : undefined)
+    for (const name of ['constructor', 'Prototype']) check(['--client', id], name, automatic ? command(id) : undefined)
     // The first character was never valid, so no version could write or remove it.
     for (const name of ['__proto__', '__Proto__']) check(['--client', id], name, undefined)
   }
-  check(['--client', 'claude-code', '--project'], 'constructor', command('claude-code', 'constructor', ' --project'))
+  check(['--client', 'claude-code', '--project'], 'constructor', command('claude-code', ' --project'))
   check(['--client', 'claude-code', '--project'], '__proto__', undefined)
-  check(['--client', 'hermes'], 'true', command('hermes', 'true'))
+  check(['--client', 'hermes'], 'true', command('hermes'))
   // File operations only run on the current platform.
   const other = process.platform === 'win32' ? 'posix' : 'win32'
   check(['--client', 'cursor', '--platform', other], 'constructor', undefined)
   check(['--client', 'hermes', '--platform', other], 'null', undefined)
 
-  // Every suggested command is accepted once the placeholder is a real path.
+  // Every suggested command is accepted once the placeholders are a real path and name.
   for (const id of files) {
     const ext = id === 'hermes' ? 'yaml' : id === 'codex' || id === 'grok-build' || id === 'zeroclaw' ? 'toml' : 'json'
     const args = ['--client', id, ...(id === 'claude-code' ? ['--project'] : [])]
     const message = refusal(() => run(...args, '--name', 'Constructor'))
-    const suggested = message.match(/dsh-bridge\.mjs init (.*? --remove)/)![1].replace('"<abs-path>"', join(dir, 'absent.' + ext))
+    const suggested = message.match(/dsh-bridge\.mjs init (.*? --remove)/)![1].replace('"<abs-path>"', join(dir, 'absent.' + ext)).replace(/"<[^>]+>"/, 'Constructor')
     assert.match(run(...suggested.split(' ')), /^Entry absent/, id)
   }
 })
@@ -235,7 +240,7 @@ test('Hermes refuses the YAML keys that Smart Flash rejects, and only those', ()
   for (const name of ['true', 'false', 'null']) {
     for (const lang of langs) {
       const message = refusal(() => init('--client', 'hermes', '--name', name, '--lang', lang))
-      assert.ok(message.includes('--name') && message.includes(name) && message.includes('Hermes'))
+      assert.ok(message.includes('--name') && message.includes('Hermes'))
       assert.equal(han.test(message), lang === 'zh')
     }
     // Smart Flash never reads this Goose file, and TOML keys are always strings.
@@ -292,7 +297,7 @@ fixture('the CLI exits 2 with the reason on stderr and leaves no file behind', d
       })
       assert.equal(child.status, 2, child.stderr)
       assert.equal(child.stdout, '')
-      assert.ok(child.stderr.includes('--name') && child.stderr.includes(name))
+      assert.ok(child.stderr.includes('--name') && (!/[A-Z]/.test(name) || !child.stderr.includes(name)))
       assert.equal(han.test(child.stderr), lang === 'zh')
       assert.deepEqual(readdirSync(dir), [])
     }

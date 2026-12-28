@@ -154,3 +154,37 @@ jobs:
       - name: Exercise packaged connectors with simulated hosts on Linux
         if: steps.install.outcome == 'success'
         run: node scripts/check-harness-matrix.mjs
+
+  # Saving settings, file permissions and PowerShell commands behave differently here.
+  windows:
+    name: Public tests on Windows (${{ matrix.part }}/4)
+    needs: repository
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      # The tests compare files byte for byte.
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - uses: pnpm/action-setup@v4
+
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - run: pnpm run build
+
+      # The default temporary folder is on the slower disk and has a shortened name (RUNNER~1).
+      - run: pnpm exec vitest run --shard=${{ matrix.part }}/4
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}

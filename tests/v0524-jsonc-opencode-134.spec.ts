@@ -87,7 +87,7 @@ fixture('a Zed theme override named constructor does not hide the Bridge entry',
   // "constructor" is a syntax name in Zed's own themes, and theme_overrides takes the same names.
   for (const comment of ['', '// my colours\n']) {
     put('.zed/settings.json', '{' + comment + '"theme_overrides":{"One Dark":{"syntax":{"constructor":{"color":"#73ade9"}}}},'
-      + '"context_servers":{"dsh-bridge":{"command":"node","args":["/opt/dsh-bridge.mjs"]}}}')
+      + '"context_servers":{"dsh-bridge":{"command":"node","args":["/opt/dsh-bridge.mjs"],"timeout":600}}}')
     assert.equal(report('--client', 'zed')[0].status, 'config_visible')
     assert.equal(detect().find(c => c.id === 'zed')?.status, 'configured')
   }
@@ -108,7 +108,8 @@ fixture('native JSONC clients accept comments and trailing commas even in .json 
     assert.equal(row.status, 'config_visible', id)
     assert.deepEqual(row.visibleAt, [file])
     assert.deepEqual(row.unknownAt, [])
-    assert.equal(detected.find(c => c.id === id)?.status, 'configured', id)
+    // The entry is seen in every one. VS Code's is in the old place.
+    assert.equal(detected.find(c => c.id === id)?.status, id === 'vscode-copilot' ? 'attention' : 'configured', id)
   }
 })
 

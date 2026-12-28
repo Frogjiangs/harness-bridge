@@ -132,7 +132,7 @@ describe('the card for connecting a tool', () => {
     await pick('codex')
     expect(p.hint()).toBe('Codex CLI 已配置好桥接，不用再加一次。')
     await pick('hermes')
-    expect(p.hint()).toContain('还指向旧位置')
+    expect(p.hint()).toContain('要更新')
     await pick('kiro')
     expect(p.hint()).toBeUndefined()
     await typeNative(p.search(), 'kiro')

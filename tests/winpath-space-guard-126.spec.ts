@@ -35,7 +35,7 @@ test('all 55 clients keep spaced paths whole, and only launchers that split them
       const text = init(id, flags, { runtime: { command: node[n], runAsNode: false }, entryPath: entry[e] })
       const quoted = id === 'claude-code' || id === 'command-code' ? psQuote : JSON.stringify
       for (const path of [node[n], entry[e]]) assert.ok(snippet(text).includes(quoted(path)), label)
-      const expected = id === 'cline' ? n === 'spaced' || e === 'spaced' : id === 'roo-code' && n === 'spaced' && e === 'spaced'
+      const expected = id === 'trae' ? n === 'spaced' : id === 'cline' ? n === 'spaced' || e === 'spaced' : id === 'roo-code' && n === 'spaced' && e === 'spaced'
       assert.equal(warned[lang].test(text), expected, label)
       assert.equal(han.test(text), lang === 'zh', label)
       if (expected) {
@@ -110,8 +110,10 @@ function inHome(body: (put: (file: string, server: object, name?: string) => voi
   }
 }
 const clineFile = '.cline/data/settings/cline_mcp_settings.json'
+// Elsewhere the test home is no Windows path, and doctor rightly calls every location in it uncertain.
+const onWindows: typeof test = process.platform === 'win32' ? test : () => {}
 
-test('doctor explains a spaced Cline entry without printing its values', () => inHome((put, advice) => {
+onWindows('doctor explains a spaced Cline entry without printing its values', () => inHome((put, advice) => {
   const env = { TOKEN: 'PRIVATE' }
   for (const [command, args] of [
     [node.spaced, [entry.plain]], [node.plain, [entry.spaced]], [node.spaced, [entry.spaced, '--remembered']],
@@ -127,12 +129,12 @@ test('doctor explains a spaced Cline entry without printing its values', () => i
   }
 }))
 
-test('doctor stays quiet for space-free, already quoted, disabled and unaffected entries', () => inHome((put, advice) => {
+onWindows('doctor stays quiet for space-free, already quoted, disabled and unaffected entries', () => inHome((put, advice) => {
   const quiet = (server: object) => { put(clineFile, server, 'dsh-bridge'); assert.deepEqual(advice('cline'), []) }
-  quiet({ command: node.plain, args: [entry.plain] })
-  quiet({ command: String.raw`C:\PROGRA~1\nodejs\node.exe`, args: [String.raw`C:\Users\JODOE~1\MYTOOL~1\dsh-bridge.mjs`] })
-  quiet({ command: 'node', args: [entry.plain] })
-  quiet({ command: `"${node.spaced}"`, args: [`"${entry.spaced}"`] })
+  quiet({ command: node.plain, args: [entry.plain], timeout: 620 })
+  quiet({ command: String.raw`C:\PROGRA~1\nodejs\node.exe`, args: [String.raw`C:\Users\JODOE~1\MYTOOL~1\dsh-bridge.mjs`], timeout: 620 })
+  quiet({ command: 'node', args: [entry.plain], timeout: 620 })
+  quiet({ command: `"${node.spaced}"`, args: [`"${entry.spaced}"`], timeout: 620 })
   put(clineFile, { command: node.spaced, args: [entry.spaced], disabled: true })
   assert.equal(advice('cline').length, 1)
   assert.doesNotMatch(advice('cline')[0], warned.zh)
@@ -146,7 +148,7 @@ test('doctor stays quiet for space-free, already quoted, disabled and unaffected
 }))
 
 test('doctor only reports the Windows problem on Windows', () => inHome((put, advice) => {
-  put(clineFile, { command: '/opt/node 24/bin/node', args: ['/srv/my tools/dsh-bridge.mjs'] })
+  put(clineFile, { command: '/opt/node 24/bin/node', args: ['/srv/my tools/dsh-bridge.mjs'], timeout: 620 })
   assert.deepEqual(advice('cline'), [])
 }, 'linux'))
 

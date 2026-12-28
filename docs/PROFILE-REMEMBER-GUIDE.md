@@ -4,7 +4,7 @@
 
 Normally you enter a six-digit code each time a client connects to DSH. You can save permission for a client so that it reconnects without a code, even after DSH restarts. Each client is saved under its own name, called a **profile**. Cursor, Hermes and T3 can all use the same DSH conversation without sharing permissions or task lists.
 
-This guide applies to Harness Bridge **0.6.4**. Run `node dsh-bridge.mjs --version` in the [connector folder](DEPLOY.md#find-node-and-the-connector) to check yours. Earlier versions save access the same way but cannot write the tool’s settings from the panel.
+This guide applies to Harness Bridge **0.6.6**. Run `node dsh-bridge.mjs --version` in the [connector folder](DEPLOY.md#find-node-and-the-connector) to check yours. Versions before 0.6.4 save access the same way but cannot write the tool’s settings from the panel.
 
 **Using T3 Code?** Use **Remember this device** in the DSH panel. [Follow the T3 steps](LIVE-BRIDGE.md#remember-this-device-and-run-workers).
 
@@ -33,10 +33,10 @@ The panel never replaces a saved permission. To change what a tool may do, revok
 
 ## Write the settings from the panel
 
-**Write config** works for 37 tools whose settings live in your user folder, so Bridge is available in every project. It never writes on the first click.
+**Write config** works for 39 tools whose settings live in your user folder, so Bridge is available in every project. It never writes on the first click.
 
-1. **Preview.** The panel shows the file and the exact entry. If the tool has an old Bridge path, it also shows the old and new path.
-2. **Confirm.** Click **Confirm write**, or **Update config** for an old path. Bridge first copies an existing file to `<file>.dsh-bridge-<id>.bak` in the same folder. Your other settings stay as they are.
+1. **Preview.** The panel shows the file and the exact entry. If the tool has an old Bridge path, it also shows the old and new path. If an old entry only lacks a time limit, it says what will be added.
+2. **Confirm.** Click **Confirm write**, or **Update config** for an old entry. Bridge first copies an existing file to `<file>.dsh-bridge-<id>.bak` in the same folder. Your other settings stay as they are.
 3. **Restart the tool** so that it reads the new settings.
 
 <picture>
@@ -46,7 +46,7 @@ The panel never replaces a saved permission. To change what a tool may do, revok
 
 *The preview for Cursor. Nothing has been written yet.*
 
-**Undo** removes only the entry just added, or puts the old path back. If Bridge created the file, undo deletes it. Undo works until DSH restarts. It leaves the file alone if that entry was changed in the meantime or, after an update of an old path, if anything in the file was. After that, use `--remove` in a terminal or restore the backup. Keep backups private, because they can contain settings for other servers.
+**Undo** removes only the entry just added, or puts the old entry back. If Bridge created the file, undo deletes it. Undo works until DSH restarts. It leaves the file alone if that entry was changed in the meantime or, after an update of an old entry, if anything in the file was. After that, use `--remove` in a terminal or restore the backup. Keep backups private, because they can contain settings for other servers.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/dsh040-0604-write-config-en-dark.png">
@@ -60,14 +60,14 @@ If Bridge cannot make the change safely, it leaves the file alone and says why.
 | It could not find the configuration folder | Install the tool, open it once, then try again. |
 | The file contains comments or trailing commas | Automatic editing would lose them. Use the terminal command and merge the printed entry by hand. |
 | The settings were moved by an environment variable or by the tool’s own configuration, and the panel cannot tell where | Add `--config <file> --write` to the terminal command to name the file yourself. Bridge follows common variables such as `CODEX_HOME`, `HERMES_HOME` and `XDG_CONFIG_HOME` on its own when DSH can see them. |
-| There are several configuration files | Keep one of them, or merge by hand. |
+| There are several configuration files | Keep one of them, or merge by hand. CodeBuddy needs both of its files, so [the panel writes them one at a time](MULTI-HARNESS-GUIDE.md#clients-with-a-new-name-or-location). |
 | A `dsh-bridge` entry with other settings exists | Compare it with the printed entry, then change or delete it yourself. |
 | The file is read-only, in use or behind a link | Fix the permission, close the program using it, or merge by hand. |
 | The file changed after the preview | Click **Preview again**. |
 
 If you set such a variable only in your terminal, DSH does not know about it. Check the path in the preview before you confirm.
 
-**These 18 have no Write config button.** For `claude-code`, `t3`, `windsurf`, `trae`, `roo-code` and `vscode-copilot`, the terminal command can still [edit a file you name](MULTI-HARNESS-GUIDE.md#edit-one-file). For `goose`, `droid`, `openhands`, `mistral-vibe`, `pi`, `letta-code`, `command-code`, `zed`, `cherry-studio`, `nanoclaw`, `picoclaw` and `generic`, add the printed settings by hand.
+**These 16 have no Write config button.** For `claude-code`, `t3`, `trae` and `roo-code`, the terminal command can still [edit a file you name](MULTI-HARNESS-GUIDE.md#edit-one-file). For `goose`, `droid`, `openhands`, `mistral-vibe`, `pi`, `letta-code`, `command-code`, `zed`, `cherry-studio`, `nanoclaw`, `picoclaw` and `generic`, add the printed settings by hand.
 
 ## Save a client from the command line
 
@@ -206,7 +206,7 @@ The main conversation’s context is shared. Tasks are listed separately, but te
 | Message | What to do |
 | --- | --- |
 | This name already has access or a record | The panel changed nothing. Revoke or clean up that name first. If it is not in the list, choose another name. |
-| A tool is marked **Outdated** | Its settings point to an old connector. Click **Write config**, then **Update config**. |
+| A tool is marked **Outdated** | Its settings point to an old connector, or they [lack a time limit](MULTI-HARNESS-GUIDE.md#long-waits) and a long wait may be cut off. Click **Write config**, then **Update config**. |
 | A tool is marked **Needs a check** | Its Bridge entry may be turned off, incomplete or point elsewhere. The file may also be unreadable, on a network path, or not the one the tool uses now. Open its settings and check. `node doctor.mjs --clients --detected` names the reason. |
 | Access was not saved | The tool has no access. Check disk space and folder permissions, then try again. |
 | `DESKTOP_RUNNING` | Quit DSH completely and try again. `status` and `forget` work while DSH is open. |
@@ -219,8 +219,8 @@ The main conversation’s context is shared. Tasks are listed separately, but te
 
 ## Test status
 
-- **Automated tests** cover saving, revoking and reconnecting named tools, and writing, refusing and undoing settings. They use DSH’s connection and task code with a stand-in for the model. Results for 0.6.4: 4,407 passed, 0 failed and 18 skipped, on DSH 0.3 and again on 0.4.
-- **Real DSH 0.4 windows on Linux.** Development builds of 0.6.4 were used to save access, preview and write settings, connect a tool, list and cancel its tasks. A test program played the tool. Results for the final build: 63/63 checks for the panel and 8/8 for writing settings.
+- **Automated tests** cover saving, revoking and reconnecting named tools, and writing, refusing and undoing settings. They use DSH’s connection and task code with a stand-in for the model.
+- **Real DSH 0.4 windows on Linux.** They were used to save access, preview and write settings, connect a tool, list and cancel its tasks. A test program played the tool.
 - **After DSH closes or crashes**, a saved tool reconnected by itself in real DSH 0.3 and 0.4 windows and could send its next task without anyone opening the conversation. A task cut off by the crash waited for review and did not run again.
 - No real Mac has been used.
 

@@ -2,7 +2,7 @@
 
 **English** · [简体中文](ARCHITECTURE.zh-CN.md) · [Install](DEPLOY.md) · [Connect a client](MULTI-HARNESS-GUIDE.md) · [Run and recover jobs](LIVE-BRIDGE.md) · [Source module map](#source-module-map)
 
-This guide follows the **0.6.4 source**. A client configuration tells an MCP client how to start the connector. The owner of a local DeepSeek Harness (DSH) Desktop conversation decides what that connection may do. A job receipt survives a lost connection, so the client can recover the result without sending the work again.
+This guide follows the **0.6.6 source**. A client configuration tells an MCP client how to start the connector. The owner of a local DeepSeek Harness (DSH) Desktop conversation decides what that connection may do. A job receipt survives a lost connection, so the client can recover the result without sending the work again.
 
 ## From a client name to a connection
 
@@ -12,11 +12,11 @@ The Desktop card, the CLI and the [project page](index.html) share [one catalog]
 | --- | --- |
 | Install only the plugin | The plugin carries the connector. On first start it [places four scripts](../src/live-connector.ts) in `DSH_HOME/connector/current`. If the same or a newer version is already installed elsewhere, it [uses that one](../src/connector-selection.ts). It never overwrites files it did not create. |
 | Open **Bridge** or run `node dsh-bridge.mjs init --detect` | A [read-only scan](../src/client-detect.ts) looks for each tool’s settings and folders. Tools found here are listed first, with **Set up**, **Outdated** or **Needs a check** where Bridge is already in their settings. |
-| Click **Write config** in the panel | For **37 clients**, the [panel writer](../src/client-config-panel.ts) shows the target file and entry, then writes only after confirmation. The preview is tied to the file’s contents, so a file that changed in between is refused. The browser side sends only the client name. The host chooses the file. |
+| Click **Write config** in the panel | For **39 clients**, the [panel writer](../src/client-config-panel.ts) shows the target file and entry, then writes only after confirmation. The preview is tied to the file’s contents, so a file that changed in between is refused. The browser side sends only the client name. The host chooses the file. |
 | Preview with `init --client <ID>` | [`planClientInit`](../src/client-config-gen.ts) returns a snippet or setup command. This path needs no client file, grant or model request. |
 | [Check a specific file](MULTI-HARNESS-GUIDE.md#edit-one-file) | **43 templates** accept `--config "<ABSOLUTE_FILE>" --dry-run`. Dry run is the default. Bridge reads that target if present and checks whether the entry can be added. The other 12 require manual setup. |
 | Add or undo an entry | `--write` creates the file or adds the entry. Repeat the original options with `--remove` to remove an exact match. [File handling](../src/client-config-file.ts) backs up an existing file beside it before replacing it. An unchanged file needs no backup. |
-| [Inspect local settings](MULTI-HARNESS-GUIDE.md#check-client-settings) | From the project root, run `node "<CONNECTOR_DIR>/doctor.mjs" --clients`. The [read-only report](../src/doctor-clients.ts) checks listed user and project paths for 48 entries and directs you to the client for seven. It follows [variables that move those paths](../src/client-locations.ts), such as `CODEX_HOME`. Even a disabled entry can be `config_visible`. Reload the client and confirm its tools there. |
+| [Inspect local settings](MULTI-HARNESS-GUIDE.md#check-client-settings) | From the project root, run `node "<CONNECTOR_DIR>/doctor.mjs" --clients`. The [read-only report](../src/doctor-clients.ts) checks listed user and project paths for 49 entries and directs you to the client for six. It follows [variables that move those paths](../src/client-locations.ts), such as `CODEX_HOME`. Even a disabled entry can be `config_visible`. Reload the client and confirm its tools there. |
 
 **File discovery and editing use different rules.** Pi has known locations and needs a manual merge. T3 requires a manual location check and accepts an explicitly supplied compatible file. The [editor](../src/client-config-edit.ts) handles strict JSON, a subset of Hermes YAML and supported Codex, Grok Build and ZeroClaw TOML. A same-name conflict or unsupported syntax leaves the settings intact. The read-only checker understands TOML 1.0, including multiline arrays and strings, and the server list in Continue’s [`config.yaml`](../src/continue-yaml.ts).
 

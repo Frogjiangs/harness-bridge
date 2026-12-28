@@ -6,8 +6,8 @@ import { CLIENT_CONNECT_CATALOG, MCP_CLIENTS, isDeviceProfileName, resolveClient
 import { COMMON_CLIENTS } from './client-search.ts'
 
 /**
- * `installed`: here, without a bridge entry. `configured`: its entry starts the current connector. `outdated`: its entry starts
- * one somewhere else. `check`: it has an entry that may not work, such as a disabled one.
+ * `installed`: here, without a bridge entry. `configured`: its entry starts the current connector. `outdated`: the panel can
+ * replace its entry, which starts a connector somewhere else or lacks the time limit, or write the second of its two files. `check`: it has an entry that may not work, such as a disabled one.
  */
 export type InstalledState = 'installed' | 'configured' | 'outdated' | 'check'
 export type InstalledClient = { id: McpClient; state: InstalledState }

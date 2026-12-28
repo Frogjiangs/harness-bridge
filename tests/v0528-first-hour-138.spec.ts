@@ -163,7 +163,7 @@ it('F07 Cursor reports both scopes in order and keeps its project template', () 
   assert.deepEqual(clientLocations(false, (_, en) => en).cursor.files, paths)
   const report = () => JSON.parse(run([doctor, '--clients', '--client', 'cursor', '--json'])).clients[0]
   const preview = run([entry, 'init', '--client', 'cursor', '--lang', 'en'])
-  assert.match(preview, /Merge into \.cursor\/mcp\.json in your Cursor project/)
+  assert.match(preview, /Merge into \.cursor\/mcp\.json or ~\/\.cursor\/mcp\.json/)
   for (const folder of [home, cwd]) {
     const file = join(folder, '.cursor', 'mcp.json')
     mkdirSync(dirname(file))
@@ -394,5 +394,5 @@ it('F08 --platform cannot write this machine\'s old Node without a check', () =>
 
 it('F11 four-letter words are only matched one edit or one swap away', () => {
   assert.deepEqual(suggestClients('trea'), ['trae'])
-  for (const word of ['node', 'home', 'work']) assert.deepEqual(suggestClients(word), [], word)
+  for (const word of ['node', 'home', 'wire']) assert.deepEqual(suggestClients(word), [], word)
 })

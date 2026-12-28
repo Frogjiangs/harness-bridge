@@ -6,16 +6,16 @@
 
 Include the affected versions of Bridge, DSH Desktop, Smart Flash and Node.js, the operating system, client, permissions, reproduction steps with test data and observed impact. Review any diagnostic export before attaching it. Omit pairing material, connection names, account details, tokens, configuration files and conversations.
 
-Security updates cover the **0.6.x**, **0.5.x** and **0.4.x** lines. Upgrade older installations to a supported release. The setup commands below describe the 0.6.4 source. Check the version of your installed connector before applying them.
+Security updates cover the **0.6.x**, **0.5.x** and **0.4.x** lines. Upgrade older installations to a supported release. The setup commands below describe the 0.6.6 source. Check the version of your installed connector before applying them.
 
 ## Adding and removing a client
 
 - **Preview.** The DSH panel shows the target file and the exact entry, or a command to copy. `node dsh-bridge.mjs init --client <ID>` prints settings in a terminal. Check the executable, connector path, profile and workspace before using them. The 55 catalog entries describe setup formats. Review the client and any adapter you install.
-- **Write from the panel.** For 37 clients, [**Write config**](docs/PROFILE-REMEMBER-GUIDE.md#write-the-settings-from-the-panel) edits one file in your user folder after you confirm. The panel sends only the client name, and the plugin decides the path. It refuses links, junctions, files with comments, conflicting entries and files that changed since the preview.
+- **Write from the panel.** For 39 clients, [**Write config**](docs/PROFILE-REMEMBER-GUIDE.md#write-the-settings-from-the-panel) edits one file in your user folder after you confirm. The panel sends only the client name, and the plugin decides the path. It refuses links, junctions, files with comments, conflicting entries and files that changed since the preview.
 - **Write from a terminal.** For 43 templates, [preview one file](docs/MULTI-HARNESS-GUIDE.md#edit-one-file) with `--config "<ABSOLUTE_FILE>" --dry-run`. Use a regular local file in an existing directory without symlinks or junctions. `--write` adds the entry or creates the file.
 - **Backups.** Both ways leave a sibling `.bak` when they change an existing file. It may include credentials for other servers. Keep it private and out of version control.
 - **Undo.** Use **Undo** in the panel, or repeat the command with `--remove` in place of `--write` and all other options unchanged. Removal needs an exact match. For manual or edited settings, compare the plain preview with the actual entry and remove only that server and its associated settings. Check Codex tool approvals or ZeroClaw bundle references when applicable. Reload the client. **Removing settings leaves its grant active.**
-- **Inspect.** [`doctor.mjs --clients`](docs/MULTI-HARNESS-GUIDE.md#check-client-settings) reads candidate files in the listed user and project locations for 48 entries and suggests manual checks for seven. The panel runs a similar read-only scan to list installed tools first. Neither connects to a service. A disabled entry can still be visible. Check the loaded tools in the client, then use `bridge_connection` and `bridge_health` before sending work.
+- **Inspect.** [`doctor.mjs --clients`](docs/MULTI-HARNESS-GUIDE.md#check-client-settings) reads candidate files in the listed user and project locations for 49 entries and suggests manual checks for six. The panel runs a similar read-only scan to list installed tools first. Neither connects to a service. A disabled entry can still be visible. Check the loaded tools in the client, then use `bridge_connection` and `bridge_health` before sending work.
 
 ## Who can connect
 

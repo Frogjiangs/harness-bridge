@@ -2,7 +2,7 @@
 
 [English](ARCHITECTURE.md) · **简体中文** · [安装](DEPLOY.zh-CN.md) · [接入客户端](MULTI-HARNESS-GUIDE.zh-CN.md) · [发任务与找回结果](LIVE-BRIDGE.zh-CN.md) · [源码模块表](#源码模块表)
 
-本文对应 **0.6.4 源码**。客户端配置告诉 MCP 客户端如何启动连接器。本机 DeepSeek Harness（DSH）桌面端的会话所有者决定连接能做什么。连接断开后，任务回执仍保存在本机，客户端可以凭回执找回结果，避免重复提交。
+本文对应 **0.6.6 源码**。客户端配置告诉 MCP 客户端如何启动连接器。本机 DeepSeek Harness（DSH）桌面端的会话所有者决定连接能做什么。连接断开后，任务回执仍保存在本机，客户端可以凭回执找回结果，避免重复提交。
 
 ## 从搜索客户端到建立连接
 
@@ -12,11 +12,11 @@
 | --- | --- |
 | 只安装插件 | 连接器随插件一起提供。首次启动时，插件把[四个脚本](../src/live-connector.ts)放进 `DSH_HOME/connector/current`。别处已有同版或更新的连接器时，[直接用那一份](../src/connector-selection.ts)。不是它自己放的文件，它不会覆盖。 |
 | 打开「桥接」，或运行 `node dsh-bridge.mjs init --detect` | [只读扫描](../src/client-detect.ts)各工具的配置和目录。本机找到的排在最前面，配置里已有桥接器的会标「已配置」「要更新」或「需检查」。 |
-| 在面板点「写入配置」 | 支持 **37 款客户端**。[写入模块](../src/client-config-panel.ts)先显示目标文件和条目，确认后才写。预览和文件内容绑定，中途文件有变化就拒绝写入。界面一侧只传客户端名称，由宿主决定写哪个文件。 |
+| 在面板点「写入配置」 | 支持 **39 款客户端**。[写入模块](../src/client-config-panel.ts)先显示目标文件和条目，确认后才写。预览和文件内容绑定，中途文件有变化就拒绝写入。界面一侧只传客户端名称，由宿主决定写哪个文件。 |
 | 用 `init --client <ID>` 预览 | [`planClientInit`](../src/client-config-gen.ts) 返回配置片段或设置命令。无需读取客户端配置、配对或请求模型。 |
 | [检查指定文件](MULTI-HARNESS-GUIDE.zh-CN.md#指定文件写入与撤销) | **43 种模板**支持 `--config "<本机绝对路径>" --dry-run`。默认只预览。文件已存在时，桥接器读取该文件，检查能否添加条目。另 12 种需要手动配置。 |
 | 写入或撤销条目 | `--write` 创建文件或添加条目。保留原命令的其他参数，换成 `--remove` 可移除完全匹配的条目。[文件操作模块](../src/client-config-file.ts)在替换已有文件前会在同目录备份。内容不变时无需备份。 |
-| [检查本机配置](MULTI-HARNESS-GUIDE.zh-CN.md#检查客户端配置) | 在项目根目录运行 `node "<CONNECTOR_DIR>/doctor.mjs" --clients`。[只读诊断](../src/doctor-clients.ts)对 48 项检查列出的用户和项目路径，另 7 项提示到客户端手动核对。`CODEX_HOME` 这类[改过位置的变量](../src/client-locations.ts)也会跟随。停用的条目也可能显示为 `config_visible`。请重新加载客户端，在软件内确认工具是否出现。 |
+| [检查本机配置](MULTI-HARNESS-GUIDE.zh-CN.md#检查客户端配置) | 在项目根目录运行 `node "<CONNECTOR_DIR>/doctor.mjs" --clients`。[只读诊断](../src/doctor-clients.ts)对 49 项检查列出的用户和项目路径，另 6 项提示到客户端手动核对。`CODEX_HOME` 这类[改过位置的变量](../src/client-locations.ts)也会跟随。停用的条目也可能显示为 `config_visible`。请重新加载客户端，在软件内确认工具是否出现。 |
 
 **能否找到配置和能否自动编辑分开判断。** Pi 有已知路径，需要手动合并。T3 的配置位置要自己确认，明确指定兼容文件后可以自动编辑。[编辑器](../src/client-config-edit.ts)支持严格 JSON、简单的 Hermes YAML，以及部分 Codex、Grok Build 和 ZeroClaw TOML 语法。遇到同名冲突或无法安全保留的语法，会保留原配置。只读诊断支持 TOML 1.0，包括多行数组和字符串，也能读 Continue [`config.yaml`](../src/continue-yaml.ts) 里的服务列表。
 

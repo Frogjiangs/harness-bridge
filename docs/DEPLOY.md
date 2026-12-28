@@ -8,7 +8,7 @@
 | A complete offline bundle with two plugin archives, a connector folder and a deployment script | [Offline maintenance](#offline-maintenance) |
 | Only the source code | [Preview from source](#preview-from-source) |
 
-This guide covers **0.6.4**. Older [published packages](https://github.com/Frogjiangs/harness-bridge/releases) install differently, so check the version you have.
+This guide covers **0.6.6**. [Packages](https://github.com/Frogjiangs/harness-bridge/releases) from before 0.6.4 install differently, so check the version you have.
 
 ## Install the Desktop plugin
 
@@ -61,7 +61,7 @@ To check settings files, run this from your project root. That way it includes p
 node "<CONNECTOR_DIR>/doctor.mjs" --clients
 ```
 
-This lists all 55 entries. Add `--client cursor` to check one tool. The read-only check looks for settings files for 48 and points to manual settings for seven, including T3. For setup by hand, see the [client guide](MULTI-HARNESS-GUIDE.md#choose-your-client) and [manual pairing](LIVE-BRIDGE.md#manual-pairing).
+This lists all 55 entries. Add `--client cursor` to check one tool. The read-only check looks for settings files for 49 and points to manual settings for six, including T3. For setup by hand, see the [client guide](MULTI-HARNESS-GUIDE.md#choose-your-client) and [manual pairing](LIVE-BRIDGE.md#manual-pairing).
 
 ## Preview from source
 
@@ -77,7 +77,7 @@ node dsh-bridge.mjs init --client hermes
 
 The build writes four scripts to `dist/subscription/`. They report version `0.0.0-dev`, which is expected for a source build. `init` only prints settings here. You need no DSH session or subscription. The Hermes entry leaves out `DSH_HOME` unless you set a custom one.
 
-**`pnpm run build` makes a simulation plugin. Keep it out of the DSH you use every day.** It never runs real tasks and identifies itself as `0.1.0-sim.2`. The private package manifest carries the source version, 0.6.4. For Desktop, use a released plugin archive.
+**`pnpm run build` makes a simulation plugin. Keep it out of the DSH you use every day.** It never runs real tasks and identifies itself as `0.1.0-sim.2`. The private package manifest carries the source version, 0.6.6. For Desktop, use a released plugin archive.
 
 ## Before switching versions
 
@@ -86,7 +86,7 @@ The build writes four scripts to `dist/subscription/`. They report version `0.0.
 - Keep the previous plugin archive. For offline upgrades, keep the complete old bundle and the installation report.
 - Quit clients and use **App → Quit** in DSH. Closing a window can leave it in the tray. On macOS and Linux, quit every host using the same ledger before switching versions. Leave lock files in place.
 - For a direct upgrade or rollback, install the other plugin archive as above and restart DSH. Check that it supports your current DSH. Then restart your tools and look up old jobs by ID.
-- **Upgrading to 0.6.4?** Smart Flash must be 0.6.13 or later. The connector now has four files. If `desktop-session.mjs` is left in the folder, you can delete it. See [upgrade notes](../CHANGELOG.md#before-you-upgrade).
+- **Upgrading from a version before 0.6.4?** Smart Flash must be 0.6.13 or later. The connector now has four files. If `desktop-session.mjs` is left in the folder, you can delete it. See [upgrade notes](../CHANGELOG.md#before-you-upgrade).
 
 ## Offline maintenance
 

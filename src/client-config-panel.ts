@@ -8,10 +8,10 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { accessSync, constants, lstatSync, readFileSync, unlinkSync } from 'node:fs'
 import { basename, dirname, join, parse, resolve, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { resolveClientId, retired, type McpClient } from './client-catalog.ts'
+import { resolveClientId, retired, unmaintained, type McpClient } from './client-catalog.ts'
 import { EditRefusal, prepareSettingsEdit } from './client-config-edit.ts'
 import { saveClientConfigFile } from './client-config-file.ts'
-import { planClientInit, usesTomlFile, type ClientFilePlan, type InitDefaults } from './client-config-gen.ts'
+import { callLimits, planClientInit, usesTomlFile, type ClientFilePlan, type InitDefaults } from './client-config-gen.ts'
 import { MovedElsewhere, hasLocationVariables, settingsFiles } from './client-config-moves.ts'
 import {
   isUserWritableClient,
@@ -20,6 +20,7 @@ import {
   type ClientConfigErrorCode,
   type ClientConfigNotice,
   type ClientConfigResult,
+  type ClientConfigWritten,
 } from './client-write-support.ts'
 import { assertDeviceProfile, defaultDshHome } from './dsh-home.ts'
 
@@ -86,16 +87,22 @@ function utf8(bytes: Buffer | undefined): string {
 
 const sameBytes = (a: Buffer | undefined, b: Buffer | undefined) => a && b ? a.equals(b) : a === b
 
-/** The one user-level file this client reads. `planFor` refuses a path that is not absolute and local before it is touched. */
-function locate(client: McpClient, planFor: (path: string) => ClientFilePlan): { plan: ClientFilePlan; legacy: boolean } {
+type Found = { plan: ClientFilePlan; legacy: boolean }
+
+/**
+ * The user-level file this client reads. When both WorkBuddy Code files are there, both: its editor reads one and its CLI the other.
+ * `planFor` refuses a path that is not absolute and local before it is touched.
+ */
+function locate(client: McpClient, planFor: (path: string) => ClientFilePlan): Found[] {
   const { files, check } = settingsFiles(client)
   const all = files.map(file => ({ ...file, plan: planFor(file.path), state: probe(file.path) }))
   const existing = all.filter(c => c.state.startsWith('file'))
+  if (existing.length > 1 && client === 'codebuddy') return existing
   if (existing.length > 1) throw new Refusal('multiple-configs')
   const hit = existing[0] ?? all.find(c => c.state === 'dir-link') ?? all.find(c => c.state === 'free' && !c.legacy)
   check(hit ?? all[0]!)
   if (!hit) throw new Refusal('missing-dir', dirname(all[0]!.path))
-  return hit
+  return [hit]
 }
 
 type Notes = { notices?: ClientConfigNotice[] }
@@ -103,9 +110,14 @@ type Notes = { notices?: ClientConfigNotice[] }
 function noticesFor({ client, warning }: ClientFilePlan, legacy: boolean): ClientConfigNotice[] {
   const notices: ClientConfigNotice[] = []
   if (warning) notices.push('windows-spaces')
-  if (retired[client]) notices.push('retired')
+  if (retired[client]) notices.push(unmaintained.has(client) ? 'unmaintained' : 'retired')
   if (client === 'jetbrains-ai') notices.push('junie-shared')
   if (client === 'zeroclaw') notices.push('zeroclaw-grant')
+  if (client === 'void') notices.push('void-legacy')
+  if (client === 'augment') notices.push('augment-panel')
+  if (client === 'vscode-copilot') notices.push('copilot-shared')
+  if (client === 'windsurf') notices.push('windsurf-moved')
+  if (client === 'codebuddy') notices.push('codebuddy-files')
   if (legacy) notices.push('codewhale-migration')
   return notices
 }
@@ -115,30 +127,36 @@ const noted = (notices: ClientConfigNotice[]): Notes => notices.length ? { notic
 /** Only the first block of a preview is the entry. Setup notes follow. */
 const snippetOf = (preview: string) => preview.split('\n\n', 1)[0]!
 
-type Launch = { node: string; entry: string; home?: string; runAsNode: boolean }
+/** `limit` is the time allowed for one tool call, as it reads in the entry, for clients whose earlier entries had none. */
+type Launch = { node: string; entry: string; home?: string; runAsNode: boolean; limit?: string }
 
 /** Read the launch values from entries shaped like ours. A loose match is safe because `moveEntry` lets the editor verify it. */
 function launches(text: string, { client, name }: ClientFilePlan): Launch[] {
-  const found: Launch[] = []
-  const add = (node: unknown, entry: unknown, home: string | undefined, runAsNode: boolean) => {
-    if (typeof node === 'string' && typeof entry === 'string' && /[\\/]dsh-bridge\.mjs$/i.test(entry)) found.push({ node, entry, home, runAsNode })
+  const found: Launch[] = [], field = callLimits[client]?.field
+  const add = (node: unknown, entry: unknown, home: string | undefined, runAsNode: boolean, limit?: string) => {
+    if (typeof node === 'string' && typeof entry === 'string' && /[\\/]dsh-bridge\.mjs$/i.test(entry)) found.push({ node, entry, home, runAsNode, limit })
   }
   if (client === 'hermes' || usesTomlFile(client)) {
-    // Generated strings are JSON strings here too. An entry's environment comes before the next command.
-    const pattern = /command(?: =|:) ("(?:[^"\\]|\\.)*")\n *args(?: = \[|:\n *- )("(?:[^"\\]|\\.)*")((?:(?!command(?: =|:))[^])*)/g
-    for (const [, node, entry, rest] of text.matchAll(pattern)) {
+    // Generated strings are JSON strings here too.
+    const pattern = /^( *)command(?: =|:) ("(?:[^"\\]|\\.)*")\n *args(?: = \[|:\n *- )("(?:[^"\\]|\\.)*")/gm
+    for (const { 0: launch, 1: indent, 2: node, 3: entry, index } of text.matchAll(pattern)) {
+      // In YAML an entry ends at the first line further out, in TOML at the next table, unless that is its own environment.
+      const end = client === 'hermes' ? new RegExp(`^(?!${indent}| *$)`, 'm') : /^(?=[ \t]*\[)/m
+      const [own, next = ''] = text.slice(index + launch.length).split(end, 2)
+      const rest = next.startsWith(`[mcp_servers.${name}.env]\n`) ? own + next : own!
       // Only a line the generator writes counts, not a comment that mentions the variable.
       const variable = (name: string): string | undefined => {
-        const line = new RegExp(`^ *(?:env = \\{ (?:.*, )?)?${name}(?: =|:) ("(?:[^"\\\\]|\\\\.)*")`, 'm').exec(rest!)
+        const line = new RegExp(`^ *(?:env = \\{ (?:.*, )?)?${name}(?: =|:) ("(?:[^"\\\\]|\\\\.)*")`, 'm').exec(rest)
         return line ? JSON.parse(line[1]!) : undefined
       }
-      add(JSON.parse(node!), JSON.parse(entry!), variable('DSH_HOME'), variable('ELECTRON_RUN_AS_NODE') === '1')
+      const limit = field && new RegExp(`^ *${field}(?: =|:) \\d+`, 'm').exec(rest)?.[0].trim()
+      add(JSON.parse(node!), JSON.parse(entry!), variable('DSH_HOME'), variable('ELECTRON_RUN_AS_NODE') === '1', limit)
     }
   } else {
     JSON.parse(text.replace(/^\uFEFF/, ''), (key, value) => {
       if (key === name && value) {
         const [node, entry] = [value.command, value.args].flat(), env = value.env ?? value.environment
-        add(node, entry, env?.DSH_HOME, env?.ELECTRON_RUN_AS_NODE === '1')
+        add(node, entry, env?.DSH_HOME, env?.ELECTRON_RUN_AS_NODE === '1', field && Object.hasOwn(value, field) ? `${field}: ${value[field]}` : undefined)
       }
       return value
     })
@@ -152,8 +170,11 @@ function inlineEnv(preview: string): string {
   return vars ? server!.replace(/\nargs = .*/, args => `${args}\nenv = { ${vars.replaceAll('\n', ', ')} }`) : preview
 }
 
-/** Swap an entry written for an earlier bridge location: remove it exactly, then add the current one. */
-function moveEntry(plan: ClientFilePlan, source: string, planFor: (old: Launch) => ClientFilePlan) {
+/**
+ * Swap an entry written for an earlier bridge location, or before entries set a time limit: remove it exactly, then add the current one.
+ * `from` is the other tool that wrote it, when the entry also changes hands.
+ */
+function moveEntry(plan: ClientFilePlan, source: string, planFor: (old: Launch) => ClientFilePlan, from?: McpClient) {
   // With \n throughout, the new entry gets the right line ends even when the old one held every line of the file.
   const text = source.replaceAll('\r\n', '\n')
   const shapes = [(preview: string) => preview, ...(plan.client === 'codex' ? [inlineEnv] : [])]
@@ -163,9 +184,10 @@ function moveEntry(plan: ClientFilePlan, source: string, planFor: (old: Launch) 
       const rest = prepareSettingsEdit({ ...mine, preview: shape(mine.preview), mode: 'remove' }, text).result
       // In a mixed OpenCode file the old entry tells us which map to update.
       const { result, preview } = prepareSettingsEdit(plan, rest, text), [next] = launches(snippetOf(preview), plan)
-      // Same paths, so the conflict is about something else in the entry.
-      if (isDeepStrictEqual(old, next)) continue
-      return { result: text === source ? result : result.replaceAll('\n', '\r\n'), preview, change: describeChange(old, next!) }
+      // Same paths and time limit, so the conflict is about something else in the entry.
+      if (!from && isDeepStrictEqual(old, next)) continue
+      const change = { ...describeChange(old, next!), ...(from ? { previousProfile: from } : {}) }
+      return { result: text === source ? result : result.replaceAll('\n', '\r\n'), preview, change }
     } catch { /* Not exactly ours, so the conflict stands. */ }
   }
 }
@@ -175,6 +197,8 @@ function describeChange(old: Launch, next: Launch): ClientConfigChange {
     previousEntry: old.entry, nextEntry: next.entry,
     ...(old.node !== next.node ? { previousNode: old.node, nextNode: next.node } : {}),
     ...(old.home !== next.home ? { previousDshHome: old.home ?? '', nextDshHome: next.home ?? '' } : {}),
+    // The panel takes a limit alone to mean that nothing else changes.
+    ...(old.limit !== next.limit && old.runAsNode === next.runAsNode ? { limit: next.limit } : {}),
   }
 }
 
@@ -202,6 +226,9 @@ function intact(plan: ClientFilePlan, source: string): boolean {
 
 type Who = Pick<ClientConfigAction, 'client' | 'profile'>
 
+/** These two read the same file, where one entry serves both. */
+const sharedWith: Partial<Record<McpClient, McpClient>> = { 'vscode-copilot': 'copilot-cli', 'copilot-cli': 'vscode-copilot' }
+
 /** Kept from preview to write and from write to undo. The file's contents never leave this process. */
 type Ticket = Who & {
   sessionId: string
@@ -210,12 +237,16 @@ type Ticket = Who & {
   before: Buffer | undefined
   after: string
   notes: Notes
+  /** The conversation that the other tool's access belonged to, when that decided whose entry this becomes. */
+  holder?: string
   backup?: string
 }
 
 export type ClientConfigControllerOptions = {
   markKey: Buffer
   resolveRuntime: () => { connectorCliPath?: string; connectorNodePath?: string; dshHome: string; customHome: boolean }
+  /** The conversation this tool's saved access belongs to, if there is one. Without it, no other tool's access counts. */
+  holder?: (profile: McpClient) => string | undefined
 }
 
 export function createClientConfigController(options: ClientConfigControllerOptions) {
@@ -249,8 +280,10 @@ export function createClientConfigController(options: ClientConfigControllerOpti
     }
   }
 
-  const written = (who: Who, undoToken: string, { plan, mode, backup, notes }: Ticket): ClientConfigResult =>
-    ({ status: 'written', ...who, mode, path: plan.path, ...(backup ? { backup } : {}), undoToken, ...notes })
+  const file = (undoToken: string, { plan, mode, backup }: Ticket): ClientConfigWritten =>
+    ({ mode, path: plan.path, ...(backup ? { backup } : {}), undoToken })
+  const written = (who: Who, undoToken: string, ticket: Ticket): ClientConfigResult =>
+    ({ status: 'written', ...who, ...file(undoToken, ticket), ...ticket.notes })
 
   /** The panel may have been closed, or lost the reply, after a write. It can still be undone. */
   const writes = (sessionId: string, who: Who) =>
@@ -260,40 +293,72 @@ export function createClientConfigController(options: ClientConfigControllerOpti
     try { return sameBytes(readEditable(plan.path), Buffer.from(after)) } catch { return false }
   }
 
+  /** The other file of WorkBuddy Code, while it is as it was written here. Its undo stays in reach when the panel goes on to this one. */
+  function alsoWritten(sessionId: string, who: Who, path?: string): ClientConfigWritten[] {
+    if (who.client !== 'codebuddy') return []
+    const last = new Map(writes(sessionId, who).map(entry => [entry[1].plan.path, entry]))
+    return [...last.values()].filter(([, t]) => t.plan.path !== path && asWritten(t)).map(([token, t]) => file(token, t))
+  }
+
+  /**
+   * What writing would make of this file. `as` says whose entry that is: the other tool's, when that one wrote the shared file.
+   * `holder` is then who has that tool's access.
+   */
+  function look(sessionId: string, who: Who, { plan, legacy }: Found) {
+    const before = readEditable(plan.path), source = utf8(before), notices = noticesFor(plan, legacy)
+    const editAs = (as: Who, holder?: string) => {
+      const planFor = planner(as), own = planFor(plan.path)
+      return { as, holder, plan: own, before, source, notices, ...edited(own, source, planFor) }
+    }
+    try { return editAs(who) } catch (err) {
+      const other = sharedWith[who.client]
+      if (!other || refusalCode(err) !== 'conflict') throw err
+      const theirs: Who = { client: other, profile: other }, holder = options.holder?.(other)
+      if (holder === sessionId) try { return editAs(theirs, holder) } catch { throw err }
+      // Their access is gone or serves another conversation, so the entry becomes this tool's own.
+      const moved = moveEntry(plan, source, old => planner(theirs)(plan.path, old), other)
+      if (!moved) throw err
+      return { as: who, holder, plan, before, source, notices, ...moved }
+    }
+  }
+
   function preview(sessionId: string, who: Who): ClientConfigResult {
-    const planFor = planner(who)
-    let found: ReturnType<typeof locate>
-    try { found = locate(who.client, planFor) } catch (err) {
+    let found: Found[]
+    try { found = locate(who.client, planner(who)) } catch (err) {
       // The client may read another file by now. The one written here last is still ours to undo.
       const last = err instanceof MovedElsewhere ? writes(sessionId, who).at(-1) : undefined
       if (last && asWritten(last[1])) return written(who, ...last)
       throw err
     }
-    const { plan, legacy } = found
-    const { path } = plan, notices = noticesFor(plan, legacy)
-    const before = readEditable(path), source = utf8(before)
-    const { result: after, preview: entry, change } = edited(plan, source, planFor)
+    const looks: ReturnType<typeof look>[] = [], failures: unknown[] = []
+    for (const file of found) try { looks.push(look(sessionId, who, file)) } catch (err) { failures.push(err) }
+    // One file at a time, so each can be undone byte for byte. An entry that no longer works comes first, one that cannot be edited last.
+    const open = looks.filter(l => l.result !== l.source), next = open.find(l => l.change) ?? open[0]
+    if (!next && failures.length) throw failures[0]
+    const { as, holder, plan, before, source, notices, result: after, preview: entry, change } = next ?? looks[0]!, { path } = plan
+    if (open.length + failures.length > 1) notices.push('codebuddy-next')
     const shown = noted(hasLocationVariables(who.client) ? [...notices, 'location-variable'] : notices)
-    if (after === source) {
-      const kept = writes(sessionId, who).findLast(([, t]) => t.plan.path === path && t.after === source)
-      return kept ? written(who, ...kept) : { status: 'already-configured', ...who, path, ...shown }
+    if (!next) {
+      const kept = writes(sessionId, who).findLast(([, t]) => looks.some(l => l.plan.path === t.plan.path && l.source === t.after))
+      return kept ? written(who, kept[0], { ...kept[1], notes: noted(notices) })
+        : { status: 'already-configured', ...who, path, ...(as !== who ? { by: as.client } : {}), ...shown }
     }
     const mode = change ? 'update' : 'add'
     return {
       status: 'preview', ...who, mode, path, fileExists: before !== undefined, snippet: snippetOf(entry),
-      token: issue('write', { ...who, sessionId, plan, mode, before, after, notes: noted(notices) }), ...(change ? { change } : {}), ...shown,
+      token: issue('write', { ...who, sessionId, plan, mode, before, after, holder, notes: noted(notices) }), ...(change ? { change } : {}), ...shown,
     }
   }
 
   function write(who: Who, ticket: Ticket): ClientConfigResult {
-    const { plan: { path }, before, after } = ticket
-    // Work it out again: the file, its location or the bridge's own paths may have changed since the preview.
-    const planFor = planner(who), { plan } = locate(who.client, planFor)
-    if (plan.path !== path || !sameBytes(readEditable(path), before) || edited(plan, utf8(before), planFor).result !== after) {
-      throw new Refusal('changed')
-    }
+    const { sessionId, plan, before, after, holder } = ticket
+    // Work it out again: the file, its location, the bridge's own paths or the other tool's access may have changed since the preview.
+    const found = locate(who.client, planner(who)).find(found => found.plan.path === plan.path)
+    if (!found || !sameBytes(readEditable(plan.path), before)) throw new Refusal('changed')
+    const now = look(sessionId, who, found)
+    if (now.result !== after || now.holder !== holder) throw new Refusal('changed')
     const backup = saveClientConfigFile(plan, before, after)
-    const done = { ...ticket, plan, ...(backup ? { backup: basename(backup) } : {}) }
+    const done = { ...ticket, ...(backup ? { backup: basename(backup) } : {}) }
     return written(who, issue('undo', done), done)
   }
 
@@ -316,9 +381,15 @@ export function createClientConfigController(options: ClientConfigControllerOpti
     return { status: 'undone', ...who, mode, path, ...(backup ? { backup: basename(backup) } : {}) }
   }
 
-  function handle(sessionId: string, { op, client, profile, token = '' }: ClientConfigAction): ClientConfigResult {
+  function handle(sessionId: string, action: ClientConfigAction): ClientConfigResult {
+    const { client, profile } = action
     if (profile !== undefined) assertDeviceProfile(profile)
     const who: Who = { client, ...(profile !== undefined ? { profile } : {}) }
+    const result = answer(sessionId, who, action), more = alsoWritten(sessionId, who, result.path)
+    return more.length ? { ...result, alsoWritten: more } : result
+  }
+
+  function answer(sessionId: string, who: Who, { op, client, profile, token = '' }: ClientConfigAction): ClientConfigResult {
     try {
       if (!isUserWritableClient(client) || (profile !== undefined && resolveClientId(profile) !== client)) throw new Refusal('unsupported')
       if (op === 'preview') return preview(sessionId, who)
@@ -348,10 +419,13 @@ export function createClientConfigController(options: ClientConfigControllerOpti
     tickets.undo.clear()
   }
 
-  /** Whether 「写入配置」 would replace this tool's entry with a current one, under the tool's own name or for all tools at once. */
+  /**
+   * Whether 「写入配置」 would replace this tool's entry with a current one, under the tool's own name or for all tools at once.
+   * WorkBuddy Code has two files, so there it also counts when one is still to be written.
+   */
   const canUpdate = (client: McpClient) => [{ client, profile: client }, { client }].some(who => {
     const found = handle('', { kind: 'client-config', op: 'preview', ...who })
-    return found.status === 'preview' && found.mode === 'update'
+    return found.status === 'preview' && (found.mode === 'update' || client === 'codebuddy')
   })
 
   return { handle, clear, canUpdate }

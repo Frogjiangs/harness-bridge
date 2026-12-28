@@ -2,6 +2,39 @@
 
 [English](CHANGELOG.md) · **简体中文** · [概览](README.zh-CN.md) · [升级与回退](docs/DEPLOY.zh-CN.md)
 
+## 0.6.6 · 2026-12-28
+
+### 从 0.6.4 升级
+
+- **许可变了。** 仍然免费，但只限非商业使用，也不允许 AI 爬虫采集，见[许可全文](LICENSE)。0.6.4 及更早的版本当时按 MIT 发布，已经拿到的副本仍按 MIT。
+- **已经配置好的工具照常能用。** 升级后，有些工具可能会标成「要更新」，因为旧条目没写时限，等得久时会被中断。点「写入配置」，再点「更新配置」就能补上，其他设置不变。面板不能写的工具，补法见[客户端指南](docs/MULTI-HARNESS-GUIDE.zh-CN.md#长时间等待)。
+- **从更早的版本升级时**，请再看 [0.6.4 的升级说明](#升级前先看)。
+
+### 新增
+
+- **Windsurf 和 VS Code Copilot 也能在面板里写入配置。** 能直接写入的工具从 37 款增加到 39 款。
+- **改了名的工具，新旧名字都能搜到。** Cursor 现名 Grok Build 桌面版，Windsurf 现名 Devin Desktop，CodeBuddy 现名 WorkBuddy Code。
+
+### 变更
+
+- **跟上换了位置的配置。** Windsurf 和 VS Code Copilot 现在读新的文件，桥接器也写到那里。Windsurf 只剩旧条目时，面板会标「需检查」。[查看各工具的情况](docs/MULTI-HARNESS-GUIDE.zh-CN.md#改名或换了位置的客户端)。
+- **两款 Copilot 只用写一次。** VS Code Copilot 和 Copilot CLI 共用一份配置。写好其中一款，两款都能用，任务会显示写入那款的名字。那款的授权撤销了，或给了别的对话时，在另一款点「写入配置」，就能换成它自己的授权。
+- **CodeBuddy 的两份配置逐份写。** 它的编辑器和命令行版读的文件不同。以前两份都在时面板不肯写，现在写好一份后，点「继续写另一份」。两份各有自己的「撤回」。
+- **停止维护的工具会标出日期。** Continue 和 Amazon Q CLI 官方已停止维护。已安装的仍可使用，旧条目也能照常移除。
+- **添加步骤跟着各工具现在的界面走。** T3 Code、OpenHands、Warp、Kimi Code、Trae、Augment、新版 Void 和 JetBrains AI Assistant 的说明已更新。
+
+### 修复
+
+- **长时间等待不再被工具掐断。** 不少工具给每次工具调用设了时限，短的 60 秒就到，`bridge_wait` 等得久会中断。现在 Cline、Kimi Code、OpenClaw、ZeroClaw、Factory Droid、Goose、Qwen Code 和 Zed 等工具的新条目会写上够用的时限。
+- **时限改不了的工具会说清楚。** 例如 Mistral Vibe 每段程序最多跑 60 秒。用这类工具时，`bridge_wait` 保持默认的 55 秒，没完成就再等一次。
+- **能找到更多搬了家的配置。** `doctor --clients` 现在会跟随 Claude Code、Goose、Mistral Vibe、Pi 和 PicoClaw 改位置用的变量。变量里写的是相对路径，或在 Windows 上没写全盘符（例如 `\foo`、`C:foo`）时，它会说明位置拿不准，不再让你去查文件格式和权限。
+- **带注释的配置。** `doctor --clients` 现在也能读懂 CodeBuddy 和 Antigravity 配置里的注释。
+- **报错不带你起的名称。** 用 `--name` 给桥接条目另起名称后，命令行报错里会写成 `<原名称>`，把报错贴给别人时不会带出去。
+
+### 测试状态
+
+各项检查见[验证记录](docs/VERIFICATION.md#v066-results)。[0.6.4 的已知限制](#已知限制)仍然适用，也没有在真的 Mac 上运行过。
+
 ## 0.6.4 · 2026-12-28
 
 ### 升级前先看
@@ -238,7 +271,7 @@ DSH 0.4 上的 Linux 完整测试为 4,207 过、0 败、18 跳过。**DSH 0.3 �
 
 ## [0.4.102] - 2026-12-27
 
-Harness Bridge 采用 [MIT 许可证](LICENSE)。
+Harness Bridge 采用 MIT 许可证。
 
 ### 新增
 

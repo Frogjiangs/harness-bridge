@@ -2,6 +2,73 @@
 
 [Getting started](../README.md) · [简体中文](../README.zh-CN.md) · [Architecture](ARCHITECTURE.md) · [Client guide](MULTI-HARNESS-GUIDE.md)
 
+## v0.6.6 results
+
+The public checkout contains a subset of the tests, so its results are counted separately.
+
+| Check | Environment | Result |
+| --- | --- | --- |
+| Full Linux test run | DSH `0.4.0-rc.1` | 417/417 files. 4,407 passed, 0 failed, 18 skipped |
+| Full Linux test run | DSH `0.3.0-rc.2` | 417/417 files. 4,407 passed, 0 failed, 18 skipped |
+| TypeScript checks | DSH `0.3.0-rc.2` and `0.4.0-rc.1` | 0 errors |
+| Standalone public checkout | Offline Linux CI, DSH `0.3.0-rc.2` and `0.4.0-rc.1` | Same result on each DSH version: build, 4 connector bundles, `check-mcp` 9/9, 55-client page check and both type checks passed. 340/340 test files. 3,939 passed, 0 failed, 54 skipped |
+| All public tests | Windows Server on GitHub Actions | 336 of 340 files ran. 3,979 passed, 0 failed, 24 skipped. Of the other 4, one is only for Linux and three run only with `HB_CHECK_BUNDLE=1` |
+| Tests that need Windows | Windows 11 | 749 passed, 0 failed, 19 skipped. Five files that start PowerShell ran only on GitHub’s Windows machines |
+| Packaged connector handshake | Windows, DSH’s Node and Electron | 4/4 runtime combinations passed. DSH modules were stubbed and no Desktop window ran |
+| Panel in a real DSH window, light and dark | Linux, DSH `0.4.0-rc.1` with Smart Flash 0.8.0, a development build | 63/63 checks and 70 screenshots in each theme. DSH `0.3.0-rc.2`: 63/63, light only |
+| Plugin installed alone, with no Node or connector on the computer | Real DSH window, Linux | 19/19 |
+| **Write config**: preview, confirm, update an old path, refusals | Real DSH window, Linux, temporary settings files | 8/8 on DSH `0.4.0-rc.1` and 8/8 on `0.3.0-rc.2` |
+| Tools that share a settings file, or read two | Real DSH window, Linux, temporary settings files | 4/4 in each theme |
+| Tasks from named tools: list and cancel | Real DSH window, Linux, scripted tools | 7/7 in each theme |
+| First look: pick a tool, save its access, and its setup opens | Real DSH window, Linux | 10/10 in each theme |
+| Installed tools listed first | Real DSH window, Linux | 5/5 in each theme |
+| Smart Flash older than 0.6.13 sends nothing | Real DSH window, Linux | 3/3 on each DSH version, with Smart Flash 0.6.12 |
+| Codex CLI, Claude Code, OpenCode and Hermes with the 0.6.6 connector | Isolated offline Linux, scripted model and test receiver | 4/4. Codex CLI `0.180.0` and Claude Code `2.1.358` ran the task themselves. For OpenCode `2.6.7` and Hermes `0.19.0`, a test program ran it with the settings those tools read. The full Hermes app was not started |
+| [Long waits](#long-waits-in-official-programs) in 12 official programs | Isolated offline Linux, scripted model and test receiver, a development build of 0.6.6 | 11 of 12 completed the wait listed below. Mistral Vibe was cut off at 60 seconds. With the final build, all 12 completed a 5-second task |
+| Saved tool and T3 after DSH is closed or killed, then reopened | Real DSH window, Linux, DSH `0.4.0-rc.1` and `0.3.0-rc.2` | 7/7 on each DSH version. Both reconnected by themselves. The task cut off by the kill waited for review and did not run again |
+
+### Long waits in official programs
+
+Each program called `bridge_health`, `bridge_submit` and `bridge_wait` itself, once with the entry that 0.6.4 writes and once with the one that 0.6.6 writes. It asked to wait 600 seconds, and the result was ready after 590. For Gemini CLI and Qwen Code the task never ended, so a complete wait took all 600 seconds.
+
+| Program | With the 0.6.4 entry | With the 0.6.6 entry |
+| --- | --- | --- |
+| Cline `3.0.77` | Cut off at 60 s | Result at 590 s |
+| Kimi Code `2.11.1` | Cut off at 60 s | Result at 590 s |
+| OpenClaw `2026.12.22` | Cut off at 60 s | Result at 590 s |
+| Factory Droid `1.42.0` | Cut off at 180 s | Result at 590 s |
+| ZeroClaw `0.9.1` | Cut off at 180 s | Result at 590 s |
+| Goose `1.64.0` | Cut off at 300 s | Result at 590 s |
+| Qwen Code `0.33.1` | Cut off at 600 s | Complete wait, 600 s |
+| Gemini CLI `0.74.1` | Complete wait, 600 s | Complete wait, 600 s |
+| Copilot CLI `1.0.129` | Result at 590 s | Result at 590 s |
+| Command Code `1.100.3` | Result at 590 s | Result at 590 s |
+| HKUDS Nanobot `0.5.1` | Result at 590 s | Result at 590 s |
+| Mistral Vibe `3.2.9` | Cut off at 60 s | **Cut off at 60 s** |
+
+Mistral Vibe ends each program that calls a tool after 60 seconds, and no setting changes that. Waits of 50 and 55 seconds worked. ZeroClaw cut off a wait of the full 600 seconds, so keep it at 590 or less.
+
+### Official Linux packages
+
+**29 official Linux packages** have been run so far, and 16 of them again for 0.6.6: the 12 above, Codex CLI, Claude Code, OpenCode and Hermes. The other 13 last ran on 0.5.14, or on 0.5.18 for Continue CLI. They reached three different depths.
+
+| What happened | Packages |
+| --- | --- |
+| **The CLI itself** called `bridge_health`, `bridge_submit` and `bridge_wait` (22) | Codewhale, Codex CLI, Claude Code, Copilot CLI, Goose, Crush, Kimi Code, PicoClaw, OpenClaw, ZeroClaw, Junie CLI, CodeBuddy, Nanocoder, Cline, Mistral Vibe, Command Code, HKUDS Nanobot, ForgeCode, Continue CLI, Factory Droid, Gemini CLI, Qwen Code |
+| The CLI or package loaded the settings or connected. **A test program** sent the task (5) | OpenCode V2, Hermes, Kilo Code, MiMo Code, Grok Build |
+| The CLI connected or listed the tools. **No task was sent** (2) | Pi, Oh-My-Pi |
+
+**None of these runs connected to DSH Desktop.** A test program stood in for DSH, with permissions prepared in advance. Where a model was needed, a script on `127.0.0.1` supplied its replies. The runs show that a CLI can complete the calls once a model asks for them. They do not show that a live model would choose these tools.
+
+How each package was set up is listed with the [0.5.18](#official-linux-packages-1) and [0.5.14](#official-linux-cli-packages-on-v0514-1818-passed) results. Counting T3 Code and these 29 packages, **25 of the 55 catalog entries** have been checked only for generated settings, file edits and `doctor --clients`.
+
+### Not verified for v0.6.6
+
+- Any run on a real Mac.
+- DSH Desktop together with a real copy of most of the 55 tools. In the window runs, a test program played the tool.
+- Any DSH version newer than `0.4.0-rc.1`.
+- Installing, upgrading and rolling back with the deploy script. It has not changed since 0.6.4, where all 179 checks passed.
+
 ## v0.6.4 results
 
 The public checkout contains a subset of the tests, so its results are counted separately.
@@ -165,7 +232,7 @@ Real Electron DSH Desktop runs paired Bridge `v0.5.14` with Smart Flash `0.6.16`
 
 ### Client coverage
 
-The [catalog](MULTI-HARNESS-GUIDE.md#55-configuration-entries) covers 29 terminal agents, 8 AI IDEs, 8 IDE extensions and 10 orchestrators, desktop apps and general tools. The 55 entries include Generic MCP and two discontinued clients, iFlow CLI and Roo Code. Aider, Plandex and Emacs gptel receive guidance only. Of the 55, `init` can edit settings files for 43 clients and `doctor --clients` can look for 48. Twelve require manual setup and seven require a check in the app.
+In 0.5.14, the [catalog](MULTI-HARNESS-GUIDE.md#55-configuration-entries) covered 29 terminal agents, 8 AI IDEs, 8 IDE extensions and 10 orchestrators, desktop apps and general tools. The 55 entries included Generic MCP and two discontinued clients, iFlow CLI and Roo Code. Aider, Plandex and Emacs gptel received guidance only. Of the 55, `init` could edit settings files for 43 clients and `doctor --clients` could look for 48. Twelve required manual setup and seven required a check in the app.
 
 The panel saves T3. [Named profiles](PROFILE-REMEMBER-GUIDE.md) let other clients reconnect separately. Only T3 can start parallel workers. Windows focused tests exercised named permissions and revocation with a model stand-in.
 
@@ -191,7 +258,7 @@ A separate offline Linux suite bundled the production `DesktopHost` core (DSH se
 5. **Two-way encrypted local peering:** Real `peer-bridge.mjs` paired and served `peer-alpha ↔ peer-beta` (`0700`/`0600` files and sockets), completed forward and reverse dispatches with redaction, enforced `in` revocation (`REVOKE_PENDING`, exit 3; blocked inbound send/serve while reverse remained active), reconciled cleanly, and shut down.
 
 **Transparent boundaries for these v0.5.14 runs:**
-- Counting T3 Code and these **18** official Linux packages at their stated depths left **36 entries** in the 55-client catalog. Eleven more packages have run since, as listed [above](#official-linux-packages). The rest are verified only for configuration template generation, `--write`/`--remove` (where supported), and read-only `doctor --clients` diagnostics—without running each upstream application.
+- Counting T3 Code and these **18** official Linux packages at their stated depths left **36 entries** in the 55-client catalog. Eleven more packages have run since, as listed [above](#official-linux-packages-1). The rest are verified only for configuration template generation, `--write`/`--remove` (where supported), and read-only `doctor --clients` diagnostics—without running each upstream application.
 - The 18 single-client runs used an isolated offline encrypted UDS test receiver (not full Electron DSH Desktop); the 7 CLI-driven task turns (all except Codewhale’s direct `mcp call`) used a `127.0.0.1` scripted loopback model endpoint, not a live online model or subscription.
 - The 5 concurrency and peering runs used the real compiled `DesktopHost` core with an in-memory session driver rather than a full Electron Desktop window.
 - Automatic reconnection of a separately named client after a real DSH Desktop window restart still awaits separate real-window confirmation. Native macOS Desktop hardware and real-machine multi-hop peering remain untested.

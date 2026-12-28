@@ -45,7 +45,8 @@ export function useInstalledClients(scan: (() => Promise<readonly InstalledClien
   const onClientConfig = useCallback<ClientConfigRunner>(async action => {
     const result = await runConfig(action)
     if (result !== null && typeof result !== 'string') {
-      const state = result.status === 'written' || result.status === 'already-configured' ? 'configured'
+      const state = result.status === 'written' && result.notices?.includes('codebuddy-next') ? 'outdated' // The other file is still to do.
+        : result.status === 'written' || result.status === 'already-configured' ? 'configured'
         : result.status === 'undone' ? result.mode === 'update' ? 'outdated' : 'installed' : undefined
       if (state) {
         changed.current.set(result.client, state)

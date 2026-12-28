@@ -1,11 +1,11 @@
-import { useId, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
+import { useId, useRef, useState, type ComponentProps, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { localize, type UiLocale } from '../i18n.ts'
 import type { CopyResult } from '../panel-jobs.ts'
 import type { McpClient } from '../../client-catalog.ts'
 import type { InstalledClient, InstalledState } from '../../client-installed.ts'
 import {
-  CLIENT_CONNECT_CATALOG, CLIENT_GROUPS, COMMON_CLIENTS, CopyButton, buildClientQuickCommand, clientDisplayName, clientLocations, usesFirstFolder,
-  foldOnEscape, installedOrder, installedState, isImeKey, isSafeConnectorCliPath, isSafeConnectorNodePath, isUserWritableClient, searchClients,
+  CLIENT_CONNECT_CATALOG, CLIENT_GROUPS, COMMON_CLIENTS, CopyButton, MCP_CLIENTS, buildClientQuickCommand, clientDisplayName, clientLocations, usesFirstFolder,
+  foldOnEscape, installedOrder, installedState, isImeKey, isSafeConnectorCliPath, isSafeConnectorNodePath, isUserWritableClient, retired, searchClients,
   type ClientConfigRunner,
 } from './PanelPrimitives.tsx'
 import { ClientConfigWriter } from './ClientConfigWriter.tsx'
@@ -32,8 +32,8 @@ function StateHint({ client, state, locale }: { client: McpClient; state?: Insta
   if (!hasHint(state)) return null
   const text = state === 'configured' ? '{name} 已配置好桥接，不用再加一次。'
     : state === 'check' ? '{name} 的桥接配置需要检查：可能已停用、缺少设置、指向别处，或文件读不了。'
-    : '{name} 里的桥接配置还指向旧位置。点「写入配置」就能更新。'
-  return <p className="hb-hint" data-hb-client="state">{localize(text, locale).replace('{name}', () => clientDisplayName(client, locale))}</p>
+    : '{name} 里的桥接配置要更新。点「写入配置」看要改什么。'
+  return <p className="hb-hint" data-hb-client="state">{localize(text, locale).replace('{name}', () => MCP_CLIENTS[client])}</p>
 }
 
 export function hasConnector(path: unknown): path is string {
@@ -80,7 +80,8 @@ function SetupTarget({ client, connectorCliPath = '', locale }: { client: McpCli
   const { files, label } = clientLocations(windows, (zh, en) => locale === 'en' ? en : zh, { darwin })[client]
   const codexHome = label.includes('$CODEX_HOME')
   const hints = [
-    files.length > 1 && (usesFirstFolder(client, windows) ? '从上往下看，用第一个已经存在的文件夹。' : '列出多处时，选一处即可。'),
+    files.length > 1 && (usesFirstFolder(client, windows) ? '从上往下看，用第一个已经存在的文件夹。'
+      : client === 'codebuddy' ? '编辑器只读 mcp.json。命令行版优先读 .mcp.json，没有它才读 mcp.json。两份都在时，两份都要加。' : '列出多处时，选一处即可。'),
     codexHome && '没有设置 CODEX_HOME 时，打开 ~/.codex 文件夹里的 config.toml。',
     (codexHome || label.includes('~/')) &&
       (windows ? '~ 是你的用户文件夹，在资源管理器地址栏输入 %USERPROFILE% 即可打开。' : '~ 是你的用户文件夹。'),
@@ -101,7 +102,8 @@ function SetupTarget({ client, connectorCliPath = '', locale }: { client: McpCli
   )
 }
 
-export function ClientConnectCard({ locale, connectorCliPath, connectorNodePath, canWriteConfig, locked = false, onClientConfig, tooOld, installed = NONE, onToggle }: {
+export function ClientConnectCard({ locale, connectorCliPath, connectorNodePath, canWriteConfig, locked = false, onClientConfig, view, tooOld, installed = NONE, onToggle }: {
+  view?: ComponentProps<typeof ClientConfigWriter>['view']
   tooOld?: boolean
   /** Tools found on this computer. Empty until known, and on a host that cannot tell. */
   installed?: readonly InstalledClient[]
@@ -168,7 +170,7 @@ export function ClientConnectCard({ locale, connectorCliPath, connectorNodePath,
   const pickOf = (pick: McpClient) => (
     <label key={pick} className="hb-client-pick">
       <input type="radio" className="hb-radio" name={id} value={pick} checked={client === pick} onChange={() => choose(pick)} />
-      <span>{clientDisplayName(pick, locale)}</span>
+      <span>{found === undefined && !retired[pick] ? MCP_CLIENTS[pick] : clientDisplayName(pick, locale)}</span>
       <StateTag state={tagOf(pick)} locale={locale} />
     </label>
   )
@@ -227,7 +229,7 @@ export function ClientConnectCard({ locale, connectorCliPath, connectorNodePath,
           <StateHint client={client} state={installedState(installed, client)} locale={locale} />
         )}
         {canWrite ? (
-          <ClientConfigWriter key={client} client={client} locale={locale} locked={locked}
+          <ClientConfigWriter key={client} client={client} view={view} locale={locale} locked={locked}
             onClientConfig={onClientConfig!} fallbackCommand={<SetupCommand command={command} locale={locale} tooOld={tooOld} />} />
         ) : (
           <SetupCommand command={command} locale={locale} tooOld={tooOld} />

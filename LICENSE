@@ -1,17 +1,40 @@
-MIT License
+Harness Bridge Personal License
 
-Copyright (c) 2026 Harness Bridge contributors
-Copyright (c) 2026 liyuk (included Smart Flash sources)
+Copyright (c) 2026 Frogjiangs
+
+This is the MIT License with two limits added: noncommercial use only, and no
+collection by AI crawlers. It is no longer the MIT License itself.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+of this software and associated documentation files (the "Software"), to use,
+copy, modify, merge, publish, and distribute the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following
+conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. The above copyright notice and this entire license shall be included in all
+   copies or substantial portions of the Software.
+
+2. Noncommercial use only. The Software, and anything built from it, may not
+   be sold, offered as part of a paid product or service, or otherwise used
+   for a purpose primarily intended for commercial advantage or monetary
+   compensation.
+
+3. No AI collection. The Software, its documentation and its website may not
+   be crawled, scraped or otherwise collected by or for an AI crawler. They
+   may not be used to train, fine-tune or evaluate an AI model, or to build a
+   dataset for that. This covers every such crawler, including ClaudeBot,
+   Claude-User and Claude-SearchBot, which Anthropic operates.
+   Connecting an AI coding tool to an installed copy of the Software, as its
+   documentation describes, is allowed.
+
+These permissions end for anyone who breaks a condition.
+
+Parts written by others keep their own licenses, and conditions 2 and 3 do not
+limit them: the files in vendor/smart-flash (MIT License, Copyright (c) 2026
+liyuk), and the packages listed in THIRD_PARTY_NOTICES.txt.
+
+Versions up to 0.6.4 were released under the MIT License. Copies received
+under that license stay under it.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,

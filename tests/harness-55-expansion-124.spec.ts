@@ -35,12 +35,12 @@ function fixture(title: string, body: (dir: string, run: (...args: string[]) => 
   })
 }
 
-test('55 clients and three gateway guides accept 110 unique ASCII names', () => {
+test('55 clients and three gateway guides accept 113 unique ASCII names', () => {
   const guided = ['aider', 'plandex', 'gptel', 'emacs-gptel']
   const names = CLIENT_CONNECT_CATALOG.flatMap(c => [c.id, ...c.aliases]).concat(guided)
   assert.equal(CLIENT_CONNECT_CATALOG.length, 55)
-  assert.equal(names.length, 110)
-  assert.equal(new Set(names).size, 110)
+  assert.equal(names.length, 113)
+  assert.equal(new Set(names).size, 113)
   for (const name of guided) assert.throws(() => init('--client', name), /Smart Flash.*gateway/)
   for (const id of ids) {
     assert.equal(resolveClientId(id), id)
@@ -63,7 +63,7 @@ test('Junie, MiMo and Nanocoder allow the full 600-second bridge_wait plus 20 se
     const preview = init('--client', id)
     assert.deepEqual(first(preview).mcpServers['dsh-bridge'], { ...server, timeout: 620_000 })
     assert.match(preview, /~\/\.junie\/mcp\/mcp.json.*\.junie\/mcp\/mcp.json/)
-    assert.equal(/share the same.*unverified/.test(preview), id === 'jetbrains')
+    assert.equal(/share the same.*only Junie reads/.test(preview), id === 'jetbrains')
   }
   assert.deepEqual(first(init('--client', 'mimo-code')).mcp['dsh-bridge'], {
     type: 'local', command: [server.command, ...server.args], environment: server.env, timeout: 620_000,

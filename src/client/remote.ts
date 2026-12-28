@@ -13,6 +13,7 @@ import {
   type ClientConfigNotice,
   type ClientConfigOp,
   type ClientConfigResult,
+  type ClientConfigWritten,
 } from '../client-write-support.ts'
 import { parseInstalledClients, type InstalledClient } from '../client-installed.ts'
 import { PARALLEL_MAX, type JobTrace, type TraceStep } from '../protocol.ts'
@@ -31,6 +32,7 @@ export type {
   ClientConfigNotice,
   ClientConfigOp,
   ClientConfigResult,
+  ClientConfigWritten,
 } from '../client-write-support.ts'
 
 export type BridgeAction = PanelAction
@@ -740,11 +742,25 @@ function projectConfigChange(value: unknown): ClientConfigChange | undefined {
   const previousDshHome = field(value, 'previousDshHome'), nextDshHome = field(value, 'nextDshHome')
   if ((previousNode !== undefined && typeof previousNode !== 'string') || (nextNode !== undefined && typeof nextNode !== 'string')) return undefined
   if ((previousDshHome !== undefined && typeof previousDshHome !== 'string') || (nextDshHome !== undefined && typeof nextDshHome !== 'string')) return undefined
+  const limit = field(value, 'limit')
+  if (limit !== undefined && (typeof limit !== 'string' || !/^\w+(?: =|:) \d{3,6}$/.test(limit))) return undefined
+  const previousProfile = field(value, 'previousProfile')
+  if (previousProfile !== undefined && (typeof previousProfile !== 'string' || !Object.hasOwn(MCP_CLIENTS, previousProfile))) return undefined
   return {
     previousEntry, nextEntry,
     ...(previousNode !== undefined && nextNode !== undefined ? { previousNode, nextNode } : {}),
     ...(previousDshHome !== undefined && nextDshHome !== undefined ? { previousDshHome, nextDshHome } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+    ...(previousProfile !== undefined ? { previousProfile: previousProfile as McpClient } : {}),
   }
+}
+
+function projectWrittenFile(value: unknown): ClientConfigWritten | undefined {
+  if (!isFields(value)) return undefined
+  const mode = field(value, 'mode'), path = field(value, 'path'), backup = field(value, 'backup'), undoToken = field(value, 'undoToken')
+  if ((mode !== 'add' && mode !== 'update') || typeof path !== 'string' || !path || !isProfileVersion(undoToken)) return undefined
+  if (backup !== undefined && (typeof backup !== 'string' || !backup)) return undefined
+  return { mode, path, ...(backup ? { backup } : {}), undoToken }
 }
 
 function projectClientConfig(value: unknown): ClientConfigResult | undefined {
@@ -752,7 +768,11 @@ function projectClientConfig(value: unknown): ClientConfigResult | undefined {
   const status = field(value, 'status'), client = field(value, 'client'), profile = field(value, 'profile')
   if (typeof client !== 'string' || !Object.hasOwn(MCP_CLIENTS, client)) return undefined
   if (profile !== undefined && !isDeviceProfileName(profile)) return undefined
-  const base = { client: client as McpClient, ...(profile !== undefined ? { profile } : {}) }
+  const rawWritten = field(value, 'alsoWritten')
+  if (rawWritten !== undefined && !Array.isArray(rawWritten)) return undefined
+  const alsoWritten = rawWritten?.map(projectWrittenFile).filter(file => file !== undefined)
+  if (alsoWritten?.length !== rawWritten?.length) return undefined
+  const base = { client: client as McpClient, ...(profile !== undefined ? { profile } : {}), ...(alsoWritten ? { alsoWritten } : {}) }
   const rawNotices = field(value, 'notices')
   const notices = rawNotices === undefined ? undefined : projectConfigNotices(rawNotices)
   if (rawNotices !== undefined && notices === undefined) return undefined
@@ -767,15 +787,14 @@ function projectClientConfig(value: unknown): ClientConfigResult | undefined {
     return { status, ...base, mode, path, fileExists, snippet, token, ...(change ? { change } : {}), ...(notices ? { notices } : {}) }
   }
   if (status === 'already-configured') {
-    const path = field(value, 'path')
+    const path = field(value, 'path'), by = field(value, 'by')
     if (typeof path !== 'string' || !path) return undefined
-    return { status, ...base, path, ...(notices ? { notices } : {}) }
+    if (by !== undefined && (typeof by !== 'string' || !Object.hasOwn(MCP_CLIENTS, by))) return undefined
+    return { status, ...base, path, ...(by ? { by: by as McpClient } : {}), ...(notices ? { notices } : {}) }
   }
   if (status === 'written') {
-    const mode = field(value, 'mode'), path = field(value, 'path'), backup = field(value, 'backup'), undoToken = field(value, 'undoToken')
-    if ((mode !== 'add' && mode !== 'update') || typeof path !== 'string' || !path || !isProfileVersion(undoToken)) return undefined
-    if (backup !== undefined && (typeof backup !== 'string' || !backup)) return undefined
-    return { status, ...base, mode, path, ...(backup ? { backup } : {}), undoToken, ...(notices ? { notices } : {}) }
+    const file = projectWrittenFile(value)
+    return file && { status, ...base, ...file, ...(notices ? { notices } : {}) }
   }
   if (status === 'undone') {
     const mode = field(value, 'mode'), path = field(value, 'path'), backup = field(value, 'backup'), removedFile = field(value, 'removedFile')

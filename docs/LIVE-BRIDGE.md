@@ -213,7 +213,7 @@ Run this from the project root with the absolute path to your connector folder, 
 node "<CONNECTOR_DIR>/doctor.mjs" --clients --client cursor
 ```
 
-The report only reads settings files. It looks for 48 entries and directs you to check the other seven manually. It never starts a client. With `--json`, each entry has a status. For `config_visible`, check `advice` and confirm the client loaded the server. For `not_configured`, check which project and user profile the terminal is using. For `unknown` or `manual_only`, inspect the client settings directly. See [diagnostic details](MULTI-HARNESS-GUIDE.md#check-client-settings).
+The report only reads settings files. It looks for 49 entries and directs you to check the other six manually. It never starts a client. With `--json`, each entry has a status. For `config_visible`, check `advice` and confirm the client loaded the server. For `not_configured`, check which project and user profile the terminal is using. For `unknown` or `manual_only`, inspect the client settings directly. See [diagnostic details](MULTI-HARNESS-GUIDE.md#check-client-settings).
 
 - **Hermes** checks `HERMES_HOME/config.yaml` when `HERMES_HOME` is set. Otherwise use `%LOCALAPPDATA%\hermes\config.yaml` on native Windows or `~/.hermes/config.yaml` on macOS and Linux. Keep `timeout: 620` on the Bridge entry for long waits.
 - **Pi** with `pi-mcp-adapter` needs `"lifecycle": "keep-alive"` to avoid lazy idle shutdown. Omit `lifecycle` with built-in MCP. **Oh-My-Pi** uses its own `mcpServers` entry with `"type": "stdio"`.
@@ -230,7 +230,7 @@ node doctor.mjs --remembered
 node doctor.mjs --remembered --status "<JOB_ID>"
 ```
 
-If the tools look out of date after an upgrade, quit DSH fully and reopen both DSH and the client conversation. Check the plugin version against `node dsh-bridge.mjs --version`. In the panel, a tool marked **Outdated** still points to an old connector. Click **Write config** and then **Update config**. Temporary pairings must be renewed. Look up existing tasks before submitting anything else.
+If the tools look out of date after an upgrade, quit DSH fully and reopen both DSH and the client conversation. Check the plugin version against `node dsh-bridge.mjs --version`. In the panel, a tool marked **Outdated** still points to an old connector, or its entry [lacks a time limit](MULTI-HARNESS-GUIDE.md#long-waits). Click **Write config** and then **Update config**. Temporary pairings must be renewed. Look up existing tasks before submitting anything else.
 
 For an independent local ACP receiver, use [`peer check` and `peer acp-template`](MULTI-HARNESS-GUIDE.md#optional-local-peering). These inspect peer settings or print examples. Desktop pairing uses the panel above.
 

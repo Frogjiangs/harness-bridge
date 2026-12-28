@@ -260,7 +260,9 @@ async function runOwnerDevice(argv, platform = process.platform, env = process.e
     let info = ERRORS[e?.message] ?? ERRORS.DEVICE_MAINTENANCE_FAILED
     if (parsed?.profile || parsed?.allProfiles) {
       if (info === ERRORS.FORGET_EXISTING_FIRST) {
-        info = { ...ERRORS.PROFILE_EXISTS, text: ERRORS.PROFILE_EXISTS.text + '\nnode owner-device.mjs forget --profile ' + parsed.profile }
+        // Errors never repeat a name the user chose.
+        info = { ...ERRORS.PROFILE_EXISTS, text: ERRORS.PROFILE_EXISTS.text +
+          `\nnode owner-device.mjs forget --profile "${locale === 'en' ? '<original-name>' : '<原名称>'}"` }
       } else if (info === ERRORS.DEVICE_MAINTENANCE_FAILED) info = ERRORS.PROFILE_UNAVAILABLE
     }
     console.error(`${info.text}\n${info.code}`)

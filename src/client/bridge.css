@@ -2047,6 +2047,8 @@
 /* One-click config writer: inherits panel typography and tokens, wraps cleanly at 360px. */
 .hb-config-writer { display: grid; gap: 8px; min-inline-size: 0; }
 .hb-config-box { display: grid; gap: 8px; min-inline-size: 0; }
+/* The file written earlier, under the one at hand. */
+.hb-config-box > .hb-config-box { padding-block-start: 8px; border-block-start: 1px solid var(--hb-line); }
 .hb-config-box .hb-kv { grid-template-columns: max-content minmax(0, 1fr); }
 .hb-config-cmd { padding-block-start: 6px; }
 .hb-unconfigured { display: grid; gap: 8px; }

@@ -2,19 +2,19 @@
 
 [English](MULTI-HARNESS-GUIDE.md) · **简体中文** · [概览](../README.zh-CN.md) · [安装](DEPLOY.zh-CN.md) · [配对与任务](LIVE-BRIDGE.zh-CN.md)
 
-大多数工具最省事的办法是在 DSH 面板点「写入配置」，[快速开始](../README.zh-CN.md#怎么装)里三步就能完成。本页讲其他情况：面板不能写入的工具、放在特殊位置的配置文件，以及在终端里配置。内容对应 Harness Bridge 0.6.4。
+大多数工具最省事的办法是在 DSH 面板点「写入配置」，[快速开始](../README.zh-CN.md#怎么装)里三步就能完成。本页讲其他情况：面板不能写入的工具、放在特殊位置的配置文件，以及在终端里配置。内容对应 Harness Bridge 0.6.6。
 
 | 你的工具 | 怎么加上桥接器 |
 | --- | --- |
-| 37 款之一，包括 Codex CLI、Cursor、Hermes、Gemini CLI 和 OpenCode | 在面板点「写入配置」。[它会做什么，什么时候不写](PROFILE-REMEMBER-GUIDE.zh-CN.md#在面板写入配置) |
-| `claude-code`、`t3`、`windsurf`、`trae`、`roo-code`、`vscode-copilot` | 运行面板给出的命令，再手动添加打印出来的配置，或[让它改你指定的文件](#指定文件写入与撤销) |
+| 39 款之一，包括 Codex CLI、Cursor（现名 Grok Build 桌面版）、Hermes、Gemini CLI 和 OpenCode | 在面板点「写入配置」。[它会做什么，什么时候不写](PROFILE-REMEMBER-GUIDE.zh-CN.md#在面板写入配置) |
+| `claude-code`、`t3`、`trae`、`roo-code` | 运行面板给出的命令，再手动添加打印出来的配置，或[让它改你指定的文件](#指定文件写入与撤销) |
 | 其余 12 款，包括 Pi、Goose 和 Zed | 运行面板给出的命令，再[手动添加配置](#指定文件写入与撤销) |
 
 [本机互桥](#可选的本机互桥)是另一项实验功能，用来连接两个独立的本机进程，默认关闭。
 
 ## 预览配置
 
-1. 打开「桥接」，展开「T3 Code，或用六位数字手动配对 → 连接其他编程工具（55 款）」。本机装了的工具排在最前面，并标明配置里有没有桥接器：「已配置」「要更新」（还指向旧连接器）或「需检查」（条目可能已停用、缺少设置或指向别处，也可能是文件读不了）。也可以按名称、ID 或别名搜索，例如「赫尔墨斯」、`pi` 或 `omp`，或用「从全部 55 款中选择」。
+1. 打开「桥接」，展开「T3 Code，或用六位数字手动配对 → 连接其他编程工具（55 款）」。本机装了的工具排在最前面，并标明配置里有没有桥接器：「已配置」「要更新」（还指向旧连接器，或[缺少时限](#长时间等待)）或「需检查」（条目可能已停用、缺少设置或指向别处，也可能是文件读不了）。也可以按名称、ID 或别名搜索，例如「赫尔墨斯」、`pi` 或 `omp`，或用「从全部 55 款中选择」。
 2. 选中工具，核对建议位置和格式。没有「写入配置」按钮时，复制命令到终端运行，Windows 请用 PowerShell。命令里已经带好 Node 和连接器的完整路径。
 3. 想自己敲命令时，进入[连接器目录，用 DSH 自带的 Node 24](DEPLOY.zh-CN.md#找到-node-和连接器) 运行。`node dsh-bridge.mjs init --detect` 会列出本机找到的工具，还没配置的附一条可以直接复制的命令。不带 `--config` 的 `init` 会打印模板和移除说明，不改设置、不读对话、不配对，也不发任务。输出中出现的添加命令需另行执行才会生效，执行前先核对。
 
@@ -61,7 +61,7 @@ node dsh-bridge.mjs init --client pi --lang zh
 
 Pi 提供两种接入方式。选一种，把 `mcpServers.dsh-bridge` **手动合并**到一个文件。Pi 不支持 `--config` 操作。
 
-- **内置 MCP。** 删除生成条目中的 `lifecycle` 字段，注意保留正确的 JSON 语法。用户级配置用 `~/.pi/agent/mcp.json`，项目级用项目根目录下的 `.pi/mcp.json`。
+- **内置 MCP。** 删除生成条目中的 `lifecycle` 字段，注意保留正确的 JSON 语法。用户级配置用 `~/.pi/agent/mcp.json`，设置了 `PI_CODING_AGENT_DIR` 时改用该目录下的 `mcp.json`。项目级用项目根目录下的 `.pi/mcp.json`。
 - **pi-mcp-adapter 适配器。** 如需安装，在终端运行 `pi install npm:pi-mcp-adapter`。重启 Pi，在 Pi 里运行 `/mcp-adapter setup`，选一个配置文件，例如 `~/.config/mcp/mcp.json` 或项目的 `.mcp.json`。保留 `"lifecycle": "keep-alive"`，避免默认懒加载模式在空闲 10 分钟后关闭进程。配对授权仍按原时限到期。
 
 重启 Pi，用 `--client pi` [检查选中的文件](#检查客户端配置)。撤销时只删除该文件 `mcpServers` 下的 `dsh-bridge` 成员，然后重新加载 Pi。
@@ -94,6 +94,8 @@ node dsh-bridge.mjs init --client codex --config "$HOME/.codex/config.toml" --dr
 node dsh-bridge.mjs init --client continue --lang zh
 ```
 
+Continue 已停止维护，2026-06-19 发布的 2.0.0 是[最后一版](https://github.com/continuedev/continue)，已安装的仍可使用。
+
 Continue 的 IDE 插件和命令行工具 `cn` 读的文件不同，所以会打印两段配置，用哪个工具就选哪一段。如果两处都有桥接器，IDE 插件可能会重复加载。
 
 - **IDE 插件。** 把 JSON 放进项目的 `.continue/mcpServers/dsh-bridge.json`，或用户目录下的同名文件夹。只有这个文件支持用 `--config` 搭配 `--write` 和 `--remove`。
@@ -104,7 +106,7 @@ Continue 的 IDE 插件和命令行工具 `cn` 读的文件不同，所以会打
 cn --mcp ./dsh-bridge.yaml
 ```
 
-`cn` 1.5.47 每次调用工具最多等 60 秒。`bridge_wait` 默认等 55 秒，不受影响。主动等得更久而超时的话，用同一个任务编号再调用一次 `bridge_wait`，不要重发任务。
+IDE 插件和 `cn` 每次调用工具都最多等 60 秒。`bridge_wait` 默认等 55 秒，不受影响。主动等得更久而超时的话，用同一个任务编号再调用一次 `bridge_wait`，不要重发任务。
 
 配好后运行 `node doctor.mjs --clients --client continue --lang zh` 检查。如果只配了 IDE 目录、两处都配了，或者把列表写成了映射，它都会提示。
 
@@ -149,7 +151,7 @@ node dsh-bridge.mjs init --client oh-my-pi --config "$HOME/.omp/agent/mcp.json" 
 
 ### Windows 路径带空格
 
-在 Windows 上，Cline 命令行 3.0.77 会在每个空格处截断启动命令。Node 的路径、连接器目录或 `--workspace` 里只要有一个带空格，桥接器就无法启动，Cline 也不会报错。Roo Code 在 Node 路径和另一处同时带空格时也会这样。Command Code 1.100.3 启动时同样会拆开带空格的路径。
+在 Windows 上，Cline 命令行 3.0.77 会在每个空格处截断启动命令。Node 的路径、连接器目录或 `--workspace` 里只要有一个带空格，桥接器就无法启动，Cline 也不会报错。Roo Code 在 Node 路径和另一处同时带空格时也会这样。Command Code 1.100.3 启动时同样会拆开带空格的路径。Trae 也不接受带空格的 Node 路径。
 
 遇到这种情况，`init` 会给出提示，并打印改用 Windows 短路径的 PowerShell 命令，例如 `C:\PROGRA~1\nodejs\node.exe`。照着运行即可。如果之前用 `--write` 添加过条目，第一条命令会先移除它。已经写进配置的问题条目，可以用 `doctor --clients` 找出来。
 
@@ -164,7 +166,7 @@ node "<CONNECTOR_DIR>/doctor.mjs" --clients --lang zh
 node "<CONNECTOR_DIR>/doctor.mjs" --clients --client hermes,pi,oh-my-pi,codex --json --lang zh
 ```
 
-只读诊断涵盖 **55 项**。其中 **48 项**会检查用户目录和当前目录下列出的候选文件，`CODEX_HOME`、`HERMES_HOME`、`XDG_CONFIG_HOME` 这类改过位置的变量也会跟随。另 **7 项**需要在客户端手动核对，分别是 `openhands`、`letta-code`、`command-code`、`windsurf`、`t3`、`cherry-studio` 和 `generic`。T3 和 Windsurf 仍可用 `--config` 指定兼容文件写入。Pi 有候选路径，配置要手动合并。加 `--detected` 只列出已安装、已配置或需要处理的工具。
+只读诊断涵盖 **55 项**。其中 **49 项**会检查用户目录和当前目录下列出的候选文件，`CODEX_HOME`、`CLAUDE_CONFIG_DIR`、`HERMES_HOME`、`XDG_CONFIG_HOME` 这类改过位置的变量也会跟随。另 **6 项**需要在客户端手动核对，分别是 `openhands`、`letta-code`、`command-code`、`t3`、`cherry-studio` 和 `generic`。T3 仍可用 `--config` 指定兼容文件写入。Pi 有候选路径，配置要手动合并。加 `--detected` 只列出已安装、已配置或需要处理的工具。
 
 诊断可读 TOML 1.0，支持多行字符串和列表，也能读 Continue `config.yaml` 里的 `mcpServers` 列表。文件不是有效 UTF-8 时返回 `unknown`。写入支持的语法范围更小，请先预览。
 
@@ -177,9 +179,36 @@ node "<CONNECTOR_DIR>/doctor.mjs" --clients --client hermes,pi,oh-my-pi,codex --
 
 可以重复使用 `--client`，也可以用英文逗号分隔多个 ID 或别名。报告只看文件，不启动软件，也不测试能否连接。实际连接要[另行诊断](LIVE-BRIDGE.zh-CN.md#本机命令与排障)。
 
+## 长时间等待
+
+`bridge_wait` 默认等 55 秒，最长 600 秒。不少工具给每次工具调用设了时限，到点就不再等。停下的只是等待，任务还在 DSH 里运行。用同一个任务编号再调用一次 `bridge_wait` 就行，不要重发任务。
+
+现在生成的条目会在需要的地方把时限写成 620 秒。Zed、ZeroClaw 和新版 Void 最多只允许 600 秒，用这三款时，`bridge_wait` 请不要超过 590 秒。
+
+**以前添加的条目可能没有时限。** 怎么补要看是哪款工具。
+
+- **Cline、Copilot CLI、Gemini CLI、Kimi Code、Nanobot、OpenClaw、Qwen Code 和 ZeroClaw。** 面板会标「要更新」。点「写入配置」，再点「更新配置」。
+- **Droid、Goose、Trae 和 Zed。** [运行 `doctor.mjs --clients`](#检查客户端配置)，它会写明缺哪一项，请手动加到条目里。
+- **VS Code Copilot。** 旧条目在项目的 `.vscode/mcp.json` 里。删掉它，再点「写入配置」，加到[新位置](#改名或换了位置的客户端)。
+- **Cherry Studio。** 删掉旧条目，再导入一次打印出来的 JSON。
+
+在终端里，`init --write` 也会说明缺哪一项。参数不变，先把 `--write` 换成 `--remove` 运行一次，再用 `--write` 添加。
+
+**下面几款要在别处设置，或者改不了。**
+
+| 工具 | 每次调用的时限 | 怎么延长 |
+| --- | --- | --- |
+| ForgeCode | 默认 300 秒 | 在用户级 `.mcp.json` 旁边的 `.forge.toml` 里设 `tool_timeout_secs = 620`。 |
+| Neovim（mcphub.nvim） | 默认 60 秒 | 在 `require("mcphub").setup` 里加 `mcp_request_timeout = 620000`（毫秒）。 |
+| Amp、OpenHands | 300 秒 | 改不了。 |
+| Continue、Letta Agent SDK、Nanocoder 1.32.0 | 60 秒 | 改不了。 |
+| Mistral Vibe | 60 秒 | 改不了。Vibe 让模型写小程序来调用工具，每段程序最多跑 60 秒，条目里的 `tool_timeout_sec` 也管不到。 |
+
+时限改不了时，`bridge_wait` 用默认的 55 秒就好。没完成就用同一个任务编号再等一次。
+
 ## 55 种配置
 
-Harness Bridge 0.6.4 为 **55 款 MCP 客户端**提供配置模板，其中一款是适用于其他 MCP 客户端的通用模板。另有 3 款工具只给接入指引，合计能识别 58 款。
+Harness Bridge 0.6.6 为 **55 款 MCP 客户端**提供配置模板，其中一款是适用于其他 MCP 客户端的通用模板。另有 3 款工具只给接入指引，合计能识别 58 款。
 
 | 分类 | `--client` 接受的 ID |
 | --- | --- |
@@ -191,12 +220,12 @@ Harness Bridge 0.6.4 为 **55 款 MCP 客户端**提供配置模板，其中一�
 | 桥接器能做什么 | 数量 |
 | --- | --- |
 | 打印配置预览 | 全部 55 款 |
-| 在 DSH 面板写入你的用户级配置 | 37 款 |
+| 在 DSH 面板写入你的用户级配置 | 39 款 |
 | 在你指定的文件里添加或移除条目 | 43 款 |
-| 到常用的配置文件里查找条目 | 48 款 |
+| 到常用的配置文件里查找条目 | 49 款 |
 
 - **需要手动添加（12 款）。** `goose`、`droid`、`openhands`、`mistral-vibe`、`pi`、`letta-code`、`command-code`、`zed`、`cherry-studio`、`nanoclaw`、`picoclaw` 和 `generic`。
-- **需要到客户端里核对（7 款）。** `openhands`、`letta-code`、`command-code`、`windsurf`、`t3`、`cherry-studio` 和 `generic`。
+- **需要到客户端里核对（6 款）。** `openhands`、`letta-code`、`command-code`、`t3`、`cherry-studio` 和 `generic`。
 
 有模板只说明知道配置该怎么写，不代表已经装上软件实测过。实测范围见[分版本验证结果](VERIFICATION.md)。
 
@@ -220,8 +249,8 @@ node dsh-bridge.mjs init --client grok-build --lang zh
 
 | 客户端 | 配置文件 | 需要知道的事 |
 | --- | --- | --- |
-| **Junie CLI** `junie-cli` | `~/.junie/mcp/mcp.json`，或项目里的 `.junie/mcp/mcp.json` | 和 `jetbrains-ai` 共用这个文件。Junie 默认只等 60 秒，生成的条目会设为 620 秒。 |
-| **Grok Build** `grok-build` | `~/.grok/config.toml`，或项目里的 `.grok/config.toml` | 设置了 `GROK_HOME` 时，用该目录下的 `config.toml`。 |
+| **Junie CLI** `junie-cli` | `~/.junie/mcp/mcp.json`，或项目里的 `.junie/mcp/mcp.json` | 和 `jetbrains-ai` 共用这个文件，它只供 Junie 使用。Junie 默认只等 60 秒，生成的条目会设为 620 秒。 |
+| **Grok Build CLI** `grok-build` | `~/.grok/config.toml`，或项目里的 `.grok/config.toml` | 设置了 `GROK_HOME` 时，用该目录下的 `config.toml`。这是终端版。桌面版（原 Cursor）请用 `cursor`。 |
 | **MiMo Code** `mimo-code` | `~/.config/mimocode` 或项目 `.mimocode` 目录里的 `mimocode.jsonc` 或 `mimocode.json` | 默认只等 5 秒，生成的条目会设为 620 秒。会用到哪个文件，见下面的说明。 |
 | **Codewhale** `codewhale` | `~/.codewhale/mcp.json`，或项目里的 `.codewhale/mcp.json` | 新建这个文件前，先看下面的说明。 |
 | **Nanocoder** `nanocoder` | 项目里的 `.mcp.json`，或用户目录下的同名文件。Linux 在 `~/.config/nanocoder`，macOS 在 `~/Library/Preferences/nanocoder`，Windows 在 `%APPDATA%\nanocoder` | 设置了 `NANOCODER_CONFIG_DIR` 时，用户的 `.mcp.json` 放在该目录。生成的条目会把 `toolTimeout` 设为 620 秒。长时间等待见下面的说明。 |
@@ -233,7 +262,7 @@ node dsh-bridge.mjs init --client grok-build --lang zh
 
 **Nanocoder。** 生成的条目把 `toolTimeout` 设为 `620000`，也就是 620 秒。想不限时，请手动改成 `0`。已发布的 1.32.0 软件包不会读取 `toolTimeout`，所以等待较久时，仍可能因客户端自带的时限提前结束。
 
-**Command Code。** 添加的条目只对你在当前项目里有效。想在所有项目里使用，在添加命令的服务名前加 `--scope user`。Windows 上的命令是 `cmdc`，macOS 和 Linux 上是 `cmd`。
+**Command Code。** 添加的条目只对你在当前项目里有效。想在所有项目里使用，在添加命令的服务名前加 `--scope user`。Windows 上的命令是 `cmdc`，macOS 和 Linux 上是 `cmd`。它连续 80 秒收不到进度才会停止等待。`bridge_wait` 会定时报进度，所以不用另外设置。
 
 ### 以前用过 `junie` 这个名字
 
@@ -250,16 +279,18 @@ node dsh-bridge.mjs init --client junie-cli --config "$HOME/.junie/mcp/mcp.json"
 
 想沿用旧名字下保存的授权，在新命令里加上 `--remembered --profile jetbrains-ai`。
 
-JetBrains IDE 插件是否也读取这个文件，目前没有核实。
+这个文件只供 Junie 使用。JetBrains AI Assistant 要另外设置：在 IDE 里打开 Settings | Tools | AI Assistant | Model Context Protocol (MCP)，点 Add，粘贴 JSON 配置，再点 Apply。
 
-## 已停运的客户端
+## 已停运或停止维护的客户端
 
-| 客户端 | 停运日期 | 怎么处理 |
+| 客户端 | 情况 | 怎么处理 |
 | --- | --- | --- |
-| iFlow CLI `iflow` | 2026-04-17 | 不再使用已安装的版本时，移除条目。 |
-| Roo Code `roo-code` | 2026-05-15 | 移除条目。官方建议改用 Zoo Code 或 Cline，这里有 `cline` 的模板。 |
+| iFlow CLI `iflow` | 2026-04-17 停运 | 不再使用已安装的版本时，移除条目。 |
+| Roo Code `roo-code` | 2026-05-15 停运 | 移除条目。官方建议改用 Zoo Code 或 Cline，这里有 `cline` 的模板。 |
+| Amazon Q CLI `amazon-q` | 2025-12-08 起停止维护 | 已安装的仍可使用。[官方建议](https://github.com/aws/amazon-q-developer-cli)改用 Kiro CLI，这里有 `kiro` 的模板。 |
+| Continue `continue` | 2026-06-19 起停止维护 | 已安装的仍可使用，2.0.0 是[最后一版](https://github.com/continuedev/continue)。 |
 
-两款都保留在清单里，方便找到并移除旧条目。沿用添加时的参数，把 `--write` 换成 `--remove`。
+四款都保留在清单里，方便找到并移除旧条目。沿用添加时的参数，把 `--write` 换成 `--remove`。
 
 ```sh
 node dsh-bridge.mjs init --client iflow --config "$HOME/.iflow/settings.json" --remove --lang zh
@@ -272,11 +303,26 @@ node dsh-bridge.mjs init --client roo-code --config "<PROJECT>/.roo/mcp.json" --
 
 | 客户端 | 选用哪段输出 |
 | --- | --- |
-| T3 Code / Cursor | T3 把 `mcpServers.dsh-bridge` 合并到项目的 MCP 设置。Cursor 想在所有项目里用，就点「写入配置」，只想用在一个项目，就合并到该项目的 `.cursor/mcp.json`。 |
+| T3 Code | 在 T3 的 Settings → Tools 里添加，或把 `mcpServers.dsh-bridge` 合并到 T3 数据目录（默认 `~/.t3`）里的 `userdata/settings.json`。然后在开着的对话里选 Restart agent session，重开智能体会话。 |
+| Cursor | 想在所有项目里用，就点「写入配置」。只想用在一个项目，就合并到该项目的 `.cursor/mcp.json`。 |
 | Claude Code | 默认打印只对当前用户、当前项目生效的添加命令。加 `--project` 可打印共享的 `.mcp.json` 配置。 |
-| Neovim | 使用 `mcphub-nvim`，合并到 `~/.config/mcphub/servers.json`。Avante 和 CodeCompanion 共用这一接入方式。 |
+| Neovim | 使用 `mcphub-nvim`，合并到 `~/.config/mcphub/servers.json`。Avante 和 CodeCompanion 共用这一接入方式。mcphub.nvim 默认 60 秒就停止等待，[可以延长](#长时间等待)。 |
+| Trae | 合并到项目的 `.trae/mcp.json`，再到 Trae 的「设置 > MCP」打开「启用项目级 MCP」并确认。没打开时，Trae 不读项目配置。 |
+| Augment | 编辑器插件请打开设置面板的 MCP 部分，点 Import from JSON 粘贴配置。`~/.augment/settings.json` 是 Auggie CLI 的配置。 |
 | OpenCode | 只复制一段。用 V1，或两版共用一份配置时选第一段。只用 V2 且已有 `mcp.servers` 时选第二段。V1 会忽略第二段里的时限，可能中断 `bridge_wait`。 |
 | 通用 MCP | 按客户端要的外层结构选，只复制一段。 |
+
+## 改名或换了位置的客户端
+
+`--client` 后面的 ID 没变，以前的命令照常能用。
+
+| 客户端 | 需要知道的事 |
+| --- | --- |
+| Cursor `cursor` | 现名 Grok Build 桌面版，配置文件没变。终端版 Grok Build 读另一份文件，请用 `grok-build`。 |
+| Windsurf `windsurf` | 现名 Devin Desktop。「写入配置」会写到新位置 `~/.config/devin/mcp_config.json`，Windows 是 `%APPDATA%\devin\mcp_config.json`。旧文件 `~/.codeium/windsurf/mcp_config.json` 默认不再读取。只有旧文件里有桥接条目时，面板会标「需检查」，点「写入配置」加到新文件就好。旧条目可以删掉。 |
+| CodeBuddy `codebuddy` | 现名 WorkBuddy Code。编辑器只读 `~/.codebuddy/mcp.json`。命令行版优先读 `~/.codebuddy/.mcp.json`，没有它才读 `mcp.json`。两份都在时，面板一次写一份，写好后点「继续写另一份」。另一份写好之前，面板标的是「要更新」。两份各有自己的「撤回」，互不影响。只有 `.mcp.json` 时，面板只写这一份，编辑器看不到桥接器。要在编辑器里用，请用终端命令也加到 `mcp.json`。 |
+| VS Code Copilot `vscode-copilot` | 「写入配置」会写到 `~/.copilot/mcp-config.json`。Copilot CLI 也读这份文件，所以给其中一款授权并写入，两款就都能用。再打开另一款时，面板会说不用再写。两款用的是同一份授权，派出的任务都显示写入那款的名字，例如「来自 copilot-cli」。撤销这份授权，两款都会断开。授权撤销后，或者它给了别的对话时，在另一款点「写入配置」，面板会先说明要换掉哪份授权，确认后两款都改用这一款的授权。只想用在一个项目，就合并到项目根目录的 `.mcp.json`。项目里的 `.vscode/mcp.json` 是旧位置，里面的桥接条目请删掉，免得重复。 |
+| Void `void` | 新版 Void 不读旧版的配置，也没有填写命令的地方。先把桥接器加到 Claude Code、Codex 或 Cursor，再到 Void 的 Settings → Plugins → In your other apps 里添加。 |
 
 ## 连接器测试覆盖的范围
 

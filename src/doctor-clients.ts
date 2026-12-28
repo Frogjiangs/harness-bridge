@@ -3,13 +3,18 @@ import { lstatSync, opendirSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, posix } from 'node:path'
 import { CLIENT_CONNECT_CATALOG, type McpClient } from './client-catalog.ts'
-import { maxBytes, movedBy, type Move } from './client-config-moves.ts'
-import { clientLocations, codewhalePaths, commandCodeCli, continuePaths, envValue, isNetworkPath } from './client-locations.ts'
+import { isFixedPath, maxBytes, movedBy, type Move } from './client-config-moves.ts'
+import {
+  clientLocations, codebuddyPaths, codewhalePaths, commandCodeCli, continuePaths, envValue, vscodeLegacyFile, windsurfLegacyFile,
+} from './client-locations.ts'
 import { classifyDetectedClient, dedupePathTokens, findClientMarkers, normPathKey, resolveTokenRoot } from './client-detect.ts'
 import type { InstalledClient } from './client-installed.ts'
 import { parseContinueYaml } from './continue-yaml.ts'
 import { parseJsonc } from './jsonc-read.ts'
-import { codewhaleMigration, codewhaleProject, executionSeconds, junieSharedFile, retirementNotice, windowsSpaceNotice, windowsSpaces } from './client-config-gen.ts'
+import {
+  augmentPanel, callLimits, cappedWait, codewhaleMigration, codewhaleProject, executionSeconds, junieSharedFile, limitSetting, retirementNotice, vibeSeconds, vibeShort,
+  voidLegacy, windowsSpaceNotice, windowsSpaces,
+} from './client-config-gen.ts'
 import type { CliLocale } from './cli-i18n.ts'
 
 /**
@@ -21,8 +26,8 @@ type OnEntry = (script: unknown) => void
 type Finding = 'visible' | 'absent' | 'missing' | 'unknown' | 'lazy' | 'adapter' | 'timeout' | 'disabled' | 'spaces' | 'continue-map'
 const junieMaxTimeout = 3_600_000
 const projectSettings = ['.claude/settings.json', '.claude/settings.local.json']
-const wrongClaudeFiles = [posix.join('~', projectSettings[0]), ...projectSettings]
-const jsoncClients = new Set<McpClient>(['opencode', 'zed', 'kilo-code', 'mimo-code', 'vscode-copilot'])
+const wrongClaudeFiles = [posix.join('~', projectSettings[0]), '$CLAUDE_CONFIG_DIR/settings.json', ...projectSettings]
+const jsoncClients = new Set<McpClient>(['opencode', 'zed', 'kilo-code', 'mimo-code', 'vscode-copilot', 'codebuddy', 'antigravity'])
 
 // Only expand roots from clientLocations. Never follow paths supplied by config contents.
 function configTarget(file: string) {
@@ -31,7 +36,7 @@ function configTarget(file: string) {
   let path = resolveTokenRoot(root, homedir(), process.cwd(), process.env, process.platform === 'win32')
   if (!user) parts.unshift(root)
   if (!path) return
-  if (!isAbsolute(path) || isNetworkPath(path)) throw Error()
+  if (!isFixedPath(path)) throw Error()
   let stat = lstatSync(path)
   for (const part of parts) {
     if (!stat.isDirectory()) throw Error()
@@ -41,8 +46,11 @@ function configTarget(file: string) {
   return { path, stat }
 }
 
-const onNetwork = (file: string) =>
-  isNetworkPath(resolveTokenRoot(file.split(/[\\/]/)[0]!, homedir(), process.cwd(), process.env, process.platform === 'win32') ?? '')
+/** A variable puts it on a network path, or in a folder that depends on where the tool starts. */
+function notHere(file: string) {
+  const root = resolveTokenRoot(file.split(/[\\/]/)[0]!, homedir(), process.cwd(), process.env, process.platform === 'win32')
+  return root !== undefined && !isFixedPath(root)
+}
 
 function readConfig(file: string) {
   const target = configTarget(file)
@@ -90,14 +98,14 @@ function inspectJson(id: McpClient, file: string, data: unknown, onEntry?: OnEnt
   let servers = data.mcpServers
   switch (id) {
     case 'claude-code':
-      if (!onEntry && file === '~/.claude.json' && object(data.projects)) {
+      if (!onEntry && file.endsWith('/.claude.json') && object(data.projects)) {
         const project = data.projects[process.cwd()] ?? data.projects[process.cwd().replaceAll('\\', '/')]
         if (object(project) && bridgeEntry(project.mcpServers)) return 'visible'
       }
       break
     case 'amp': servers = data['amp.mcpServers']; break
     case 'zed': servers = data.context_servers; break
-    case 'vscode-copilot': servers = data.servers; break
+    case 'vscode-copilot': if (file === vscodeLegacyFile) servers = data.servers; break
     case 'crush': case 'kilo-code': case 'mimo-code': servers = data.mcp; break
     case 'codewhale':
       if (Object.hasOwn(data, 'servers') && Object.hasOwn(data, 'mcpServers')) return 'unknown'
@@ -152,9 +160,17 @@ function inspectJson(id: McpClient, file: string, data: unknown, onEntry?: OnEnt
     if ((id === 'junie-cli' || id === 'jetbrains-ai') && timeout > junieMaxTimeout) return 'timeout'
   }
   if (process.platform === 'win32' && windowsSpaces(id, entry.command, Array.isArray(entry.args) ? entry.args : []).length) return 'spaces'
+  // Nanobot also takes Python field names, above.
+  const limit = file === vscodeLegacyFile || id === 'nanobot' ? undefined : callLimits[id]
+  if (limit) {
+    const { field, value } = limit
+    const held = limit.env ? (object(entry.env) && typeof entry.env[field] === 'string' ? Number(entry.env[field]) : undefined)
+      : entry[field] ?? (id === 'zed' ? data.context_server_timeout : undefined)
+    if (typeof held !== 'number' || !(held >= value)) return 'timeout'
+  }
   if (id === 'pi') {
     if (entry.lifecycle === 'lazy') return 'lazy'
-    if (entry.lifecycle === undefined && !file.includes('.pi/')) return 'adapter'
+    if (entry.lifecycle === undefined && !file.includes('.pi/') && !file.startsWith('$PI_CODING_AGENT_DIR/')) return 'adapter'
   }
   return 'visible'
 }
@@ -218,7 +234,7 @@ function inspectYaml(id: McpClient, text: string, onEntry?: OnEntry): Finding {
     }
     onEntry?.(yamlScript(first, args?.value))
     if (fields.get('enabled')?.value === 'false') return 'disabled'
-    if (id === 'hermes') {
+    if (id === 'hermes' || id === 'goose') {
       const timeout = fields.get('timeout')?.value
       if (!timeout || !/^\d+(?:\.\d+)?$/.test(timeout) || Number(timeout) < executionSeconds) return 'timeout'
     }
@@ -256,7 +272,7 @@ type TomlValue =
   | TomlArray
   | { kind: 'string'; value: string }
   | { kind: 'boolean'; value: boolean }
-  | { kind: 'scalar' }
+  | { kind: 'scalar'; raw: string }
 
 function isTomlDate(raw: string): boolean {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw)
@@ -635,7 +651,7 @@ function parseToml(text: string): TomlTable {
     }
     if (raw === 'true') return { kind: 'boolean', value: true }
     if (raw === 'false') return { kind: 'boolean', value: false }
-    if (isTomlNumber(raw) || isTomlDateTime(raw)) return { kind: 'scalar' }
+    if (isTomlNumber(raw) || isTomlDateTime(raw)) return { kind: 'scalar', raw }
     throw Error()
   }
 
@@ -674,6 +690,10 @@ function tomlString(value: TomlValue | undefined): string | undefined {
 
 function tomlBool(value: TomlValue | undefined): boolean | undefined {
   return value?.kind === 'boolean' ? value.value : undefined
+}
+
+function tomlNumber(value: TomlValue | undefined): number {
+  return value?.kind === 'scalar' ? Number(value.raw.replaceAll('_', '')) : NaN
 }
 
 function tomlScript(table: TomlTable): string | undefined {
@@ -722,15 +742,21 @@ function inspectToml(id: McpClient, text: string, onEntry?: OnEntry): Finding {
   if (list.kind !== 'aot' && list.kind !== 'array') return 'unknown'
   let hasEnabled = false
   let hasDisabled = false
+  let cutOff = false
   for (const item of list.items) {
     if (item.kind !== 'table') return 'unknown'
     if (tomlString(item.entries.get('name')) === 'dsh-bridge' || bridgeScript(tomlScript(item))) {
       onEntry?.(tomlScript(item))
       if (groupDisabled || tomlDisabled(item)) hasDisabled = true
-      else hasEnabled = true
+      else {
+        hasEnabled = true
+        const limit = callLimits[id], held = limit && tomlNumber(item.entries.get(limit.field))
+        // For Vibe a longer limit than its default changes nothing.
+        if (limit && (id === 'mistral-vibe' ? held! < vibeSeconds : !(held! >= limit.value))) cutOff = true
+      }
     }
   }
-  return hasEnabled ? 'visible' : hasDisabled ? 'disabled' : 'absent'
+  return cutOff ? 'timeout' : hasEnabled ? 'visible' : hasDisabled ? 'disabled' : 'absent'
 }
 
 // Only check direct JSON siblings of the documented IDE file. Report the pattern,
@@ -834,7 +860,7 @@ function inspectClients(locale: CliLocale, ids?: readonly McpClient[], onEntry?:
         legacy = true
         advice.push(codewhaleMigration(t))
       }
-      if (id === 'mimo-code') {
+      if (id === 'mimo-code' && !notHere(file)) {
         if (file.endsWith('.jsonc')) mimoJsonc = file
         else if (file + 'c' === mimoJsonc) advice.push(file + ' · ' + t(
           '同一目录下同时存在 mimocode.json 和 mimocode.jsonc。写入前请手动合并，只保留一份。',
@@ -854,6 +880,9 @@ function inspectClients(locale: CliLocale, ids?: readonly McpClient[], onEntry?:
         continue
       }
       visibleAt.push(file)
+      if (file === vscodeLegacyFile) advice.push(file + ' · ' + t(
+        'VS Code 建议不再使用这个旧位置。请按添加时的参数加 --remove 移除这里的桥接条目，再加到 ' + files[0] + ' 或项目根目录的 .mcp.json。',
+        'VS Code no longer recommends this old location. Remove the Bridge entry here with the original options and --remove, then add it to ' + files[0] + ' or .mcp.json in the project root.'))
       if (file === codewhalePaths.project) advice.push(codewhaleProject(t))
       if (finding === 'disabled') advice.push(file + (retired
         ? t(' 中的桥接条目已停用。停用标记也算改动。', ' has a disabled Bridge entry. The disabled flag counts as a change.')
@@ -876,6 +905,13 @@ function inspectClients(locale: CliLocale, ids?: readonly McpClient[], onEntry?:
       else if (finding === 'timeout' && (id === 'junie-cli' || id === 'jetbrains-ai')) advice.push(file + ' · ' + t(
         `Junie 会忽略超过 ${junieMaxTimeout} 毫秒的值。请设置 timeout: ${executionSeconds * 1000}（毫秒），以便 bridge_wait 等待 600 秒。`,
         `Junie ignores values over ${junieMaxTimeout} milliseconds. Set timeout: ${executionSeconds * 1000} (milliseconds) to allow 600-second bridge_wait calls.`))
+      else if (finding === 'timeout' && id === 'mistral-vibe') advice.push(file + ' · ' + vibeShort(t))
+      else if (finding === 'timeout' && callLimits[id]) {
+        const limit = callLimits[id], setting = limitSetting(id, limit)
+        advice.push(file + ' · ' + t(`请为桥接条目设置 ${setting}（${limit.seconds ? '秒' : '毫秒'}），避免 bridge_wait 等待较久时被中断。`,
+          `Set ${setting} (${limit.seconds ? 'seconds' : 'milliseconds'}) on the Bridge entry so that longer bridge_wait calls are not cut off.`) +
+          (id === 'zed' || id === 'zeroclaw' ? t('', ' ') + cappedWait(id, t) : ''))
+      }
       else if (finding === 'timeout') {
         const setting = (id === 'nanocoder' ? 'toolTimeout' : 'timeout') + ': ' + executionSeconds * 1000
         advice.push(file + ' · ' + t(`请为桥接条目设置 ${setting}（毫秒），避免 bridge_wait 等待 600 秒时被中断。`,
@@ -902,23 +938,44 @@ function inspectClients(locale: CliLocale, ids?: readonly McpClient[], onEntry?:
           `This folder is for the IDE extension only. Continue CLI (cn) does not read it. For cn, add the bridge to the mcpServers list in ${cnFile} or run cn --mcp ./dsh-bridge.yaml.`))
     }
     if (id === 'jetbrains-ai' && visibleAt.length) advice.push(junieSharedFile(t))
+    if (id === 'augment' && visibleAt.length) advice.push(augmentPanel(t))
+    if (id === 'void' && visibleAt.length) advice.push(voidLegacy(t))
+    if (id === 'codebuddy' && visibleAt.length === 1 && files.length === 2) {
+      const { shared, cli } = codebuddyPaths
+      if (visibleAt[0] === cli) advice.push(cli + ' · ' + t(`只有命令行版读这个文件。要在编辑器里用，请把桥接也加到 ${shared}。`,
+        `Only the CLI reads this file. To use the bridge in the editor, add it to ${shared} too.`))
+      // The CLI stops at the first file it finds, whatever is in it.
+      else if (inspect(id, cli) !== 'missing') advice.push(shared + ' · ' + t(`命令行版优先读 ${cli}，有这个文件时不读这里。要在命令行里用，请把桥接也加到 ${cli}。`,
+        `The CLI prefers ${cli} and skips this file when that one exists. To use the bridge in the CLI, add it to ${cli} too.`))
+    }
+    // Once the new file has the bridge, one left in the old file does nothing.
+    if (id === 'windsurf' && !visibleAt.length) {
+      const finding = inspect(id, windsurfLegacyFile)
+      if (finding !== 'missing' && finding !== 'absent' && finding !== 'unknown') {
+        onEntry?.(undefined)
+        movedClients.add(id)
+        advice.push(windsurfLegacyFile + ' · ' + t(`Devin Desktop（原 Windsurf）默认不读这个旧文件。请移除这里的桥接条目，再加到 ${files[0]}。`,
+          `Devin Desktop (formerly Windsurf) does not read this old file by default. Remove the Bridge entry here, then add it to ${files[0]}.`))
+      }
+    }
     if (id === 'command-code') advice.push(t('仅提供只读指引。请在项目目录检查配置，运行 ', 'Read-only guide. In the project directory, run ') +
       commandCodeCli(windows) + ' mcp list')
     if (id === 'codewhale' && unknownAt.length) advice.push(t('请确认文件中只使用 servers 或 mcpServers 其中一个键。',
       'Check that the file uses only one key, servers or mcpServers.'))
     if (id === 'claude-code') {
+      const own = locations[id].files.find(file => file.endsWith('/.claude.json'))
       for (const file of dedupe(wrongClaudeFiles.filter(userFile))) {
         const finding = inspect(id, file)
         if (finding !== 'visible' && finding !== 'disabled') continue
         onEntry?.(undefined)
         advice.push(file + ' · ' + t(
-          'Claude Code 会忽略这里的 mcpServers。请将桥接条目移到 ~/.claude.json 或项目根目录的 .mcp.json，也可用 claude mcp add。',
-          'Claude Code ignores mcpServers here. Move the Bridge entry to ~/.claude.json or the project root .mcp.json, or use claude mcp add.'))
+          `Claude Code 会忽略这里的 mcpServers。请将桥接条目移到 ${own} 或项目根目录的 .mcp.json，也可用 claude mcp add。`,
+          `Claude Code ignores mcpServers here. Move the Bridge entry to ${own} or the project root .mcp.json, or use claude mcp add.`))
       }
     }
     if (retired) advice.push(retired)
-    // What was skipped only for being on a network path is explained above.
-    const unread = moved?.network ? unknownAt.filter(file => !onNetwork(file)) : unknownAt
+    // What was skipped only for where a variable puts it is explained above.
+    const unread = moved ? unknownAt.filter(file => !notHere(file)) : unknownAt
     if (unread.length) advice.push(unread.join(', ') + ' · ' + t(
       '请手动核对文件格式和读取权限。跳过链接、非普通文件和大于 1 MiB 的文件。',
       'Check the file format and read permissions manually. Links, non-regular files and files over 1 MiB are skipped.'))
@@ -960,8 +1017,11 @@ export async function scanInstalledClients({ connector, canUpdate, stopped }: Cl
     const hit = detected(row!)
     if (hit && (hit.markers.length || row!.visibleAt.length || movedClients.has(id))) {
       const isCurrent = scripts.every(s => typeof s === 'string' && isAbsolute(s) && current.includes(normPathKey(s, windows)))
-      found.push({ id, state: !scripts.length ? 'installed' : isCurrent ? hit.status === 'configured' ? 'configured' : 'check'
-        : scripts.length === 1 && canUpdate?.(id) ? 'outdated' : 'check' })
+      // WorkBuddy Code reads two files. When both are there and only one has an entry, the other is still to do.
+      const isHalf = id === 'codebuddy' && isCurrent && canUpdate?.(id)
+      found.push({ id, state: !scripts.length ? 'installed' : isCurrent && !isHalf && hit.status === 'configured' ? 'configured'
+        // One click updates one file. WorkBuddy Code may have an entry in each of its two.
+        : (scripts.length === 1 || (id === 'codebuddy' && scripts.length === row!.visibleAt.length)) && canUpdate?.(id) ? 'outdated' : 'check' })
     }
     await new Promise(next => setImmediate(next))
   }

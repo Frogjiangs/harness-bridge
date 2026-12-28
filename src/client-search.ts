@@ -1,5 +1,5 @@
 /** Search for the setup card. Names, IDs and aliases come from the shared catalog. */
-import { CLIENT_CONNECT_CATALOG, retired, type McpClient } from './client-catalog.ts'
+import { CLIENT_CONNECT_CATALOG, renamed, retired, type McpClient } from './client-catalog.ts'
 
 /** The original eight clients, offered before anyone types. */
 export const COMMON_CLIENTS: readonly McpClient[] =
@@ -29,7 +29,7 @@ function words(text: string): string[] {
 /** Each term from every word onwards, so "my pi", "mypi" and "pi" all lead to Oh-My-Pi. The name comes first. */
 const index = CLIENT_CONNECT_CATALOG.map(({ id, name, aliases }) => ({
   id,
-  terms: [name, id, ...aliases, ...chineseNames[id] ?? []].map(term => words(term).map((_, i, all) => all.slice(i).join(''))),
+  terms: [name, id, ...aliases, ...renamed[id] ?? [], ...chineseNames[id] ?? []].map(term => words(term).map((_, i, all) => all.slice(i).join(''))),
 }))
 
 const INSIDE_WORD = 3

@@ -54,7 +54,7 @@ describe('init templates', () => {
   })
 
   for (const [client, where] of [
-    ['t3', 'T3'], ['cursor', '.cursor/mcp.json'], ['windsurf', 'Cascade'],
+    ['t3', 'T3'], ['cursor', '.cursor/mcp.json'], ['windsurf', '%APPDATA%\\devin\\mcp_config.json'],
     ['antigravity', 'mcp_config.json'], ['claude-code', '.mcp.json'],
   ]) it(client + ' emits a strict mcpServers block and exact argument boundaries', () => {
     const project = client === 'claude-code' ? ['--project'] : []

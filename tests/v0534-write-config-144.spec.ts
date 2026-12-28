@@ -171,7 +171,7 @@ async function startHost(
   return { host, db, ownerPeer, control, close }
 }
 
-/** Expected user-level config file path for each of the 37 writable clients in our isolated sandbox. */
+/** Expected user-level config file path for each of the 39 writable clients in our isolated sandbox. */
 function expectedUserPath(client: McpClient, sb: ReturnType<typeof makeSandbox>): string {
   const win = process.platform === 'win32'
   const darwin = process.platform === 'darwin'
@@ -201,10 +201,12 @@ function expectedUserPath(client: McpClient, sb: ReturnType<typeof makeSandbox>)
       : darwin ? join(h, 'Library', 'Preferences', 'nanocoder', '.mcp.json')
       : join(h, '.config', 'nanocoder', '.mcp.json'),
     cursor: join(h, '.cursor', 'mcp.json'),
+    windsurf: win ? join(sb.appData, 'devin', 'mcp_config.json') : join(sb.xdg, 'devin', 'mcp_config.json'),
+    'vscode-copilot': join(h, '.copilot', 'mcp-config.json'),
     kiro: join(h, '.kiro', 'settings', 'mcp.json'),
     void: win ? join(sb.appData, 'void', 'mcp_servers.json') : join(h, '.config', 'void', 'mcp_servers.json'),
     qoder: join(h, '.qoder', 'settings.json'),
-    codebuddy: join(h, '.codebuddy', '.mcp.json'),
+    codebuddy: join(h, '.codebuddy', 'mcp.json'),
     cline: join(h, '.cline', 'data', 'settings', 'cline_mcp_settings.json'),
     'kilo-code': join(h, '.config', 'kilo', 'kilo.jsonc'),
     continue: join(h, '.continue', 'mcpServers', 'dsh-bridge.json'),
@@ -247,14 +249,14 @@ function requireResult(view: BridgeView): ClientConfigResult {
   return view.clientConfig
 }
 
-describe('1. 全部 55 款客户端分类与 37 款可写入工具逐字节一致于 CLI', () => {
+describe('1. 全部 55 款客户端分类与 39 款可写入工具逐字节一致于 CLI', () => {
   it('55 款客户端不重不漏分成可一键写入与命令方式两类，且排除 claude-code 与项目级工具', () => {
     const allIds = CLIENT_CONNECT_CATALOG.map(c => c.id)
     expect(USER_WRITABLE_CLIENTS.length + COMMAND_ONLY_CLIENTS.length).toBe(allIds.length)
     expect(new Set([...USER_WRITABLE_CLIENTS, ...COMMAND_ONLY_CLIENTS]).size).toBe(allIds.length)
-    expect(USER_WRITABLE_CLIENTS.length).toBe(37)
-    expect(COMMAND_ONLY_CLIENTS.length).toBe(18)
-    for (const id of ['claude-code', 'trae', 'roo-code', 'vscode-copilot', 't3', 'windsurf', 'generic', 'pi', 'zed', 'goose'] as const) {
+    expect(USER_WRITABLE_CLIENTS.length).toBe(39)
+    expect(COMMAND_ONLY_CLIENTS.length).toBe(16)
+    for (const id of ['claude-code', 'trae', 'roo-code', 't3', 'generic', 'pi', 'zed', 'goose'] as const) {
       expect(isUserWritableClient(id), id).toBe(false)
       expect(COMMAND_ONLY_CLIENTS).toContain(id)
     }
@@ -263,7 +265,7 @@ describe('1. 全部 55 款客户端分类与 37 款可写入工具逐字节一�
     }
   })
 
-  it('全部 37 款支持写入的工具：面板写入结果与命令行 init --write 逐字节一致，且撤回回到原样（含新建与已有文件）', async () => {
+  it('全部 39 款支持写入的工具：面板写入结果与命令行 init --write 逐字节一致，且撤回回到原样（含新建与已有文件）', async () => {
     const realBefore = captureRealHostBaseline()
     const sb = makeSandbox()
     const h = await startHost(sb)
@@ -633,7 +635,7 @@ describe('3. 做法 10：旧路径本桥条目一键换新（JSON / TOML / YAML 
     assertRealHostUntouched(realBefore)
   })
 
-  it('早期版本写的条目也能换新：Codex 0.5.0–0.5.7 的单行 env、Nanobot 与 JetBrains 缺超时的旧条目；路径没变时仍按冲突拒绝', async () => {
+  it('早期版本写的条目也能换新：Codex 0.5.0–0.5.7 的单行 env、Nanobot 与 JetBrains 缺超时的旧条目；路径没变时只有缺时限的能补上，其余仍按冲突拒绝', async () => {
     const realBefore = captureRealHostBaseline()
     const sb = makeSandbox()
     const h = await startHost(sb)
@@ -665,10 +667,11 @@ describe('3. 做法 10：旧路径本桥条目一键换新（JSON / TOML / YAML 
         assert.equal(u.status, 'undone')
         expect(readFileSync(target, 'utf8')).toBe(before)
 
-        // Same paths: there is no move to offer, so the user reviews the entry.
+        // Same paths: a missing time limit can be added. Anything else is for the user to review.
         writeFileSync(target, text(now).replace(', ELECTRON_RUN_AS_NODE = "1"', ''))
-        expect(requireResult(await h.control({ kind: 'client-config', op: 'preview', client })))
-          .toMatchObject({ status: 'refused', code: client === 'jetbrains-ai' ? 'junie-timeout' : 'conflict' })
+        expect(requireResult(await h.control({ kind: 'client-config', op: 'preview', client }))).toMatchObject(
+          client === 'nanobot' ? { status: 'preview', mode: 'update', change: { previousEntry: now.entry, nextEntry: now.entry, limit: 'toolTimeout: 620' } }
+            : { status: 'refused', code: client === 'jetbrains-ai' ? 'junie-timeout' : 'conflict' })
       }
     } finally {
       await h.close()

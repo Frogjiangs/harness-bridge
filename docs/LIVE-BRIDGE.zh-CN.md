@@ -213,7 +213,7 @@ bridge_wait({"ids":["<JOB_1>","<JOB_2>"],"until":"all"})
 node "<CONNECTOR_DIR>/doctor.mjs" --clients --client cursor
 ```
 
-这条命令只读取配置文件，会查找 48 项，另外 7 项提示手动核对，不启动客户端。加 `--json` 后，每一项都有状态码。若看到 `config_visible`，先看 `advice`，再确认客户端已加载服务。若看到 `not_configured`，核对终端所在项目和用户配置目录。遇到 `unknown` 或 `manual_only`，请直接检查客户端设置。详见[诊断结果说明](MULTI-HARNESS-GUIDE.zh-CN.md#检查客户端配置)。
+这条命令只读取配置文件，会查找 49 项，另外 6 项提示手动核对，不启动客户端。加 `--json` 后，每一项都有状态码。若看到 `config_visible`，先看 `advice`，再确认客户端已加载服务。若看到 `not_configured`，核对终端所在项目和用户配置目录。遇到 `unknown` 或 `manual_only`，请直接检查客户端设置。详见[诊断结果说明](MULTI-HARNESS-GUIDE.zh-CN.md#检查客户端配置)。
 
 - **Hermes** 优先检查 `HERMES_HOME` 指定目录下的 `config.yaml`。未设置时，原生 Windows 用 `%LOCALAPPDATA%\hermes\config.yaml`，macOS 和 Linux 用 `~/.hermes/config.yaml`。为支持长时间等待，桥接条目中保留 `timeout: 620`。
 - **Pi** 使用 `pi-mcp-adapter` 时保留 `"lifecycle": "keep-alive"`，避免懒加载模式空闲后关闭进程。使用内置 MCP 时去掉 `lifecycle`。**Oh-My-Pi** 使用自己的 `mcpServers` 条目，保留 `"type": "stdio"`。
@@ -230,7 +230,7 @@ node doctor.mjs --remembered
 node doctor.mjs --remembered --status "<JOB_ID>"
 ```
 
-升级后若工具列表仍是旧版，请完全退出 DSH，重开 DSH 和客户端对话。用 `node dsh-bridge.mjs --version` 对照插件版本。面板里标「要更新」的工具还指向旧连接器，点「写入配置」，再点「更新配置」。临时授权需要重新配对。发送新任务前，先按原编号查已有任务。
+升级后若工具列表仍是旧版，请完全退出 DSH，重开 DSH 和客户端对话。用 `node dsh-bridge.mjs --version` 对照插件版本。面板里标「要更新」的工具还指向旧连接器，或者条目[缺少时限](MULTI-HARNESS-GUIDE.zh-CN.md#长时间等待)。点「写入配置」，再点「更新配置」。临时授权需要重新配对。发送新任务前，先按原编号查已有任务。
 
 如果用的是独立的本机 ACP 接收端，可用 [`peer check` 和 `peer acp-template`](MULTI-HARNESS-GUIDE.zh-CN.md#可选的本机互桥)检查互桥配置或查看命令示例。桌面端配对仍在上文的面板里操作。
 

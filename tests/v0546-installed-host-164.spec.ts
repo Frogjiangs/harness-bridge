@@ -33,7 +33,8 @@ vi.mock('../src/doctor-clients.ts', async original => {
 const SID = 'main-164', OTHER = 'other-164', WORKER = 'work-164', SECRET = 'SYNTHETIC_SECRET_164', win = process.platform === 'win32'
 // Everything a client location can start from. The real ones are never read.
 const VARS = ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'DSH_HOME', 'CODEX_HOME', 'HERMES_HOME', 'KIMI_CODE_HOME',
-  'COPILOT_HOME', 'CONTINUE_GLOBAL_DIR', 'MIMOCODE_HOME', 'MIMOCODE_CONFIG_DIR', 'GROK_HOME', 'CODEWHALE_MCP_CONFIG', 'DEEPSEEK_MCP_CONFIG', 'NANOCODER_CONFIG_DIR']
+  'COPILOT_HOME', 'CONTINUE_GLOBAL_DIR', 'MIMOCODE_HOME', 'MIMOCODE_CONFIG_DIR', 'GROK_HOME', 'CODEWHALE_MCP_CONFIG', 'DEEPSEEK_MCP_CONFIG', 'NANOCODER_CONFIG_DIR',
+  'CLAUDE_CONFIG_DIR', 'GOOSE_PATH_ROOT', 'VIBE_HOME', 'PI_CODING_AGENT_DIR', 'PICOCLAW_HOME', 'PICOCLAW_CONFIG']
 let root = '', home = '', dshHome = '', connector = '', saved: Record<string, string | undefined> = {}
 const closing: (() => Promise<unknown>)[] = []
 
@@ -168,10 +169,10 @@ describe('what is found', () => {
     }
   })
 
-  it('two files of one tool, one current and one old: to be checked', async () => {
+  it('WorkBuddy Code reads two files: with one current and one old, the panel can update the old one', async () => {
     put(join(home, '.codebuddy', '.mcp.json'), entryFor('codebuddy', oldConnector))
     put(join(home, '.codebuddy', 'mcp.json'), entryFor('codebuddy'))
-    expect(await states()).toEqual({ codebuddy: 'check' })
+    expect(await states()).toEqual({ codebuddy: 'outdated' })
   })
 
   it('Continue: every file of its folder counts, and an unrelated one hides nothing', async () => {
@@ -254,9 +255,10 @@ describe('what is found', () => {
     on = false
     expect(turns).toBeGreaterThan(50)
     const ids = found.map(c => c.id)
-    // JetBrains AI keeps its settings in Junie's file, so a file says nothing about it, here as in `init --detect`.
-    expect(ids).toEqual(expect.arrayContaining(USER_WRITABLE_CLIENTS.filter(id => id !== 'jetbrains-ai')))
-    expect(ids).not.toContain('jetbrains-ai')
+    // JetBrains AI keeps its settings in Junie's file and VS Code in Copilot CLI's, so a file says nothing about them, here as in `init --detect`.
+    const shared = ['jetbrains-ai', 'vscode-copilot']
+    expect(ids).toEqual(expect.arrayContaining(USER_WRITABLE_CLIENTS.filter(id => !shared.includes(id))))
+    for (const id of shared) expect(ids).not.toContain(id)
     expect(ids).toEqual(CLIENT_CONNECT_CATALOG.map(c => c.id).filter(id => ids.includes(id)))
   })
 

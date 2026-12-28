@@ -41,24 +41,24 @@ export const CLIENT_CONNECT_CATALOG = [
   client('junie-cli', 'Junie CLI', 'terminal', ['junie']),
   client('command-code', 'Command Code', 'terminal', [], 'CLI · mcp add'),
   client('mimo-code', 'MiMo Code', 'terminal', [], 'JSON mcp (local)'),
-  client('grok-build', 'Grok Build', 'terminal', [], 'TOML [mcp_servers.*]'),
+  client('grok-build', 'Grok Build CLI', 'terminal', [], 'TOML [mcp_servers.*]'),
   client('codewhale', 'Codewhale', 'terminal', [], 'JSON mcpServers / servers'),
   client('nanocoder', 'Nanocoder', 'terminal', [], 'JSON mcpServers (transport: stdio)'),
 
-  client('cursor', 'Cursor', 'ide'),
-  client('windsurf', 'Windsurf', 'ide'),
+  client('cursor', 'Cursor', 'ide', ['grok-build-desktop']),
+  client('windsurf', 'Windsurf', 'ide', ['devin']),
   client('zed', 'Zed', 'ide', [], 'JSON context_servers'),
   client('kiro', 'Kiro', 'ide', ['kiro-cli']),
   client('trae', 'Trae', 'ide'),
   client('void', 'Void', 'ide', ['void-editor']),
   client('qoder', 'Qoder / Qoder CLI', 'ide', ['qoder-cli', 'qoder-ide']),
-  client('codebuddy', 'Tencent CodeBuddy', 'ide', ['codebuddy-cli']),
+  client('codebuddy', 'Tencent CodeBuddy', 'ide', ['codebuddy-cli', 'workbuddy']),
 
   client('cline', 'Cline', 'extension'),
   client('roo-code', 'Roo Code', 'extension', ['roo']),
   client('kilo-code', 'Kilo Code', 'extension', ['kilo'], 'JSON mcp (local)'),
   client('continue', 'Continue', 'extension', [], 'JSON mcpServers / YAML mcpServers (cn)'),
-  client('vscode-copilot', 'VS Code Copilot', 'extension', ['copilot', 'copilot-byok', 'vscode'], 'JSON servers'),
+  client('vscode-copilot', 'VS Code Copilot', 'extension', ['copilot', 'copilot-byok', 'vscode'], 'JSON mcpServers (stdio)'),
   client('jetbrains-ai', 'JetBrains AI Assistant', 'extension', ['jetbrains']),
   client('augment', 'Augment Code', 'extension', ['augment-code']),
   client('mcphub-nvim', 'Neovim (mcphub.nvim / Avante / CodeCompanion)', 'extension',
@@ -80,11 +80,26 @@ export type McpClient = typeof CLIENT_CONNECT_CATALOG[number]['id']
 
 export const MCP_CLIENTS = Object.fromEntries(CLIENT_CONNECT_CATALOG.map(c => [c.id, c.name])) as Readonly<Record<McpClient, string>>
 
-export const retired: Partial<Record<McpClient, string>> = { iflow: '2026-04-17', 'roo-code': '2026-05-15' }
+export const retired: Partial<Record<McpClient, string>> = {
+  iflow: '2026-04-17', 'roo-code': '2026-05-15',
+  // The day its README began to say so: https://github.com/aws/amazon-q-developer-cli/commit/e14ea18d60
+  'amazon-q': '2025-12-08',
+  // Its last release, 2.0.0: https://github.com/continuedev/continue
+  continue: '2026-06-19',
+}
+/** Retired clients whose makers only stopped maintaining them. What is installed goes on working. */
+export const unmaintained: ReadonlySet<McpClient> = new Set<McpClient>(['amazon-q', 'continue'])
+
+/** What the maker calls it now. Lists say both, and search finds both. Cards and sentences keep the short name most people still search for. */
+export const renamed: Partial<Record<McpClient, readonly [zh: string, en: string]>> = {
+  cursor: ['Grok Build 桌面版', 'Grok Build desktop'], windsurf: ['Devin Desktop', 'Devin Desktop'], codebuddy: ['WorkBuddy Code', 'WorkBuddy Code'],
+}
 
 export function clientDisplayName(id: McpClient, locale: 'zh' | 'en') {
-  const date = retired[id]
+  const date = retired[id], now = renamed[id]
+  if (now) return MCP_CLIENTS[id] + (locale === 'en' ? ' (now ' + now[1] + ')' : '（现名 ' + now[0] + '）')
   if (!date) return MCP_CLIENTS[id]
+  if (unmaintained.has(id)) return MCP_CLIENTS[id] + (locale === 'en' ? ' (no longer maintained since ' + date + ')' : '（' + date + ' 起停止维护）')
   return MCP_CLIENTS[id] + (locale === 'en' ? ' (discontinued ' + date + ')' : '（已停运 ' + date + '）')
 }
 

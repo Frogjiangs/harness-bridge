@@ -7,7 +7,8 @@ import { normalizeCliLocale, resolveCliLocale, type CliLocale } from './cli-i18n
 import { CLIENT_CONNECT_CATALOG, type McpClient } from './client-catalog.ts'
 import { extraArgument, unknownOption } from './cli-display.ts'
 import { FILE_CLIENTS, type InitDefaults } from './client-config-gen.ts'
-import { clientLocations, continuePaths, envValue, isNetworkPath, type ClientLocation } from './client-locations.ts'
+import { isFixedPath } from './client-config-moves.ts'
+import { clientLocations, continuePaths, envValue, vscodeLegacyFile, type ClientLocation } from './client-locations.ts'
 import { assertProfile } from './dsh-home.ts'
 
 export type DetectStatus = 'configured' | 'detected' | 'attention'
@@ -39,7 +40,8 @@ const ACTIONABLE_ADVICE: readonly RegExp[] = [
   /has a disabled Bridge entry|中的桥接条目已停用/,
   /cuts the launch command at spaces|会在空格处截断启动命令/,
   /pi-mcp-adapter/,
-  /(?:timeout|toolTimeout):\s*\d+/i,
+  /(?:timeout|toolTimeout|toolTimeoutMs|requestTimeoutMs|RUN_MCP_TIMEOUT_MS|tool_timeout_secs?)(?::| =)\s*"?\d+/i,
+  /this old location|这个旧位置|this old file|这个旧文件/,
   /load the bridge twice|可能重复加载/,
   /cn requires mcpServers to be a YAML list|cn 要求 mcpServers 使用 YAML 列表/,
   /uses only one key, servers or mcpServers|只使用 servers 或 mcpServers/,
@@ -50,12 +52,17 @@ const STATIC_ADVICE: readonly RegExp[] = [
   /junie-cli (?:and|和) jetbrains-ai/,
   /Read-only guide\. In the project directory|仅提供只读指引。请在项目目录检查配置/,
   /shut down on \d{4}-\d{2}-\d{2}|已于 \d{4}-\d{2}-\d{2} 停止服务/,
+  /not been actively maintained since \d{4}-\d{2}-\d{2}|自 \d{4}-\d{2}-\d{2} 起官方不再积极维护/,
+  /is no longer maintained|已停止维护/,
+  /The new Void does not read this file|新版 Void 不读这个文件/,
+  /is the Auggie CLI configuration|是 Auggie CLI 的配置/,
 ]
 const HOME_ENV_DIRS = new Set([
-  '$CODEX_HOME', '$QWEN_HOME', '$OPENCODE_CONFIG_DIR', '$CRUSH_GLOBAL_CONFIG',
+  '$CLAUDE_CONFIG_DIR', '$VIBE_HOME', '$CODEX_HOME', '$QWEN_HOME', '$OPENCODE_CONFIG_DIR', '$CRUSH_GLOBAL_CONFIG',
   '$HERMES_HOME', '$PI_CODING_AGENT_DIR', '$KIMI_CODE_HOME', '$FORGE_CONFIG',
   '$COPILOT_HOME', '$CONTINUE_GLOBAL_DIR', '$GROK_HOME', '$CODEWHALE_HOME',
   '$NANOCODER_CONFIG_DIR', '$QODER_CONFIG_DIR', '$OPENCLAW_STATE_DIR', '$ZEROCLAW_CONFIG_DIR',
+  '$PICOCLAW_HOME',
 ])
 const EXTRA_DIRS: Partial<Record<McpClient, readonly string[]>> = {
   'claude-code': ['~/.claude'], trae: ['~/.trae'],
@@ -82,7 +89,7 @@ function genericDirSet(home: string, cwd: string, env: Readonly<Record<string, s
     envValue(env, 'APPDATA', win) ? join(envValue(env, 'APPDATA', win)!, 'Block') : join(home, 'AppData', 'Roaming', 'Block'),
   ]
   for (const item of raw) {
-    if (item && isAbsolute(item) && !isNetworkPath(item)) out.add(normPathKey(item, win))
+    if (item && isFixedPath(item)) out.add(normPathKey(item, win))
   }
   return out
 }
@@ -129,7 +136,7 @@ export function dedupePathTokens(
     const [root, ...parts] = token.split(/[\\/]/)
     const user = /^[~$%]/.test(token)
     const base = resolveTokenRoot(root, home, cwd, env, win)
-    const key = base && isAbsolute(base) && !isNetworkPath(base)
+    const key = base && isFixedPath(base)
       ? normPathKey(join(base, ...(user ? parts : [root, ...parts])), win)
       : undefined
     if (key && user) userKeys.add(key)
@@ -155,7 +162,7 @@ function probeToken(
   const [root, ...parts] = token.split(/[\\/]/)
   const isSpecial = root === '~' || root.startsWith('$') || (root.startsWith('%') && root.endsWith('%'))
   const base = resolveTokenRoot(root, home, cwd, env, win)
-  if (!base || !isAbsolute(base) || isNetworkPath(base)) return undefined
+  if (!base || !isFixedPath(base)) return undefined
   let start = base
   let steps = isSpecial ? parts : [root, ...parts]
   if (isSpecial && root !== '~') {
@@ -212,7 +219,8 @@ export function findClientMarkers(id: McpClient, location: ClientLocation, ctx: 
   const home = ctx.home ?? homedir(), cwd = ctx.cwd ?? process.cwd(), env = ctx.env ?? process.env
   const win = ctx.windows ?? process.platform === 'win32'
   const generic = genericDirSet(home, cwd, env, win)
-  const rawFiles = [...location.files]
+  // VS Code shares ~/.copilot with Copilot CLI. Only its own old file shows that it is here.
+  const rawFiles = location.files.filter(file => id !== 'vscode-copilot' || file === vscodeLegacyFile)
   if (id === 'continue') rawFiles.push(envValue(env, 'CONTINUE_GLOBAL_DIR', win) ? continuePaths.override : continuePaths.cli)
   const files = dedupePathTokens(rawFiles, home, cwd, env, win)
 

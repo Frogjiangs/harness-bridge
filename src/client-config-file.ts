@@ -5,7 +5,9 @@ import { basename, dirname, extname, isAbsolute, join, parse, sep } from 'node:p
 import { continueYamlHint } from './cli-display.ts'
 import { MCP_CLIENTS } from './client-catalog.ts'
 import { hasWindowsAlias } from './dsh-home.ts'
-import { codexRemoval, executionSeconds, junieMigration, pairingChange, retirementNotice, usesTomlFile, zeroClawGrant, type ClientFilePlan } from './client-config-gen.ts'
+import {
+  callLimits, codexRemoval, executionSeconds, junieMigration, limitSetting, originalName, pairingChange, retirementNotice, usesTomlFile, zeroClawGrant, type ClientFilePlan,
+} from './client-config-gen.ts'
 import { prepareSettingsEdit, EditRefusal } from './client-config-edit.ts'
 
 function configPath({ path, client }: ClientFilePlan) {
@@ -95,17 +97,22 @@ function save(plan: ClientFilePlan, before: Buffer | undefined, after: string) {
   }
 }
 
+/** An entry that conflicts on write but still comes out exactly lacks only the time limit. */
+function removable(plan: ClientFilePlan, source: string): boolean {
+  try { return prepareSettingsEdit({ ...plan, mode: 'remove' }, source).result !== source } catch { return false }
+}
+
 export function applyClientFile(plan: ClientFilePlan): string {
   const { client, name, mode, en } = plan
   let path = plan.path
   const t = (zh: string, english: string) => en ? english : zh
-  let phase: 'io' | 'format' = 'io'
+  let phase: 'io' | 'format' = 'io', source = ''
   try {
     path = configPath(plan)
     const label = client + ' / ' + name + ' → ' + path
     const before = snapshot(path)
     phase = 'format'
-    const source = before?.toString('utf8') ?? ''
+    source = before?.toString('utf8') ?? ''
     if (before && !Buffer.from(source).equals(before)) throw new EditRefusal('format')
     const { result: next, preview } = prepareSettingsEdit(plan, source)
     const status = next === source
@@ -129,9 +136,11 @@ export function applyClientFile(plan: ClientFilePlan): string {
   } catch (err) {
     // Never echo the existing file, parser excerpts or environment variables on errors.
     const reason = err instanceof EditRefusal ? err.message : phase
+    // Nor a name of the user's own.
+    const entry = name === 'dsh-bridge' ? name : originalName(t)
     if (reason === 'codex-tools') {
       throw Error(t('已保留 Codex 的工具授权和服务配置。', 'Codex tool approvals and server settings were left intact.') +
-        ' ' + codexRemoval(name, t))
+        ' ' + codexRemoval(entry, t))
     }
     if (reason === 'codewhale-keys') {
       throw Error(t('Codewhale 无法同时读取 servers 和 mcpServers。文件未修改，请先手动合并到一个键下。',
@@ -161,12 +170,18 @@ export function applyClientFile(plan: ClientFilePlan): string {
         'This file contains JSONC comments or trailing commas. Automatic editing would discard them. File unchanged.'),
       format: t('格式无效或无法安全保留原配置。', 'Invalid or unsupported syntax. Existing settings cannot be safely preserved.'),
     }[reason]
+    const limit = callLimits[client]
+    if (reason === 'conflict' && mode !== 'remove' && limit && removable(plan, source)) {
+      const setting = limitSetting(client, limit)
+      throw Error(t(`这个条目是旧版添加的，缺少 ${setting}，文件未修改。请用相同的参数，先换成 --remove 运行一次，再用 --write 添加。`,
+        `An earlier version added this entry without ${setting}. File unchanged. Keep the original options, run once with --remove instead, then add it with --write.`))
+    }
     if (reason === 'conflict' && client === 'junie-cli') throw Error(detail + ' ' + junieMigration(t))
     if (reason === 'conflict' && mode === 'remove') {
       throw Error(t('同名条目是用另一个 Node、另一处连接器或其他参数加的，文件未修改。请换成条目里写的 Node 和参数再运行，',
         'The same-name entry does not exactly match. It was added with another Node, connector folder or options. File unchanged. Run this again with the Node and options shown in the entry, ') +
-        (client === 'codex' ? t('或手工移除。', 'or remove it manually. ') + codexRemoval(name, t)
-          : t(`或手工删掉文件里的 ${name}。`, `or delete ${name} from the file manually.`)))
+        (client === 'codex' ? t('或手工移除。', 'or remove it manually. ') + codexRemoval(entry, t)
+          : t(`或手工删掉文件里的 ${entry}。`, `or delete ${entry} from the file manually.`)))
     }
     const advice = t('去掉 --config 和操作选项，按预览手工合并或移除。',
         'Omit --config and the action, then merge or remove manually using the preview.')

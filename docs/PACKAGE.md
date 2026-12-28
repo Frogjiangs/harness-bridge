@@ -14,6 +14,8 @@ Let other coding tools on this computer, such as Cursor, Codex CLI, Claude Code 
 
 **Privacy.** Tools reach DSH only on this computer, and Bridge opens no network port. A tool can send nothing until you give it access. **Revoke** next to its name takes that back.
 
+**Licence.** Free for noncommercial use. AI crawlers may not collect the code, documentation or website. See the [licence](https://github.com/Frogjiangs/harness-bridge/blob/main/LICENSE).
+
 [Quick start with pictures](https://github.com/Frogjiangs/harness-bridge#quick-start) · [Upgrade, roll back or remove](https://github.com/Frogjiangs/harness-bridge/blob/main/docs/DEPLOY.md) · [Report a security problem](https://github.com/Frogjiangs/harness-bridge/blob/main/SECURITY.md)
 
 ## 简体中文
@@ -29,5 +31,7 @@ Let other coding tools on this computer, such as Cursor, Codex CLI, Claude Code 
 **费用。** 任务用的是订阅额度。每次派单前，桥接器都会向 Smart Flash 确认不会动用按量计费的 DeepSeek 官方余额，确认不了就不发。订阅商自己可能有超额扣费的开关，例如 OpenCode Go 的 Use balance。
 
 **隐私。** 工具只在这台电脑上和 DSH 通信，桥接器不开网络端口。你授权之前，工具什么也发不了。点它名称旁边的「撤销」就能收回。
+
+**许可。** 免费，仅限非商业使用，不允许 AI 爬虫采集代码、文档和网页。见[许可全文](https://github.com/Frogjiangs/harness-bridge/blob/main/LICENSE)。
 
 [带图的快速开始](https://github.com/Frogjiangs/harness-bridge/blob/main/README.zh-CN.md#怎么装) · [升级、回退与卸载](https://github.com/Frogjiangs/harness-bridge/blob/main/docs/DEPLOY.zh-CN.md) · [报告安全问题](https://github.com/Frogjiangs/harness-bridge/blob/main/SECURITY.md)

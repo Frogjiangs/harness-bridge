@@ -69,7 +69,7 @@ fixture('all 55 catalog entries, manual support and absent configs are distinct 
   assert.equal(all.clients.length, 55)
   assert.deepEqual(all.clients.map(c => c.id), CLIENT_CONNECT_CATALOG.map(c => c.id))
   assert.match(all.summary, /未检查安装或连接/)
-  const manual = ['command-code', 'openhands', 'letta-code', 'windsurf', 't3', 'cherry-studio', 'generic']
+  const manual = ['command-code', 'openhands', 'letta-code', 't3', 'cherry-studio', 'generic']
   for (const c of all.clients) {
     assert.equal(c.status, manual.includes(c.id) ? 'manual_only' : 'not_configured', c.id)
     assert.deepEqual(c.visibleAt, [])
@@ -186,7 +186,7 @@ fixture('init output is recognized in the matching JSON, TOML and YAML scopes', 
   const files = {
     pi: '~/.config/mcp/mcp.json', hermes: '~/.hermes/config.yaml', codex: '~/custom-codex/config.toml',
     'mistral-vibe': '~/.vibe/config.toml', zeroclaw: '~/.zeroclaw/config.toml', zed: '.zed/settings.json',
-    opencode: 'opencode.json', 'vscode-copilot': '.vscode/mcp.json', amp: '.amp/settings.json',
+    opencode: 'opencode.json', 'vscode-copilot': '~/.copilot/mcp-config.json', amp: '.amp/settings.json',
     openclaw: '~/.openclaw/openclaw.json', picoclaw: '~/.picoclaw/config.json', nanobot: '~/.nanobot/config.json',
   }
   for (const flags of [[], ['--name', secret]]) {
@@ -236,7 +236,7 @@ fixture('--client and --detected alone run the client check', ({ write, run }) =
   write('~/.cursor/mcp.json', config)
   for (const args of [['--client', 'cursor'], ['--detected']]) {
     assert.equal(run([...args, '--lang', 'en']), run(['--clients', ...args, '--lang', 'en']))
-    assert.match(run([...args, '--lang', 'en']), /Cursor \[cursor\]/)
+    assert.match(run([...args, '--lang', 'en']), /\[cursor\] · Config visible/)
   }
 })
 
@@ -381,6 +381,7 @@ fixture('TOML multiline arrays and strings are recognized for Codex, ZeroClaw v4
     "  '/fixture/dsh-bridge.mjs',",
     ']',
     'env = { DSH_HOME = "/fixture/' + secret + '" }',
+    'tool_timeout_sec = 620',
     '',
   ].join('\n'))
   const vibe = report('--client', 'mistral-vibe').clients[0]
@@ -417,9 +418,9 @@ fixture('corrupted TOML fails closed as unknown without leaking secrets', ({ hom
 
 fixture('TOML service list diagnosis is deterministic and order-independent', ({ home, write, report, env }) => {
   env.CODEX_HOME = join(home, 'codex-order')
-  const enabledInline = `{ name = "dsh-bridge", command = "/fixture/node", args = ["/fixture/dsh-bridge.mjs"], env = { SECRET = "${secret}" } }`
+  const enabledInline = `{ name = "dsh-bridge", command = "/fixture/node", args = ["/fixture/dsh-bridge.mjs"], tool_timeout_sec = 620, tool_timeout_secs = 600, env = { SECRET = "${secret}" } }`
   const disabledInline = `{ name = "dsh-bridge", enabled = false, command = "/fixture/node", args = ["/fixture/dsh-bridge.mjs"] }`
-  const customEnabledInline = `{ name = "custom-bridge", command = "/fixture/node", args = ["/fixture/dsh-bridge.mjs"] }`
+  const customEnabledInline = `{ name = "custom-bridge", command = "/fixture/node", args = ["/fixture/dsh-bridge.mjs"], tool_timeout_sec = 620, tool_timeout_secs = 600 }`
   const otherInline = '{ name = "other", command = "/fixture/other" }'
   const checkPair = (zeroBody: string, vibeBody: string) => {
     write('~/.zeroclaw/config.toml', zeroBody)
@@ -446,8 +447,8 @@ fixture('TOML service list diagnosis is deterministic and order-independent', ({
   // Legitimate mixed-type arrays outside the service list remain valid TOML 1.0
   const mixedHeader = 'mixed = ["a", 1, true, { k = "v" }]\n'
   const [mixedZero, mixedVibe] = checkPair(
-    `${mixedHeader}[mcp]\nenabled = true\n[[mcp.servers]]\nname = "dsh-bridge"\ncommand = "/fixture/node"\nargs = ["/fixture/dsh-bridge.mjs"]\n`,
-    `${mixedHeader}[[mcp_servers]]\nname = "dsh-bridge"\ncommand = "/fixture/node"\nargs = ["/fixture/dsh-bridge.mjs"]\n`,
+    `${mixedHeader}[mcp]\nenabled = true\n[[mcp.servers]]\nname = "dsh-bridge"\ncommand = "/fixture/node"\nargs = ["/fixture/dsh-bridge.mjs"]\ntool_timeout_secs = 600\n`,
+    `${mixedHeader}[[mcp_servers]]\nname = "dsh-bridge"\ncommand = "/fixture/node"\nargs = ["/fixture/dsh-bridge.mjs"]\ntool_timeout_sec = 620\n`,
   )
   for (const client of [mixedZero, mixedVibe]) {
     assert.equal(client.status, 'config_visible', `${client.id}: mixed`)
@@ -485,7 +486,7 @@ fixture('TOML service list diagnosis is deterministic and order-independent', ({
   const aot = (tag: string) => ({
     other: `${tag}\nname = "other"\ncommand = "/fixture/other"\n`,
     disabled: `${tag}\nname = "dsh-bridge"\nenabled = false\ncommand = "/fixture/node"\nargs = ["/fixture/dsh-bridge.mjs"]\n`,
-    enabled: `${tag}\nname = "custom-bridge"\ncommand = "/fixture/node"\nargs = ["/fixture/dsh-bridge.mjs"]\n`,
+    enabled: `${tag}\nname = "custom-bridge"\ncommand = "/fixture/node"\nargs = ["/fixture/dsh-bridge.mjs"]\ntool_timeout_sec = 620\ntool_timeout_secs = 600\n`,
   })
   const zAot = aot('[[mcp.servers]]'), vAot = aot('[[mcp_servers]]')
   for (const [zBody, vBody] of [
@@ -540,8 +541,8 @@ fixture('TOML service list diagnosis is deterministic and order-independent', ({
 fixture('non-UTF-8 config bytes fail closed as unknown while valid UTF-8 with BOM or U+FFFD stays visible', ({ home, write, report, env }) => {
   env.CODEX_HOME = join(home, 'codex-utf8')
   const codexValid = `[mcp_servers.dsh-bridge]\ncommand = "/fixture/node"\nargs = ["/fixture/dsh-bridge.mjs"]\n[mcp_servers.dsh-bridge.env]\nSECRET = "${secret}"\n`
-  const zeroValid = `[mcp]\nenabled = true\n[[mcp.servers]]\nname = "dsh-bridge"\ncommand = "/fixture/node"\nargs = ["/fixture/dsh-bridge.mjs"]\n`
-  const vibeValid = `[[mcp_servers]]\nname = "dsh-bridge"\ncommand = "/fixture/node"\nargs = ["/fixture/dsh-bridge.mjs"]\n`
+  const zeroValid = `[mcp]\nenabled = true\n[[mcp.servers]]\nname = "dsh-bridge"\ncommand = "/fixture/node"\nargs = ["/fixture/dsh-bridge.mjs"]\ntool_timeout_secs = 600\n`
+  const vibeValid = `[[mcp_servers]]\nname = "dsh-bridge"\ncommand = "/fixture/node"\nargs = ["/fixture/dsh-bridge.mjs"]\ntool_timeout_sec = 620\n`
 
   // Invalid UTF-8 byte sequences (GBK, Latin-1, BOM + lone continuation byte, UTF-16LE, JSON invalid bytes)
   const badCases: [string, string, string, Buffer][] = [

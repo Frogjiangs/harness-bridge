@@ -40,8 +40,8 @@ export function readLaunch(id, output) {
     assert.equal(lines.shift(), '    args:')
     const args = []
     while (lines[0]?.startsWith('      - ')) args.push(field(lines.shift(), '      - '))
-    assert.deepEqual(lines.splice(0, 2), goose
-      ? ['    enabled: true', '    envs:'] : ['    timeout: 620', '    env:'])
+    assert.deepEqual(lines.splice(0, goose ? 3 : 2), goose
+      ? ['    enabled: true', '    timeout: 620', '    envs:'] : ['    timeout: 620', '    env:'])
     assert.equal(lines.length, 1)
     return { command, args, env: { DSH_HOME: field(lines[0], '      DSH_HOME: ') } }
   }
@@ -59,7 +59,7 @@ export function readLaunch(id, output) {
     }
     const env = /^env = \{ DSH_HOME = (.+) \}$/.exec(lines.shift())
     assert.ok(env, 'expected TOML DSH_HOME')
-    assert.deepEqual(lines, [])
+    assert.deepEqual(lines, ['tool_timeout_secs = 600'])
     return { command, args, env: { DSH_HOME: JSON.parse(env[1]) } }
   }
   const json = JSON.parse(block)
@@ -69,8 +69,7 @@ export function readLaunch(id, output) {
     const [command, ...args] = local.command
     return { command, args, env: local.environment }
   }
-  const config = id === 'openclaw' ? json.mcp.servers[server]
-    : id === 'vscode-copilot' ? json.servers[server] : json.mcpServers[server]
+  const config = id === 'openclaw' ? json.mcp.servers[server] : json.mcpServers[server]
   if (id === 'pi') assert.equal(config.lifecycle, 'keep-alive')
   if (id === 'oh-my-pi' || id === 'vscode-copilot') assert.equal(config.type, 'stdio')
   const { command, args, env } = config

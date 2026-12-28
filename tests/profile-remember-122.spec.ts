@@ -657,7 +657,7 @@ test('profile names, copied records, junctions and owner-only checks fail closed
     assert.match(f.cli('remember', f.job, '--profile', 'pi', '--allow-send').stderr, /DESKTOP_RUNNING/)
     rmSync(lock)
     assert.equal(f.ok('remember', f.job, '--profile', 'pi', '--read-only').allowSend, false)
-    assert.match(f.cli('remember', f.job, '--profile', 'pi', '--allow-send').stderr, /forget --profile pi/)
+    assert.match(f.cli('remember', f.job, '--profile', 'pi', '--allow-send').stderr, /\nnode owner-device\.mjs forget --profile "<original-name>"\n/)
     saveDevice(f.dir, sid, true)
     const original = readFileSync(deviceRecordPath(f.dir))
     for (const reserved of ['t3', 'default']) {

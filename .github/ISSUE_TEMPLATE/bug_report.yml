@@ -57,8 +57,8 @@ body:
     id: bridge-version
     attributes:
       label: Harness Bridge version
-      description: The Harness Bridge / connector release version (for example, `v0.6.4`).
-      placeholder: "v0.6.4"
+      description: The Harness Bridge / connector release version (for example, `v0.6.6`).
+      placeholder: "v0.6.6"
     validations:
       required: true
 
